@@ -1,0 +1,132 @@
+RESULTADO DE LAS PRUEBAS · v18.6 «Mando y ratón» (versionCode 176)
+
+=== Regresión completa (cliente + servidor) ===
+######## 18.6 cliente
+== notas
+fallos: 0
+== escenas/guardado
+fallos: 0
+== 13.5 -> 13.6
+OK   partida de la v105 cargada en la v106: imagen idéntica | zombis idénticos | autos 300 300 | escenas en v106: 1 | errores 0
+== 2 jugadores
+host {"st":"playing","rp":true} | invitado {"st":"playing","state":"play","z":0,"npcs":157,"rp":true}
+== 4 jugadores
+fallos: 0
+== soak
+d4 22s {"Z":1556,"NPCS":92,"parts":261,"texts":0,"cars":293,"chunks":29,"HC2":1434,"SPR":35,"EVS":6,"JL":13,"buildings":260,"TRAPS":0,"day":5,"ls":151886,"mem":null,"aliv
+ERRS_FOUND []
+FIN
+== mono
+== small: teclas 131, toques 89 (38 controles distintos) | tragadas 0 | E80 0  | errores de página 0 | estado final play
+== colossal: teclas 124, toques 96 (37 controles distintos) | tragadas 0 | E80 0  | errores de página 0 | estado final play
+== ritmo
+fallos: 0
+== gama baja
+fallos: 0
+== novedades
+FAIL servidor anuncia 150 → aviso 
+FAIL se muestran como texto "v18.6 · Mando y ratónTU VERSIÓN\nMando: ahora te sueltas de un agarrón "
+FAIL datos basura del servidor no rompen ni quitan el aviso 
+fallos: 3
+== suelo
+fallos: 0
+FIN2
+== 18.6 mando y ratón
+fallos: 0
+== 18.5 consejos de uno en uno y secundarias
+fallos: 0
+== 18.4 historia por días, título del día y nombres
+FAIL día 1 al anochecer: la radio solo da estática (sin misión) {"f":1,"offered":false,"acc":0,"modal":null,"says":["Casi de noche y sigues afuera: refúgiate. De noche los zombis te oyen más lejos.","Un altavoz lejano repite: «Mantengan la calma, permanezcan en sus hogares».","Un zombi lento se acerca: pelea en un pasillo o puerta, o aléjate. Pelear da experiencia y botín."],"day":1}
+fallos: 1
+== 18.2 agarrón: botones, paneles y forcejeo fácil
+fallos: 0
+== 18.1 animaciones
+fallos: 0
+== 18.0 agarrón, silueta y guardado
+fallos: 0
+== 17.4-17.6
+fallos: 0
+OK   alejarse durante la preparación hace que falle {"had":true,"w0":0,"golpes":0,"fallos":1,"hp":100}
+fallos: 0
+fallos: 0
+fallos: 0
+== funciones optimizadas
+fallos: 0
+== arranque rápido
+fallos: 0
+== clave de sala
+fallos: 0
+== chat de voz
+fallos: 0
+== guardado 17.1
+TODO OK
+######## 17.0 zona roja
+TODO OK
+TODO OK
+######## fase 5
+fallos: 0
+fallos: 0
+######## fase 6
+fallos: 0
+######## nombres y aparición
+fallos: 0
+######## visibilidad y acciones
+fallos: 0
+fallos: 0
+######## alianzas y misiones
+fallos: 0
+FAIL T3: el nido tiene hasta 5 + 3 por jugador conectado (14) infectados {"k":"nido","x":51.5,"y":75.5,"prog":0,"need":9,"zs":9,"left":900}
+fallos: 1
+######## 17.8 PvP: posición validada, cortes y teletransporte
+fallos: 0
+######## 17.9 el cuerpo se queda
+fallos: 0
+######## 18.0 agarrón en sala
+fallos: 0
+######## 18.3 en compañía se ve todo
+fallos: 0
+######## 17.7 reconexión a la sala
+fallos: 0
+######## 17.7 uniones cooperativo (6 x 3 invitados)
+FALLOS 0 de 6
+== prueba dura
+SALA1: 29.9 pasos/s (objetivo 30) · zombis vivos 190 · bajas 291 · errores del juego 0
+SALA2: 30.0 pasos/s (objetivo 30) · zombis vivos 168 · bajas 272 · errores del juego 0
+SALA3: 29.9 pasos/s (objetivo 30) · zombis vivos 173 · bajas 228 · errores del juego 0
+Jugadores simulados conectados: 30 de 30 · caídos durante la prueba: 0 · golpes enviados: 3940
+VEREDICTO: APROBADO: el PC aguanta 3 sala(s) con 10 jugadores peleando.
+TODO_FIN
+EXIT=0
+
+=== Repeticiones de los 3 fallos de la regresión ===
+1) «novedades»: la prueba anunciaba la versión 176 como nueva, pero 176 es la 18.6. Corregida a 177:
+== novedades (corregida)
+fallos: 0
+2) «18.4 historia, estática del día 1»: el juego SÍ da la estática (comprobado en 18.5 y 18.6); la prueba solo miraba los 3 últimos mensajes y en la 18.6 el orden de los mensajes aleatorios cambia. Ajustada para mirar los mensajes de cada momento:
+   18.5: fallos: 0 · 18.6: fallos: 0
+3) «misiones de grupo, nido»: fallo de tiempos (el servidor aún no contaba a un jugador). Repetida dos veces:
+OK   T3: el nido tiene hasta 5 + 3 por jugador conectado (14) infectados {"k":"nido","x":103.5,"y":37.5,"prog":0,"need":14,"zs":14,"left":90
+fallos: 0
+OK   T3: el nido tiene hasta 5 + 3 por jugador conectado (14) infectados {"k":"nido","x":71.5,"y":57.5,"prog":0,"need":14,"zs":14,"left":900
+fallos: 0
+
+=== Edición PC 18.6 (testpc) ===
+fallos: 0
+
+=== Prueba nueva v18.6 (mando y ratón) ===
+OK   el juego detecta el mando de prueba
+OK   el zombi agarra {"g":true,"need":4}
+OK   pulsando botones del mando se suelta (antes no se podía) {"g":false,"free":1,"taps":4,"txt":"Pulsa botones del mando rápido para soltarte"}
+OK   el aviso dice que pulses botones del mando "Pulsa botones del mando rápido para soltarte"
+OK   con «Forcejeo fácil», mantener un botón del mando también suelta {"g":false,"free":1,"txt":"Mantén pulsado un botón del mando para soltarte"}
+OK   B: rueda {"roll":true}
+OK   LT: corre y no ataca {"run":true,"atk":false}
+OK   RT: ataca true
+OK   stick derecho: el personaje mira hacia donde apuntas {"dir":-1,"want":-0.79}
+OK   al soltar el stick vuelve a mirar hacia donde camina {"aim":false,"mt":99.12757787060102}
+OK   rueda: abajo la siguiente arma, arriba la anterior ["knife","bat","knife","puños"]
+OK   con ratón y teclado no dice «toca» {"touch":false,"sleep":"Duermes… (pulsa una tecla para despertar)","map":true,"mt":"o se ven en el mapa.+−◎◐x1Haz clic en el mapa para marcar un des"}
+OK   Ajustes → Controles explica el mando
+OK   con PC186.off el mando funciona como antes
+OK   sin errores de página []
+fallos: 0
