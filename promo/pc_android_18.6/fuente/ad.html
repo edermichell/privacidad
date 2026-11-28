@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8">
+<link rel="stylesheet" href="assets/fonts.css">
+<style>
+:root{--cream:#f6ead0;--red:#e0402a;--red2:#a82418;--amber:#f2a84a;--green:#8fd16a;--blue:#5fb3ff}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:#000;overflow:hidden}
+#stage{position:relative;width:1920px;height:1080px;overflow:hidden;background:#000;font-family:'Press Start 2P',monospace;color:var(--cream)}
+body.p #stage{width:1080px;height:1920px}
+#bg{position:absolute;inset:0;overflow:hidden;display:none}
+#bgimg{position:absolute;inset:-60px;width:calc(100% + 120px);height:calc(100% + 120px);object-fit:cover;filter:blur(26px) brightness(.42) saturate(1.1)}
+body.p #bg{display:block}
+#vid{position:absolute;left:0;top:0;width:1920px;height:1080px;overflow:hidden}
+body.p #vid{top:470px;width:1080px;height:1130px;box-shadow:0 0 0 6px #000,0 0 70px rgba(0,0,0,.85)}
+#fg{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover}
+#vig{position:absolute;inset:0;background:radial-gradient(ellipse at 50% 50%,rgba(0,0,0,0) 52%,rgba(0,0,0,.6) 100%);pointer-events:none}
+#shade{position:absolute;left:0;right:0;bottom:0;height:42%;background:linear-gradient(0deg,rgba(0,0,0,.78),rgba(0,0,0,0))}
+body.p #shade{display:none}
+#scan{position:absolute;inset:0;background:repeating-linear-gradient(0deg,rgba(0,0,0,.12) 0 2px,rgba(0,0,0,0) 2px 4px);mix-blend-mode:multiply;pointer-events:none}
+#flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none}
+.ac{position:relative;display:inline-block}
+.ac::after{content:'';position:absolute;top:-.17em;left:.36em;width:.32em;height:.17em;background:currentColor;transform:skewX(-38deg)}
+.inv{display:inline-block;transform:rotate(180deg)}
+.txt{position:absolute;left:0;right:0;text-align:center;white-space:nowrap}
+.hl{font-size:88px;line-height:1.15;color:#fff3d6;text-shadow:7px 7px 0 var(--red2),-2px -2px 0 #000,2px -2px 0 #000,-2px 2px 0 #000,0 0 40px rgba(224,64,42,.55)}
+.hl em{font-style:normal;color:var(--amber)}
+.word{font-size:110px;color:#fff3d6;text-shadow:8px 8px 0 var(--red2),-3px -3px 0 #000,3px -3px 0 #000,-3px 3px 0 #000,3px 3px 0 #000}
+.bar{position:absolute;height:12px;background:linear-gradient(90deg,var(--red),var(--amber));box-shadow:0 0 18px rgba(242,168,74,.7)}
+.tag{position:absolute;font-family:'VT323',monospace;font-size:50px;letter-spacing:3px;color:var(--cream);background:rgba(8,14,10,.85);padding:6px 24px 4px 20px;border-left:10px solid var(--red);box-shadow:0 0 0 3px rgba(0,0,0,.55)}
+.tag i{font-style:normal;color:var(--amber)}
+.sub{font-family:'VT323',monospace;font-size:58px;color:var(--cream);text-shadow:3px 3px 0 #000}
+.sub b{color:var(--amber);font-weight:normal}
+/* dispositivos */
+#dev{position:absolute;inset:0;opacity:0;background:radial-gradient(80% 70% at 50% 45%,#1d1410,#060404)}
+.mon{position:absolute;background:#111;border:14px solid #222;border-bottom-width:22px;border-radius:14px;box-shadow:0 0 0 4px #000,0 30px 80px rgba(0,0,0,.8)}
+.mon img,.ph img{width:100%;height:100%;object-fit:cover;display:block}
+.stand{position:absolute;background:linear-gradient(#2a2a2a,#151515);box-shadow:0 0 0 4px #000}
+.ph{position:absolute;background:#111;border:16px solid #1c1c1c;border-left-width:26px;border-right-width:26px;border-radius:38px;box-shadow:0 0 0 4px #000,0 30px 80px rgba(0,0,0,.8);overflow:hidden}
+.lab{position:absolute;text-align:center;font-family:'VT323',monospace;color:var(--cream);text-shadow:3px 3px 0 #000}
+.lab b{display:block;font-family:'Press Start 2P',monospace;font-weight:normal;color:#fff3d6;text-shadow:5px 5px 0 var(--red2),0 0 22px rgba(224,64,42,.5)}
+.pill{display:inline-block;margin-top:14px;font-family:'Press Start 2P',monospace;font-size:22px;color:#0c0a06;background:var(--green);padding:12px 16px;box-shadow:5px 5px 0 #000}
+.pill.b{background:var(--blue)}
+/* final */
+#end{position:absolute;inset:0;opacity:0;background:radial-gradient(90% 75% at 50% 40%,rgba(28,14,10,.86),rgba(6,4,4,.97))}
+#end .row{position:absolute;left:0;right:0;text-align:center}
+.free{display:inline-block;font-size:46px;color:#0c0a06;background:var(--amber);padding:18px 26px;box-shadow:7px 7px 0 #000}
+.store{display:inline-block;margin:0 16px;font-family:'VT323',monospace;font-size:46px;line-height:1.05;color:#fff;background:#0b0b0b;border:4px solid #e9e2d0;border-radius:14px;padding:12px 26px 10px;text-align:left;box-shadow:6px 6px 0 #000}
+.store small{display:block;font-size:30px;color:#cfc6b0}
+.store .ic{display:inline-block;vertical-align:middle;margin-right:16px}
+</style></head>
+<body>
+<div id="stage">
+  <div id="bg"><img id="bgimg"></div>
+  <div id="vid"><img id="fg"></div>
+  <div id="vig"></div><div id="shade"></div>
+  <div id="layer"></div>
+  <div id="dev"></div>
+  <div id="end"></div>
+  <div id="scan"></div>
+  <div id="flash"></div>
+</div>
+<script>
+const P = new URLSearchParams(location.search).get('v') === 'p';
+if (P) document.body.classList.add('p');
+const W = P ? 1080 : 1920, H = P ? 1920 : 1080;
+const $ = id => document.getElementById(id);
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const eo = x => 1 - Math.pow(1 - clamp(x), 3);
+const eb = x => { x = clamp(x); const c1 = 1.9, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); };
+const rnd = n => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+let TL = null, E = {};
+const AC = { 'Á': 'A', 'É': 'E', 'Í': 'I', 'Ó': 'O', 'Ú': 'U' };
+const A = s => s.replace(/[ÁÉÍÓÚ]/g, c => `<span class="ac">${AC[c]}</span>`).replace(/¡/g, '<span class="inv">!</span>').replace(/¿/g, '<span class="inv">?</span>');
+const MONI = '<svg class="ic" width="54" height="46" viewBox="0 0 54 46"><rect x="3" y="3" width="48" height="30" rx="3" fill="none" stroke="#fff" stroke-width="5"/><rect x="21" y="35" width="12" height="5" fill="#fff"/><rect x="13" y="40" width="28" height="5" fill="#fff"/></svg>';
+const PHON = '<svg class="ic" width="34" height="52" viewBox="0 0 34 52"><rect x="3" y="3" width="28" height="46" rx="6" fill="none" stroke="#fff" stroke-width="5"/><rect x="13" y="40" width="8" height="4" fill="#fff"/></svg>';
+function add(parent, html) { const d = document.createElement('div'); d.innerHTML = html; const e = d.firstElementChild; parent.appendChild(e); return e; }
+function prep(tl) {
+  TL = tl; const L = $('layer');
+  E.h1 = add(L, `<div class="txt hl" style="top:${P ? 250 : 690}px;font-size:${P ? 66 : 88}px"></div>`);
+  E.h2 = add(L, `<div class="txt hl" style="top:${P ? 350 : 830}px;font-size:${P ? 44 : 60}px">${A('¿CUÁNTO')} <em>${A('DURARÍAS')}</em>?</div>`);
+  E.word = add(L, `<div class="txt word" style="top:${P ? 1655 : 790}px;font-size:${P ? 92 : 110}px"></div>`);
+  E.wbar = add(L, `<div class="bar" style="top:${P ? 1775 : 935}px;left:50%;width:0"></div>`);
+  E.tag = add(L, `<div class="tag" style="${P ? 'left:40px;top:380px' : 'right:70px;top:560px'}"></div>`);
+  E.sub = add(L, `<div class="txt sub" style="top:${P ? 1815 : 960}px;font-size:${P ? 50 : 54}px"></div>`);
+  // dispositivos
+  const D = $('dev');
+  if (P) {
+    E.dt = add(D, `<div class="txt hl" style="top:150px;font-size:62px">AHORA EN<br><em>PC</em> Y <em>ANDROID</em></div>`);
+    E.mon = add(D, `<div class="mon" style="left:90px;top:440px;width:900px;height:528px"><img></div>`);
+    add(D, `<div class="stand" style="left:490px;top:968px;width:100px;height:46px"></div>`); add(D, `<div class="stand" style="left:400px;top:1014px;width:280px;height:18px"></div>`);
+    E.ml = add(D, `<div class="lab" style="left:0;right:0;top:1050px;font-size:44px"><b style="font-size:40px">PC</b>teclado, ratón o mando <span class="pill b">MICROSOFT STORE</span></div>`);
+    E.ph = add(D, `<div class="ph" style="left:140px;top:1300px;width:800px;height:396px"><img></div>`);
+    E.pl = add(D, `<div class="lab" style="left:0;right:0;top:1712px;font-size:44px"><b style="font-size:40px">ANDROID</b>pantalla táctil <span class="pill">GOOGLE PLAY</span></div>`);
+  } else {
+    E.dt = add(D, `<div class="txt hl" style="top:70px;font-size:76px">AHORA EN <em>PC</em> Y <em>ANDROID</em></div>`);
+    E.mon = add(D, `<div class="mon" style="left:110px;top:190px;width:940px;height:540px"><img></div>`);
+    add(D, `<div class="stand" style="left:530px;top:730px;width:100px;height:44px"></div>`); add(D, `<div class="stand" style="left:440px;top:774px;width:280px;height:18px"></div>`);
+    E.ml = add(D, `<div class="lab" style="left:110px;width:940px;top:812px;font-size:44px"><b style="font-size:38px">PC</b>teclado, ratón o mando<br><span class="pill b">MICROSOFT STORE</span></div>`);
+    E.ph = add(D, `<div class="ph" style="left:1150px;top:300px;width:700px;height:346px"><img></div>`);
+    E.pl = add(D, `<div class="lab" style="left:1150px;width:700px;top:700px;font-size:44px"><b style="font-size:38px">ANDROID</b>pantalla táctil<br><span class="pill">GOOGLE PLAY</span></div>`);
+  }
+  E.dj = add(D, `<div class="txt sub" style="top:${P ? 1830 : 1005}px;font-size:${P ? 44 : 50}px;opacity:0">Mismas salas: <b>PC y Android juegan juntos</b></div>`);
+  // final
+  const N = $('end'), row = (html, top) => add(N, `<div class="row" style="top:${top}px">${html}</div>`);
+  if (P) {
+    E.icon = row(`<img src="assets/icon.png" style="width:300px;height:300px;image-rendering:pixelated;box-shadow:0 0 0 6px #000,0 20px 60px rgba(0,0,0,.7)">`, 230);
+    E.logo = row(`<img src="assets/title.png" style="width:900px">`, 600);
+    E.free = row(`<span class="free">GRATIS</span>`, 980);
+    E.s1 = row(`<span class="store">${MONI}<span style="display:inline-block;vertical-align:middle"><small>Disponible en</small>Microsoft Store</span></span>`, 1170);
+    E.s2 = row(`<span class="store">${PHON}<span style="display:inline-block;vertical-align:middle"><small>Disponible en</small>Google Play</span></span>`, 1340);
+    E.tl = row(`<span class="sub" style="font-size:52px">Busca <b>«Último Refugio»</b></span>`, 1560);
+  } else {
+    E.icon = row(`<img src="assets/icon.png" style="width:220px;height:220px;image-rendering:pixelated;box-shadow:0 0 0 6px #000,0 20px 60px rgba(0,0,0,.7)">`, 70);
+    E.logo = row(`<img src="assets/title.png" style="width:900px">`, 320);
+    E.free = row(`<span class="free">GRATIS</span>`, 660);
+    E.s1 = row(`<span class="store">${MONI}<span style="display:inline-block;vertical-align:middle"><small>Disponible en</small>Microsoft Store</span></span><span class="store">${PHON}<span style="display:inline-block;vertical-align:middle"><small>Disponible en</small>Google Play</span></span>`, 800);
+    E.s2 = null;
+    E.tl = row(`<span class="sub" style="font-size:52px">Busca <b>«Último Refugio»</b></span>`, 975);
+  }
+}
+const SRC = { cur: '', bg: '' };
+async function setFrame(t, src, src2) {
+  const fg = $('fg'), bgi = $('bgimg');
+  const loads = [];
+  const need = (img, s) => { if (img.getAttribute('src') !== s) { img.setAttribute('src', s); loads.push(img.decode().catch(() => {})); } };
+  need(fg, src); if (P) need(bgi, src);
+  if (src2) { need(E.mon.querySelector('img'), src2[0]); need(E.ph.querySelector('img'), src2[1]); }
+  await Promise.all(loads);
+  render(t);
+}
+function render(t) {
+  const clip = TL.clips.find(c => t >= c.a && t < c.b) || TL.clips[TL.clips.length - 1];
+  const lt = t - clip.a, dur = clip.b - clip.a, u = lt / dur;
+  // zoom y punch-in al inicio de cada corte
+  const z = (clip.z0 || 1) + ((clip.z1 || 1) - (clip.z0 || 1)) * u, punch = clip.ui ? 0 : 0.08 * Math.pow(1 - clamp(lt / 0.22), 2);
+  const sh = clip.ui ? 0 : 14 * (1 - clamp(lt / 0.3));
+  const sx = (rnd(Math.floor(t * 30) + 1) - .5) * sh, sy = (rnd(Math.floor(t * 30) + 77) - .5) * sh;
+  const fx = clip.fx ?? .5, fy = clip.fy ?? .5, sc = z + punch;
+  const ox = (0.5 - fx) * 100 * (sc - 1) / sc, oy = (0.5 - fy) * 100 * (sc - 1) / sc;
+  $('fg').style.transform = `translate(${sx}px,${sy}px) scale(${sc}) translate(${ox}%,${oy}%)`;
+  for (const k of ['h1', 'h2', 'word', 'tag', 'sub']) E[k].style.opacity = 0;
+  E.wbar.style.width = 0;
+  let flash = 0; if (lt < 0.12 && clip.a > 0 && !clip.noflash) flash = .5 * (1 - lt / 0.12);
+  // gancho
+  if (clip.hook) {
+    $('stage').style.filter = `brightness(${.2 + .8 * clamp(t / 0.6)})`;
+    const a1 = .35, a2 = 1.5, s = 'LA CIUDAD CAYÓ.';
+    if (t >= a1) { const n = Math.min(s.length, Math.floor((t - a1) / 0.055)); E.h1.innerHTML = A(s.slice(0, n)); E.h1.style.opacity = clamp((clip.b - t) / 0.25); }
+    if (t >= a2) { E.h2.style.opacity = clamp((clip.b - t) / 0.25); E.h2.style.transform = `scale(${.6 + .4 * eb((t - a2) / 0.35)})`; }
+  } else $('stage').style.filter = 'none';
+  if (clip.word) {
+    const k = eb(lt / 0.28); E.word.innerHTML = A(clip.word); E.word.style.opacity = lt < dur - .08 ? 1 : 0;
+    E.word.style.transform = `translateY(${(1 - k) * 60}px) scale(${.7 + .3 * k})`;
+    const bw = P ? 640 : 760; E.wbar.style.width = clamp(lt / 0.3) * bw + 'px'; E.wbar.style.marginLeft = -clamp(lt / 0.3) * bw / 2 + 'px';
+  }
+  if (clip.tag) { const k = eo(lt / 0.25); E.tag.innerHTML = '<i>◼</i> ' + clip.tag; E.tag.style.opacity = lt < dur - .08 ? 1 : 0; E.tag.style.transform = `translateX(${(1 - k) * (P ? -420 : 520)}px)`; }
+  if (clip.sub) { E.sub.innerHTML = clip.sub; E.sub.style.opacity = clamp((lt - .25) / 0.25) * (lt < dur - .08 ? 1 : 0); }
+  // dispositivos
+  const D = $('dev');
+  if (clip.dev) {
+    D.style.opacity = clamp(lt / 0.25);
+    const k1 = eb((lt - .1) / 0.45), k2 = eb((lt - .35) / 0.45);
+    E.dt.style.transform = `scale(${.7 + .3 * eb(lt / 0.35)})`; E.dt.style.opacity = clamp(lt / 0.2);
+    E.mon.style.transform = P ? `translateY(${(1 - k1) * -300}px)` : `translateX(${(1 - k1) * -700}px)`; E.ml.style.opacity = clamp((lt - .55) / 0.3);
+    E.ph.style.transform = P ? `translateY(${(1 - k2) * 600}px)` : `translateX(${(1 - k2) * 800}px) rotate(${(1 - k2) * 8}deg)`; E.pl.style.opacity = clamp((lt - .8) / 0.3);
+    E.dj.style.opacity = clamp((lt - 2.2) / 0.4);
+  } else D.style.opacity = 0;
+  // final
+  const N = $('end');
+  if (clip.end) {
+    N.style.opacity = clamp(lt / 0.35);
+    E.icon.style.transform = `scale(${.5 + .5 * eb(lt / 0.45)})`;
+    E.logo.style.opacity = clamp((lt - .25) / 0.3); E.logo.style.transform = `scale(${.8 + .2 * eb((lt - .25) / 0.4)})`;
+    E.free.style.opacity = clamp((lt - .7) / 0.2); E.free.style.transform = `scale(${.6 + .4 * eb((lt - .7) / 0.35)}) rotate(-2deg)`;
+    E.s1.style.opacity = clamp((lt - 1.1) / 0.3); E.s1.style.transform = `translateY(${(1 - eo((lt - 1.1) / 0.4)) * 60}px)`;
+    if (E.s2) { E.s2.style.opacity = clamp((lt - 1.35) / 0.3); E.s2.style.transform = `translateY(${(1 - eo((lt - 1.35) / 0.4)) * 60}px)`; }
+    E.tl.style.opacity = clamp((lt - 1.8) / 0.4);
+    if (lt > 1.1 && lt < 1.25) flash = Math.max(flash, .25);
+  } else N.style.opacity = 0;
+  $('flash').style.opacity = flash;
+}
+</script>
+</body></html>
