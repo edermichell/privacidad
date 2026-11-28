@@ -1,0 +1,21 @@
+Asunto: Último Refugio v18.6 «Mando y ratón» — ¿alguien tiene un mando?
+
+Hola equipo:
+
+La v18.6 incluye todo lo de la 18.5 (consejos de uno en uno, historia que avanza día a día) y mejora el juego con mando. Además, ahora el juego también está en Microsoft Store para PC: gratis, sin anuncios y con las mismas salas, así que pueden jugar juntos PC y Android.
+
+LO NUEVO
+- Mando: si un zombi te agarra, te sueltas pulsando cualquier botón (antes con mando no se podía).
+- Mando: B rueda, LT corre y el stick derecho apunta. Todos los botones están en Ajustes → Controles.
+- Ratón (PC): la rueda cambia de arma.
+- Con teclado y ratón, los avisos ya no dicen «toca».
+
+QUÉ NECESITO QUE PRUEBEN
+1. Si tienen un mando Bluetooth: conéctenlo al teléfono y jueguen 10 minutos. ¿Se siente cómodo? ¿Falta algún botón?
+2. Dejen que un zombi los agarre y suéltense con el mando. ¿El aviso dice qué pulsar?
+3. Sin mando: ¿todo sigue igual que antes?
+4. Si juegan en PC (Microsoft Store): ¿algo raro con teclado, ratón o en pantalla completa?
+
+Cualquier cosa rara, con captura y modelo de teléfono o de mando. ¡Gracias!
+
+[PEGAR AQUÍ el enlace de la prueba cerrada]

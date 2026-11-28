@@ -1,0 +1,15 @@
+PLAY CONSOLE → «¿Qué novedades hay en esta versión?» (máximo 500 caracteres por idioma)
+
+--- Español (Latinoamérica / España) ---
+Novedades de la v18.6:
+• Mando: te sueltas de un agarrón pulsando cualquier botón; B rueda, LT corre y el stick derecho apunta.
+• Ratón: la rueda cambia de arma.
+• Con teclado y ratón los avisos ya no dicen «toca».
+• Incluye la v18.5: consejos de uno en uno y una historia que avanza día a día; el helicóptero vuela desde el día 7.
+
+--- English (optional) ---
+What's new in v18.6:
+• Gamepad: press any button to break free from a grab; B rolls, LT sprints and the right stick aims.
+• Mouse: the wheel switches weapons.
+• With keyboard and mouse, prompts no longer say "tap".
+• Includes v18.5: tips one at a time and a story that unfolds day by day; the helicopter flies from day 7.
