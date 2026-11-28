@@ -64,6 +64,20 @@ Resultado: el **Panel** muestra los ingresos de hoy, ayer, los últimos 7 días 
 
 > La clave se guarda solo en tu computadora (en `data/`), nunca se muestra de nuevo, no llega al navegador de los demás usuarios y no se incluye en los respaldos. No la compartas por chat ni por correo.
 
+## Datos de Google Play
+
+El sistema lee los informes de **Play Console** (instalaciones, desinstalaciones, dispositivos activos, calificación y compras dentro de la app), las **reseñas** de la última semana y las **ganancias** mensuales. Revisa cada 3 horas; Google publica los informes con 1 a 3 días de retraso.
+
+Configuración (una sola vez), en **Configuración → 🔌 Integraciones → Google Play**:
+1. En **console.cloud.google.com**: crea una **cuenta de servicio** y descarga su **clave JSON**. Activa la **Google Play Android Developer API** (para las reseñas).
+2. En **Play Console → Usuarios y permisos**: invita el correo de la cuenta de servicio con «Ver información de la app y descargar informes masivos», «Ver datos financieros…» y «Responder a reseñas».
+3. En **Play Console → Descargar informes → Estadísticas**: copia el **URI de Cloud Storage** (`gs://pubsite_prod…`).
+4. En el sistema: pega el URI, sube el archivo JSON y pulsa **Guardar**. En **Juegos → Portafolio**, escribe el **ID del paquete** de cada juego.
+
+Google puede tardar hasta 24 horas en activar los permisos de una cuenta nueva. El resultado se ve en el **Panel** y en **Juegos → 📱 Google Play**. Las ganancias de cada mes y la comisión de Google se registran solas en Contabilidad, y el portafolio de juegos actualiza sus descargas, usuarios activos y calificación.
+
+> El archivo JSON se guarda solo en tu computadora, no se vuelve a mostrar, no llega al navegador de los usuarios y no se incluye en los respaldos.
+
 ## Seguridad incluida
 
 - Contraseña guardada con **scrypt + sal aleatoria** (no se puede leer ni recuperar).

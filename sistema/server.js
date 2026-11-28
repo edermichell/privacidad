@@ -11,6 +11,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { RESOURCES } = require('./schema');
 const nomina = require('./nomina');
 const unity = require('./unity');
+const gplay = require('./googleplay');
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -110,7 +111,15 @@ const secreto = (k) => { const r = db.prepare('SELECT valor FROM secretos WHERE 
 const ponerSecreto = (k, v) => (v ? db.prepare('INSERT INTO secretos (clave, valor) VALUES (?, ?) ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor').run(k, v)
   : db.prepare('DELETE FROM secretos WHERE clave = ?').run(k));
 const estado = (k, v) => db.prepare('INSERT INTO config (clave, valor) VALUES (?, ?) ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor').run(k, v);
-for (const [k, v] of [['unity_org_id', ''], ['unity_contabilizar', '1']]) insCfg.run(k, v);
+for (const [k, v] of [['unity_org_id', ''], ['unity_contabilizar', '1'], ['play_bucket', ''], ['play_contabilizar', '1']]) insCfg.run(k, v);
+db.exec(`
+  CREATE TABLE IF NOT EXISTS play_stats (paquete TEXT, fecha TEXT, instalaciones INTEGER, desinstalaciones INTEGER, actualizaciones INTEGER,
+    activos INTEGER, total INTEGER, calificacion_dia REAL, calificacion_total REAL, PRIMARY KEY (paquete, fecha));
+  CREATE TABLE IF NOT EXISTS play_ventas (fecha TEXT, paquete TEXT, producto TEXT, moneda TEXT, pedidos INTEGER, monto REAL,
+    PRIMARY KEY (fecha, paquete, producto, moneda));
+  CREATE TABLE IF NOT EXISTS play_resenas (id TEXT PRIMARY KEY, paquete TEXT, autor TEXT, estrellas INTEGER, texto TEXT, idioma TEXT,
+    version TEXT, dispositivo TEXT, fecha TEXT, respondida INTEGER);
+`);
 
 // Juego inicial de ejemplo
 if (db.prepare('SELECT COUNT(*) n FROM juegos').get().n === 0) {
@@ -436,6 +445,85 @@ async function sincronizarUnity(origen = 'automática') {
   try { return await sincronizando; } finally { sincronizando = null; }
 }
 
+// ───────────────────────── Google Play ─────────────────────────
+let sincronizandoPlay = null;
+function upsertMovimiento(comprobante, datos) {
+  const ex = db.prepare('SELECT id FROM movimientos WHERE origen = ? AND comprobante = ?').get(datos.origen, comprobante);
+  if (ex) actualizar('movimientos', ex.id, { ...datos, comprobante }); else insertar('movimientos', { ...datos, comprobante });
+}
+async function sincronizarPlay(origen = 'automática') {
+  if (sincronizandoPlay) return sincronizandoPlay;
+  sincronizandoPlay = (async () => {
+    const cfg = getConfig();
+    const cuentaTxt = secreto('play_cuenta');
+    if (!cfg.play_bucket || !cuentaTxt) return { ok: false, error: 'Falta configurar el bucket de informes o la cuenta de servicio de Google Play.' };
+    const paquetes = db.prepare("SELECT DISTINCT TRIM(paquete) p FROM juegos WHERE paquete IS NOT NULL AND TRIM(paquete) <> ''").all().map((r) => r.p);
+    if (!paquetes.length) return { ok: false, error: 'Escriba el «ID del paquete» (ej.: com.impulso.ultimorefugio) de sus juegos en Juegos → Portafolio.' };
+    try {
+      const d = await gplay.descargar({ cuenta: JSON.parse(cuentaTxt), bucket: cfg.play_bucket, paquetes, meses: 3 });
+      const trm = Number(cfg.trm) || 0;
+      const avisos = [...d.avisos];
+      tx(() => {
+        const upS = db.prepare(`INSERT INTO play_stats VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(paquete, fecha) DO UPDATE SET
+          instalaciones = excluded.instalaciones, desinstalaciones = excluded.desinstalaciones, actualizaciones = excluded.actualizaciones,
+          activos = excluded.activos, total = excluded.total, calificacion_dia = excluded.calificacion_dia, calificacion_total = excluded.calificacion_total`);
+        for (const r of d.estadisticas) upS.run(r.paquete, r.fecha, r.instalaciones, r.desinstalaciones, r.actualizaciones, r.activos, r.total, r.calificacion_dia, r.calificacion_total);
+        // Ventas: se reemplazan los meses descargados, agrupadas por día, producto y moneda
+        const meses = [...new Set(d.ventas.map((v) => v.fecha.slice(0, 7)))];
+        for (const m of meses) db.prepare('DELETE FROM play_ventas WHERE fecha LIKE ?').run(m + '-%');
+        const agr = {};
+        for (const v of d.ventas) { const k = [v.fecha, v.paquete, v.producto, v.moneda].join('|'); const a = (agr[k] ||= { ...v, pedidos: 0, monto: 0 }); a.pedidos++; a.monto += v.monto; }
+        const insV = db.prepare('INSERT INTO play_ventas VALUES (?, ?, ?, ?, ?, ?)');
+        for (const a of Object.values(agr)) insV.run(a.fecha, a.paquete, a.producto, a.moneda, a.pedidos, Math.round(a.monto * 100) / 100);
+        const upR = db.prepare(`INSERT INTO play_resenas VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET estrellas = excluded.estrellas,
+          texto = excluded.texto, version = excluded.version, fecha = excluded.fecha, respondida = excluded.respondida`);
+        for (const r of d.resenas) upR.run(r.id, r.paquete, r.autor, r.estrellas, r.texto, r.idioma, r.version, r.dispositivo, r.fecha, r.respondida);
+        db.prepare("DELETE FROM play_resenas WHERE fecha < ?").run(new Date(Date.now() - 365 * 864e5).toISOString());
+        // Cifras del portafolio de juegos con el último dato disponible
+        for (const pkg of paquetes) {
+          const u = db.prepare('SELECT * FROM play_stats WHERE paquete = ? ORDER BY fecha DESC LIMIT 1').get(pkg);
+          if (!u) continue;
+          const cal = db.prepare('SELECT calificacion_total c FROM play_stats WHERE paquete = ? AND calificacion_total > 0 ORDER BY fecha DESC LIMIT 1').get(pkg);
+          const datos = {};
+          if (u.total > 0) datos.descargas = u.total;
+          if (u.activos > 0) datos.usuarios_activos = u.activos;
+          if (cal) datos.calificacion = Math.round(cal.c * 100) / 100;
+          if (Object.keys(datos).length) for (const j of db.prepare('SELECT id FROM juegos WHERE TRIM(paquete) = ?').all(pkg)) actualizar('juegos', j.id, datos);
+        }
+        // Ganancias reales (informe mensual de Google) → Contabilidad
+        if (cfg.play_contabilizar === '1') {
+          const porMes = {};
+          for (const g of d.ganancias) {
+            const m = (porMes[g.mes] ||= { ingreso: 0, comision: 0, moneda: g.moneda });
+            if (/google fee/i.test(g.tipo)) m.comision += g.monto;
+            else if (/charge/i.test(g.tipo)) m.ingreso += g.monto;
+          }
+          for (const [mes, m] of Object.entries(porMes)) {
+            const factor = m.moneda === 'COP' ? 1 : m.moneda === 'USD' && trm > 0 ? trm : 0;
+            if (!factor) { avisos.push(`Ganancias de ${mes} en ${m.moneda}: no se registraron en Contabilidad (solo se convierten COP y USD).`); continue; }
+            const [y, mm] = mes.split('-').map(Number);
+            const fecha = new Date(Date.UTC(y, mm, 0)).toISOString().slice(0, 10);
+            const nota = `Generado desde el informe de ganancias de Google Play (${m.moneda}${factor !== 1 ? ` × TRM ${trm}` : ''}).`;
+            if (m.ingreso) upsertMovimiento(`PLAY-${mes}`, { fecha, tipo: 'Ingreso', categoria: '4136 Compras dentro de la app', descripcion: `Google Play ${mes} — ventas (${m.moneda} ${m.ingreso.toFixed(2)})`, valor: Math.round(m.ingreso * factor), medio_pago: 'Pasarela / Tienda (Play, Unity)', origen: 'googleplay', notas: nota });
+            if (m.comision) upsertMovimiento(`PLAY-FEE-${mes}`, { fecha, tipo: 'Gasto', categoria: '5165 Comisiones de tiendas (Play/App Store)', descripcion: `Google Play ${mes} — comisión de Google (${m.moneda} ${Math.abs(m.comision).toFixed(2)})`, valor: Math.round(Math.abs(m.comision) * factor), medio_pago: 'Pasarela / Tienda (Play, Unity)', origen: 'googleplay', notas: nota });
+          }
+        }
+      });
+      estado('play_ultima_sync', ahora());
+      estado('play_ultimo_error', '');
+      estado('play_avisos', JSON.stringify(avisos.slice(0, 10)));
+      return { ok: true, estadisticas: d.estadisticas.length, ventas: d.ventas.length, resenas: d.resenas.length, avisos };
+    } catch (e) {
+      const msg = e instanceof gplay.ErrorGoogle ? e.message : 'Error inesperado al leer los informes de Google Play.';
+      if (!(e instanceof gplay.ErrorGoogle)) console.error(e);
+      estado('play_ultimo_error', `${ahora()} · ${msg}`);
+      if (origen === 'manual') log('integracion_error', `Google Play: ${msg}`, '', 'sistema');
+      return { ok: false, error: msg };
+    }
+  })();
+  try { return await sincronizandoPlay; } finally { sincronizandoPlay = null; }
+}
+
 // ───────────────────────── Rutas API ─────────────────────────
 async function api(req, res, url) {
   const ip = ipDe(req);
@@ -710,7 +798,11 @@ async function api(req, res, url) {
     exigirAdmin(yo);
     const c = getConfig();
     return json(res, 200, { unity: { org_id: c.unity_org_id, clave_configurada: !!secreto('unity_clave'), contabilizar: c.unity_contabilizar === '1',
-      trm: c.trm, ultima_sync: c.unity_ultima_sync || '', ultimo_error: c.unity_ultimo_error || '' } });
+      trm: c.trm, ultima_sync: c.unity_ultima_sync || '', ultimo_error: c.unity_ultimo_error || '' },
+      play: { bucket: c.play_bucket, cuenta_email: (() => { try { return JSON.parse(secreto('play_cuenta') || '{}').client_email || ''; } catch { return ''; } })(),
+        contabilizar: c.play_contabilizar === '1', ultima_sync: c.play_ultima_sync || '', ultimo_error: c.play_ultimo_error || '',
+        avisos: (() => { try { return JSON.parse(c.play_avisos || '[]'); } catch { return []; } })(),
+        paquetes: db.prepare("SELECT nombre, paquete FROM juegos WHERE paquete IS NOT NULL AND TRIM(paquete) <> ''").all() } });
   }
   if (p === '/api/integraciones' && method === 'PUT') {
     exigirAdmin(yo);
@@ -728,7 +820,20 @@ async function api(req, res, url) {
     if (b.borrar_clave) ponerSecreto('unity_clave', '');
     if (b.trm !== undefined) { const t = Number(b.trm); if (!(t > 0 && t < 100000)) throw new HttpError(400, 'La TRM debe ser un número positivo.'); estado('trm', String(t)); }
     if (b.unity_contabilizar !== undefined) estado('unity_contabilizar', b.unity_contabilizar ? '1' : '0');
-    log('integraciones', `Unity Ads actualizado${b.unity_clave ? ' (nueva clave)' : ''}${b.borrar_clave ? ' (clave borrada)' : ''}`, ip, quien);
+    if (b.play_bucket !== undefined) {
+      const bk = gplay.normBucket(b.play_bucket);
+      if (bk && !/^[a-z0-9][a-z0-9._-]{2,220}$/.test(bk)) throw new HttpError(400, 'El bucket de Google Play no es válido. Copie el «Cloud Storage URI» de Play Console (empieza por gs://pubsite_prod).');
+      estado('play_bucket', bk);
+    }
+    if (b.play_cuenta) {
+      let c;
+      try { c = gplay.validarCuentaServicio(String(b.play_cuenta)); } catch (e) { throw new HttpError(400, e.message); }
+      ponerSecreto('play_cuenta', JSON.stringify(c));
+    }
+    if (b.borrar_play) ponerSecreto('play_cuenta', '');
+    if (b.play_contabilizar !== undefined) estado('play_contabilizar', b.play_contabilizar ? '1' : '0');
+    const que = [b.unity_clave !== undefined || b.unity_org_id !== undefined || b.borrar_clave ? 'Unity Ads' : '', b.play_bucket !== undefined || b.play_cuenta || b.borrar_play ? 'Google Play' : ''].filter(Boolean).join(' y ') || 'Integraciones';
+    log('integraciones', `${que} actualizado${b.unity_clave ? ' (nueva clave de Unity)' : ''}${b.play_cuenta ? ' (nueva cuenta de servicio de Google)' : ''}${b.borrar_clave || b.borrar_play ? ' (credencial borrada)' : ''}`, ip, quien);
     return json(res, 200, { ok: true });
   }
   if (p === '/api/integraciones/unity/sincronizar' && method === 'POST') {
@@ -737,6 +842,25 @@ async function api(req, res, url) {
     log('integraciones', r.ok ? `Unity sincronizado (${r.filas} filas)` : `Unity: error al sincronizar`, ip, quien);
     if (!r.ok) throw new HttpError(502, r.error);
     return json(res, 200, r);
+  }
+  if (p === '/api/integraciones/play/sincronizar' && method === 'POST') {
+    exigirAdmin(yo);
+    const r = await sincronizarPlay('manual');
+    log('integraciones', r.ok ? `Google Play sincronizado (${r.estadisticas} días, ${r.ventas} ventas, ${r.resenas} reseñas)` : 'Google Play: error al sincronizar', ip, quien);
+    if (!r.ok) throw new HttpError(502, r.error);
+    return json(res, 200, r);
+  }
+  if (p === '/api/play/estadisticas' && method === 'GET') {
+    exigir(yo, 'juegos', 'ver');
+    const dias = Math.min(400, Math.max(1, Number(url.searchParams.get('dias')) || 30));
+    const desde = new Date(Date.now() - dias * 864e5).toISOString().slice(0, 10);
+    const c = getConfig();
+    return json(res, 200, {
+      configurado: !!(c.play_bucket && secreto('play_cuenta')), ultima_sync: c.play_ultima_sync || '', ultimo_error: c.play_ultimo_error || '', trm: Number(c.trm) || 0,
+      estadisticas: db.prepare('SELECT * FROM play_stats WHERE fecha >= ? ORDER BY fecha').all(desde),
+      ventas: db.prepare('SELECT * FROM play_ventas WHERE fecha >= ? ORDER BY fecha').all(desde),
+      resenas: db.prepare('SELECT * FROM play_resenas ORDER BY fecha DESC LIMIT 50').all(),
+    });
   }
   if (p === '/api/unity/estadisticas' && method === 'GET') {
     exigir(yo, 'juegos', 'ver');
@@ -964,7 +1088,10 @@ if (require.main === module) {
     // Unity: primera sincronización al minuto de arrancar y luego cada hora.
     setTimeout(() => sincronizarUnity(), 60 * 1000).unref();
     setInterval(() => sincronizarUnity(), 60 * 60 * 1000).unref();
+    // Google Play publica informes diarios: se revisa a los 2 minutos de arrancar y luego cada 3 horas.
+    setTimeout(() => sincronizarPlay(), 2 * 60 * 1000).unref();
+    setInterval(() => sincronizarPlay(), 3 * 60 * 60 * 1000).unref();
   });
 }
 
-module.exports = { server, db, arrancar, sincronizarUnity };
+module.exports = { server, db, arrancar, sincronizarUnity, sincronizarPlay };

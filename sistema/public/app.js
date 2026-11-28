@@ -71,7 +71,8 @@
     bg.addEventListener('mousedown', (e) => { if (e.target === bg) cerrar(); });
     $$('[data-cerrar]', root).forEach((b) => b.addEventListener('click', cerrar));
     const primero = $('input, select, textarea', root);
-    if (primero) setTimeout(() => primero.focus(), 30);
+    // Enfoca el primer campo solo si la persona todavía no hizo clic en otro
+    if (primero) setTimeout(() => { if (!root.contains(document.activeElement)) primero.focus(); }, 30);
     return { el: $('.modal', root), cerrar };
   }
   function confirmar(texto, { ok = 'Eliminar', peligro = true } = {}) {
@@ -522,12 +523,35 @@
   const ecpm = (x) => (x.vistas ? usd((x.usd / x.vistas) * 1000) : '—');
   const haceCuanto = (iso) => { if (!iso) return 'nunca'; const m = Math.round((Date.now() - Date.parse(iso)) / 60000); return m < 1 ? 'hace un momento' : m < 60 ? `hace ${m} min` : m < 1440 ? `hace ${Math.round(m / 60)} h` : fts(Date.parse(iso)); };
 
+  function resumenPlay(d, n) {
+    const desde = diasAtras(n - 1);
+    const est = d.estadisticas.filter((r) => r.fecha >= desde);
+    const ult = d.estadisticas.length ? d.estadisticas[d.estadisticas.length - 1].fecha : '';
+    // dispositivos activos y calificación: último dato de cada paquete
+    const ultimos = {};
+    for (const r of d.estadisticas) { if (r.activos) (ultimos[r.paquete] ||= {}).activos = r.activos; if (r.calificacion_total) (ultimos[r.paquete] ||= {}).cal = r.calificacion_total; }
+    const cals = Object.values(ultimos).map((x) => x.cal).filter(Boolean);
+    const ventas = d.ventas.filter((v) => v.fecha >= desde);
+    const porMoneda = {};
+    for (const v of ventas) porMoneda[v.moneda] = (porMoneda[v.moneda] || 0) + v.monto;
+    const hace7 = Date.now() - 7 * 864e5;
+    return {
+      inst: sum(est, 'instalaciones'), desinst: sum(est, 'desinstalaciones'), ultimaFecha: ult,
+      activos: sum(Object.values(ultimos), 'activos'), calificacion: cals.length ? Math.round((cals.reduce((a, b) => a + b, 0) / cals.length) * 100) / 100 : 0,
+      pedidos: sum(ventas, 'pedidos'), porMoneda,
+      resenas7: d.resenas.filter((r) => Date.parse(r.fecha) >= hace7).length, sinResp: d.resenas.filter((r) => !r.respondida && Date.parse(r.fecha) >= hace7).length,
+    };
+  }
+  const estrellas = (n) => '★'.repeat(Math.round(n)) + '☆'.repeat(Math.max(0, 5 - Math.round(n)));
+
   VISTAS.panel = async (el) => {
     const vis = ['movimientos', 'empleados', 'facturas', 'contratos', 'campanas', 'juegos', 'documentos', 'tareas'].filter((n) => puede(MOD[n]));
     await Promise.all([cargar(...vis), puede('facturas') ? cargarOpc('facturas', 'terceros') : null]);
     const nominas = puede('nomina') ? await api('GET', '/api/nomina') : [];
     const uni = puede('juegos') ? await api('GET', '/api/unity/estadisticas?dias=40').catch(() => null) : null;
     const ur = uni && uni.filas.length ? resumenUnity(uni.filas) : null;
+    const gp = puede('juegos') ? await api('GET', '/api/play/estadisticas?dias=60').catch(() => null) : null;
+    const pr = gp && (gp.estadisticas.length || gp.resenas.length) ? resumenPlay(gp, 7) : null;
     const C = {};
     for (const n of ['movimientos', 'empleados', 'facturas', 'contratos', 'campanas', 'juegos', 'documentos', 'tareas']) C[n] = vis.includes(n) ? S.cache[n] : [];
     const mes = mesActual(), anio = mes.slice(0, 4);
@@ -559,6 +583,12 @@
         ${kpi('Últimos 7 días', usd(ur.sem.usd), `≈ ${money(ur.sem.usd * uni.trm)}`)}
         ${kpi('Este mes', usd(ur.mes.usd), `≈ ${money(ur.mes.usd * uni.trm)} · <a href="#/juegos/unity">ver detalle</a>`)}
       </div><p class="small muted">🔄 Unity Ads: datos de ${esc(haceCuanto(uni.ultima_sync))}. Se actualiza solo cada hora; esta pantalla se refresca cada minuto.</p>` : ''}
+      ${pr ? `<div class="kpis">
+        ${kpi('Instalaciones (7 días)', NUM.format(pr.inst), pr.ultimaFecha ? `Hasta el ${esc(fdate(pr.ultimaFecha))} · neto ${NUM.format(pr.inst - pr.desinst)}` : 'Sin datos aún', 'ok')}
+        ${kpi('Dispositivos activos', pr.activos ? NUM.format(pr.activos) : '—', 'Google Play')}
+        ${kpi('Calificación', pr.calificacion ? `${NUM.format(pr.calificacion)} ★` : '—', `${pr.resenas7} reseña(s) esta semana${pr.sinResp ? ` · ${pr.sinResp} sin responder` : ''}`)}
+        ${kpi('Ventas en la app (7 días)', String(pr.pedidos), Object.entries(pr.porMoneda).map(([m, v]) => `${esc(m)} ${NUM.format(Math.round(v * 100) / 100)}`).join(' · ') || 'Sin ventas', '')}
+      </div><p class="small muted">📱 Google Play: datos de ${esc(haceCuanto(gp.ultima_sync))}. Google publica los informes con 1 a 3 días de retraso. <a href="#/juegos/play">Ver detalle</a></p>` : ''}
       <div class="kpis">
         ${puede('contabilidad') ? kpi('Ingresos del mes', money(ing(movMes)), `Año: ${money(ing(movAnio))}`) + kpi('Gastos del mes', money(gas(movMes)), `Año: ${money(gas(movAnio))}`) + kpi('Resultado del mes', money(ing(movMes) - gas(movMes)), `Año: ${money(ing(movAnio) - gas(movAnio))}`, ing(movMes) - gas(movMes) >= 0 ? 'ok' : 'bad') : ''}
         ${puede('facturas') ? kpi('Cuentas por cobrar', money(sum(pendientes, 'total')), `${pendientes.length} pendiente(s) · ${vencidas.length} vencida(s)`) : ''}
@@ -964,11 +994,66 @@
 
   // ───────────────────────── Juegos ─────────────────────────
   VISTAS.juegos = async (el, [sub = 'lista']) => {
-    el.innerHTML = tabs(el, 'juegos', [['lista', 'Portafolio'], ['unity', '📈 Ingresos Unity Ads']], sub) + '<div id="jv"></div>';
+    el.innerHTML = tabs(el, 'juegos', [['lista', 'Portafolio'], ['play', '📱 Google Play'], ['unity', '📈 Ingresos Unity Ads']], sub) + '<div id="jv"></div>';
     const jv = $('#jv', el);
     if (sub === 'unity') return vistaUnity(jv);
+    if (sub === 'play') return vistaPlay(jv);
     return vistaJuegos(jv);
   };
+  async function vistaPlay(el) {
+    const d = await api('GET', '/api/play/estadisticas?dias=400');
+    await cargar('juegos');
+    if (!d.configurado && !d.estadisticas.length) {
+      el.innerHTML = `<div class="card"><h2>📱 Google Play</h2><p>Aún no está conectado con Google Play. ${S.yo.admin ? 'Configúrelo en <a href="#/configuracion/integraciones">Configuración → Integraciones</a>.' : 'Pídale al administrador que lo configure en Configuración → Integraciones.'}</p></div>`;
+      return;
+    }
+    const nombre = (pkg) => { const j = S.cache.juegos.find((x) => String(x.paquete || '').trim() === pkg); return j ? j.nombre : pkg; };
+    const paquetes = [...new Set([...d.estadisticas.map((r) => r.paquete), ...d.resenas.map((r) => r.paquete)])];
+    el.innerHTML = `<div class="toolbar"><label class="check">Periodo <select id="dias"><option value="7">7 días</option><option value="30" selected>30 días</option><option value="90">90 días</option><option value="365">12 meses</option></select></label>
+      ${paquetes.length > 1 ? `<label class="check">Juego <select id="pkg"><option value="">Todos</option>${paquetes.map((p) => `<option value="${esc(p)}">${esc(nombre(p))}</option>`).join('')}</select></label>` : ''}
+      <span class="grow"></span><span class="small muted">Datos de ${esc(haceCuanto(d.ultima_sync))} · Google publica con 1–3 días de retraso</span>${S.yo.admin ? '<button id="sync">🔄 Sincronizar ahora</button>' : ''}</div>
+      ${d.ultimo_error ? `<div class="alerta bad">Último error al sincronizar: ${esc(d.ultimo_error)}</div>` : ''}<div id="pv"></div>`;
+    const pintar = () => {
+      const n = Number($('#dias', el).value), pk = $('#pkg', el) ? $('#pkg', el).value : '';
+      const f = (rows) => (pk ? rows.filter((r) => r.paquete === pk) : rows);
+      const dd = { estadisticas: f(d.estadisticas), ventas: f(d.ventas), resenas: f(d.resenas) };
+      const r = resumenPlay(dd, n);
+      const fechas = Array.from({ length: n }, (_, i) => diasAtras(n - 1 - i));
+      const serie = (k) => fechas.map((x) => sum(dd.estadisticas.filter((e) => e.fecha === x), k));
+      const desde = diasAtras(n - 1);
+      const prod = {};
+      for (const v of dd.ventas.filter((x) => x.fecha >= desde)) { const k = `${v.paquete}|${v.producto}|${v.moneda}`; const a = (prod[k] ||= { ...v, pedidos: 0, monto: 0 }); a.pedidos += v.pedidos; a.monto += v.monto; }
+      const prods = Object.values(prod).sort((a, b) => b.pedidos - a.pedidos);
+      const dist = [5, 4, 3, 2, 1].map((e) => [e, dd.resenas.filter((x) => x.estrellas === e).length]);
+      const maxDist = Math.max(1, ...dist.map((x) => x[1]));
+      $('#pv', el).innerHTML = `<div class="kpis">
+          ${kpi('Instalaciones', NUM.format(r.inst), `Desinstalaciones: ${NUM.format(r.desinst)}`, 'ok')}
+          ${kpi('Crecimiento neto', NUM.format(r.inst - r.desinst), 'Instalaciones − desinstalaciones', r.inst - r.desinst >= 0 ? 'ok' : 'bad')}
+          ${kpi('Dispositivos activos', r.activos ? NUM.format(r.activos) : '—', r.ultimaFecha ? `Al ${esc(fdate(r.ultimaFecha))}` : '')}
+          ${kpi('Calificación', r.calificacion ? `${NUM.format(r.calificacion)} ★` : '—', r.calificacion ? estrellas(r.calificacion) : '')}
+          ${kpi('Compras en la app', String(r.pedidos), Object.entries(r.porMoneda).map(([m, v]) => `${esc(m)} ${NUM.format(Math.round(v * 100) / 100)}`).join(' · ') || 'Sin ventas en el periodo')}
+        </div>
+        <div class="card"><h2>Instalaciones y desinstalaciones por día</h2>${graficoBarras(fechas, [{ nombre: 'Instalaciones', clase: 's1', valores: serie('instalaciones') }, { nombre: 'Desinstalaciones', clase: 's2', valores: serie('desinstalaciones') }], { titulo: 'Instalaciones y desinstalaciones diarias en Google Play', etiqueta: (x) => String(Number(x.slice(8))), periodo: fdate, formato: (v) => NUM.format(v), cadaN: n > 31 ? Math.ceil(n / 15) : n > 14 ? 2 : 0 })}
+          <p class="small muted">Pase el cursor sobre una barra para ver el valor. Los últimos días pueden aparecer vacíos hasta que Google publique el informe.</p></div>
+        <div class="cols-2">
+          <div class="card"><h2>🛒 Compras dentro de la app</h2>${prods.length ? `<div class="tabla-wrap"><table><thead><tr><th>Producto</th><th class="num">Pedidos</th><th class="num">Monto</th></tr></thead><tbody>
+            ${prods.map((v) => `<tr><td>${esc(v.producto)}${paquetes.length > 1 ? `<br><span class="small muted">${esc(nombre(v.paquete))}</span>` : ''}</td><td class="num">${NUM.format(v.pedidos)}</td><td class="num">${esc(v.moneda)} ${NUM.format(Math.round(v.monto * 100) / 100)}</td></tr>`).join('')}</tbody></table></div>
+            <p class="small muted">Montos en la moneda del comprador, antes de la comisión de Google. El valor neto en pesos llega a Contabilidad con el informe mensual de ganancias.</p>` : '<p class="muted">Sin compras en este periodo.</p>'}</div>
+          <div class="card"><h2>⭐ Reseñas recientes</h2>
+            ${dd.resenas.length ? `<div class="grid" style="grid-template-columns:auto 1fr auto;gap:4px 10px;align-items:center;margin-bottom:12px">${dist.map(([e, c]) => `<span class="small">${e} ★</span><div class="bar"><span style="width:${(c / maxDist) * 100}%"></span></div><span class="small muted">${c}</span>`).join('')}</div>
+            <ul class="lista">${dd.resenas.slice(0, 15).map((x) => `<li style="display:block"><div><b>${esc(estrellas(x.estrellas))}</b> <span class="small muted">${esc(x.autor)} · ${esc(x.fecha ? fts(Date.parse(x.fecha)) : '')}${x.version ? ` · v${esc(x.version)}` : ''}${x.dispositivo ? ` · ${esc(x.dispositivo)}` : ''}</span> ${x.respondida ? '<span class="badge ok">Respondida</span>' : '<span class="badge warn">Sin responder</span>'}</div><div>${esc(x.texto)}</div></li>`).join('')}</ul>
+            <p class="small muted">Google solo entrega por API las reseñas de los últimos 7 días; el sistema las va guardando para que tenga el historial. Respóndalas desde Play Console.</p>` : '<p class="muted">No hay reseñas recientes (Google solo entrega las de la última semana).</p>'}</div>
+        </div>`;
+    };
+    pintar();
+    $('#dias', el).addEventListener('change', pintar);
+    $('#pkg', el)?.addEventListener('change', pintar);
+    $('#sync', el)?.addEventListener('click', async (e) => {
+      e.target.disabled = true; e.target.textContent = 'Sincronizando…';
+      try { const r = await api('POST', '/api/integraciones/play/sincronizar', {}); toast(`Google Play: ${r.estadisticas} días, ${r.ventas} ventas, ${r.resenas} reseñas`); router(); } catch (err) { fallo(err); e.target.disabled = false; e.target.textContent = '🔄 Sincronizar ahora'; }
+    });
+  }
+
   async function vistaUnity(el) {
     const d = await api('GET', '/api/unity/estadisticas?dias=400');
     await cargar('juegos');
@@ -1084,8 +1169,29 @@
   const ETQ_BITACORA = { acceso: '✅ Acceso', acceso_fallido: '⛔ Acceso fallido', instalacion: '🛠️ Instalación', cambio_clave: '🔑 Cambio de clave', cambio_clave_fallido: '⛔ Cambio de clave fallido', restablecer_clave: '🔑 Restablecimiento', integraciones: '🔌 Integraciones', integracion_error: '⚠️ Error de integración', crear: '➕ Crear', editar: '✏️ Editar', eliminar: '🗑️ Eliminar', nomina: '💵 Nómina', configuracion: '⚙️ Configuración', respaldo: '💾 Respaldo', sesiones: '🔒 Sesiones', usuarios: '👤 Usuarios' };
 
   async function integraciones(el) {
-    const { unity: u } = await api('GET', '/api/integraciones');
-    el.innerHTML = `<div class="card"><h2>📈 Unity Ads — ingresos por anuncios</h2>
+    const { unity: u, play: g } = await api('GET', '/api/integraciones');
+    el.innerHTML = `<div class="card"><h2>📱 Google Play — instalaciones, calificación, ventas y reseñas</h2>
+      <p>Lee los informes diarios de Play Console (se revisan cada 3 horas) y las reseñas de la última semana. Las ganancias reales de cada mes, con la comisión de Google, se registran en Contabilidad.</p>
+      <div class="alerta ${g.ultimo_error ? 'bad' : g.ultima_sync ? 'info' : 'warn'}">${g.ultimo_error ? `⛔ ${esc(g.ultimo_error)}` : g.ultima_sync ? `✅ Conectado. Última sincronización: ${esc(fts(Date.parse(g.ultima_sync)))}` : g.cuenta_email ? 'Cuenta guardada. Pulse «Sincronizar ahora» para probar la conexión.' : 'Sin configurar.'}</div>
+      ${g.avisos.length ? `<div class="alerta warn small">${g.avisos.map((a) => `• ${esc(a)}`).join('<br>')}</div>` : ''}
+      <form class="form-grid" id="fg" autocomplete="off">
+        <label><span>Cloud Storage URI de los informes <span class="req">*</span></span><input name="play_bucket" value="${esc(g.bucket ? 'gs://' + g.bucket : '')}" placeholder="gs://pubsite_prod_rev_01234567890987654321" spellcheck="false"></label>
+        <label><span>Clave JSON de la cuenta de servicio ${g.cuenta_email ? '<span class="badge ok">guardada</span>' : '<span class="req">*</span>'}</span><input name="play_cuenta" type="file" accept=".json,application/json"></label>
+        ${g.cuenta_email ? `<p class="wide small">Cuenta de servicio: <code>${esc(g.cuenta_email)}</code> — este es el correo que debe invitar en Play Console.</p>` : ''}
+        <p class="wide small">Juegos que se consultarán: ${g.paquetes.length ? g.paquetes.map((x) => `<b>${esc(x.nombre)}</b> (<code>${esc(x.paquete)}</code>)`).join(', ') : '<span class="badge warn">ninguno</span> — escriba el «ID del paquete» de cada juego en <a href="#/juegos">Juegos → Portafolio</a>.'}</p>
+        <label class="check wide"><input type="checkbox" name="play_contabilizar" ${g.contabilizar ? 'checked' : ''}> Registrar en Contabilidad las ganancias mensuales de Google Play y la comisión de Google</label>
+        <div class="wide toolbar"><button class="primary" type="submit">Guardar</button><button type="button" id="fg-sync" ${g.cuenta_email ? '' : 'disabled'}>🔄 Sincronizar ahora</button>${g.cuenta_email ? '<button type="button" class="danger" id="fg-borrar">Borrar cuenta</button>' : ''}</div>
+      </form>
+      <details><summary class="small"><b>¿Cómo lo configuro? (una sola vez, unos 10 minutos)</b></summary><ol class="small">
+        <li><b>Cree la cuenta de servicio:</b> en <b>console.cloud.google.com</b>, elija o cree un proyecto → <b>IAM y administración → Cuentas de servicio → Crear cuenta de servicio</b>. No necesita roles de Google Cloud.</li>
+        <li>Abra la cuenta creada → pestaña <b>Claves → Agregar clave → Crear clave nueva → JSON</b>. Se descarga un archivo <code>.json</code>: súbalo aquí arriba y <b>no lo comparta por chat ni correo</b>.</li>
+        <li>Para las reseñas: en el mismo proyecto, active <b>«Google Play Android Developer API»</b> (APIs y servicios → Biblioteca).</li>
+        <li><b>Dele permiso en Play Console:</b> <b>Usuarios y permisos → Invitar usuarios nuevos</b>, pegue el correo de la cuenta de servicio y marque en <b>Permisos de la cuenta</b>: «Ver información de la app y descargar informes masivos», «Ver datos financieros, pedidos y respuestas de cancelación» y «Responder a reseñas». Pulse <b>Invitar</b>.</li>
+        <li><b>Copie el URI de los informes:</b> en Play Console → <b>Descargar informes → Estadísticas</b>, pulse <b>«Copiar URI de Cloud Storage»</b> y péguelo arriba (empieza por <code>gs://pubsite_prod</code>).</li>
+        <li>En <b>Juegos → Portafolio</b>, escriba el <b>ID del paquete</b> de cada juego (el que aparece en el enlace de la tienda después de <code>id=</code>).</li>
+        <li>Pulse <b>Sincronizar ahora</b>. Si dice que no tiene permiso, espere: Google puede tardar <b>hasta 24 horas</b> en activar los permisos de una cuenta nueva.</li></ol>
+        <p class="small muted">🔒 El archivo se guarda solo en esta computadora (carpeta data/), no se vuelve a mostrar, no llega al navegador de los usuarios y no se incluye en los respaldos. Si sospecha que se filtró, elimine esa clave en Google Cloud y cree otra.</p></details></div>
+      <div class="card"><h2>📈 Unity Ads — ingresos por anuncios</h2>
       <p>Descarga cada hora los ingresos, vistas e inicios de anuncios de tus juegos y los muestra en el Panel y en Juegos → Ingresos Unity Ads.</p>
       <div class="alerta ${u.ultimo_error ? 'bad' : u.ultima_sync ? 'info' : 'warn'}">${u.ultimo_error ? `⛔ ${esc(u.ultimo_error)}` : u.ultima_sync ? `✅ Conectado. Última sincronización: ${esc(fts(Date.parse(u.ultima_sync)))}` : u.clave_configurada ? 'Clave guardada. Pulse «Sincronizar ahora» para probar la conexión.' : 'Sin configurar.'}</div>
       <form class="form-grid" id="fi" autocomplete="off">
@@ -1101,6 +1207,31 @@
         <li>El <b>Organization core ID</b> está en la configuración de su organización en el mismo dashboard (<b>Administration → Organization settings</b>).</li>
         <li>Opcional: en Juegos → Portafolio, escriba el <b>Game ID de Unity</b> de cada juego para ver su nombre en los reportes.</li></ol>
         <p class="small muted">🔒 La clave se guarda solo en esta computadora, nunca se muestra de nuevo, no viaja al navegador de los usuarios ni se incluye en los respaldos. No la comparta por chat o correo.</p></details></div>`;
+    const fg = $('#fg', el);
+    fg.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        const archivo = fg.play_cuenta.files[0];
+        const cuenta = archivo ? await archivo.text() : undefined;
+        if (archivo && archivo.size > 20000) return toast('Ese archivo no parece una clave de cuenta de servicio', true);
+        await api('PUT', '/api/integraciones', { play_bucket: fg.play_bucket.value, play_cuenta: cuenta, play_contabilizar: fg.play_contabilizar.checked });
+        toast('Google Play guardado');
+        if (cuenta) {
+          try { const r = await api('POST', '/api/integraciones/play/sincronizar', {}); toast(`¡Conectado con Google Play! ${r.estadisticas} días de datos, ${r.resenas} reseñas`); } catch (err) { fallo(err); }
+        }
+        integraciones(el);
+      } catch (err) { fallo(err); }
+    });
+    $('#fg-sync', el).addEventListener('click', async (e) => {
+      e.target.disabled = true; e.target.textContent = 'Sincronizando…';
+      try { const r = await api('POST', '/api/integraciones/play/sincronizar', {}); toast(`Google Play: ${r.estadisticas} días, ${r.ventas} ventas, ${r.resenas} reseñas`); } catch (err) { fallo(err); }
+      integraciones(el);
+    });
+    $('#fg-borrar', el)?.addEventListener('click', async () => {
+      if (!(await confirmar('¿Borrar la cuenta de servicio de Google Play? La sincronización se detendrá hasta que suba una nueva.', { ok: 'Borrar' }))) return;
+      try { await api('PUT', '/api/integraciones', { borrar_play: true }); toast('Cuenta borrada'); integraciones(el); } catch (err) { fallo(err); }
+    });
+
     const f = $('#fi', el);
     f.addEventListener('submit', async (e) => {
       e.preventDefault();

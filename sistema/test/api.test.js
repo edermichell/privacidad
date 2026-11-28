@@ -21,6 +21,13 @@ const unityFalso = http.createServer((q, r) => {
   r.end(`timestamp,source_game_id,platform,adrequest_count,available_sum,revenue_sum,start_count,view_count\n${hoyISO}T00:00:00.000Z,5551234,android,1000,950,12.5,900,850\n${hoyISO}T00:00:00.000Z,5551234,ios,100,90,"1.5",80,70\n`);
 });
 unityFalso.listen(0);
+const { crearGoogleFalso } = require('./google-falso');
+const google = crearGoogleFalso();
+google.srv.listen(0);
+const gUrl = `http://127.0.0.1:${google.srv.address().port}`;
+process.env.GOOGLE_TOKEN_URL = gUrl + '/token';
+process.env.GOOGLE_STORAGE_URL = gUrl;
+process.env.GOOGLE_PUBLISHER_URL = gUrl;
 process.env.UNITY_API_URL = `http://127.0.0.1:${unityFalso.address().port}`;
 const { server, arrancar } = require('../server');
 let base, codigo, cookie = '';
@@ -36,7 +43,7 @@ async function req(method, url, body, extra = {}) {
 }
 
 before(async () => { ({ port: base, codigo } = await arrancar(0, '127.0.0.1', true)); base = `http://127.0.0.1:${base}`; });
-after(() => { server.close(); unityFalso.close(); fs.rmSync(TMP, { recursive: true, force: true }); });
+after(() => { server.close(); unityFalso.close(); google.srv.close(); fs.rmSync(TMP, { recursive: true, force: true }); });
 
 test('instalación y acceso', async () => {
   assert.equal((await req('GET', '/api/estado')).data.configurado, false);
@@ -219,6 +226,48 @@ test('integración con Unity Ads', async () => {
   const resp = await fetch(base + '/api/respaldo', { headers: { Cookie: cookie } });
   assert.ok(!(await resp.text()).includes('clave-de-prueba'));
   assert.equal((await req('GET', '/api/integraciones')).data.unity.clave_configurada, true);
+});
+
+test('integración con Google Play', async () => {
+  // Validaciones de la cuenta de servicio
+  assert.equal((await req('PUT', '/api/integraciones', { play_cuenta: '{"hola":1}' })).status, 400);
+  assert.equal((await req('PUT', '/api/integraciones', { play_cuenta: 'no es json' })).status, 400);
+  assert.equal((await req('PUT', '/api/integraciones', { play_bucket: 'gs://Bucket Malo/' })).status, 400);
+  // Configurar
+  assert.equal((await req('PUT', '/api/integraciones', { play_bucket: `gs://${google.bucket}/stats`, play_cuenta: JSON.stringify(google.cuenta) })).status, 200);
+  // Sin paquete en los juegos → mensaje claro
+  let s = await req('POST', '/api/integraciones/play/sincronizar', {});
+  assert.equal(s.status, 502);
+  assert.match(s.data.error, /ID del paquete/);
+  const juego = (await req('GET', '/api/r/juegos')).data[0];
+  await req('PUT', `/api/r/juegos/${juego.id}`, { paquete: google.paquete });
+  s = await req('POST', '/api/integraciones/play/sincronizar', {});
+  assert.equal(s.status, 200, JSON.stringify(s.data));
+  assert.ok(s.data.estadisticas >= 25, 'días de estadísticas');
+  assert.equal(s.data.resenas, 3);
+  const d = (await req('GET', '/api/play/estadisticas?dias=60')).data;
+  assert.ok(d.estadisticas.every((r) => r.paquete === google.paquete && r.instalaciones > 0));
+  assert.ok(d.estadisticas.some((r) => r.calificacion_total === 4.31));
+  assert.ok(d.ventas.some((v) => v.moneda === 'USD' && v.producto === 'pack_fundador'), 'lee CSV con comas entre comillas');
+  assert.ok(!d.ventas.some((v) => v.pedidos && v.fecha && v.producto === 'sin_anuncios' && v.monto % 9900 !== 0));
+  assert.equal(d.resenas.find((r) => r.id === 'r2').respondida, 1);
+  // El portafolio se actualiza con el último dato
+  const j2 = (await req('GET', `/api/r/juegos/${juego.id}`)).data;
+  assert.equal(j2.calificacion, 4.31);
+  assert.ok(j2.descargas >= 12000 && j2.usuarios_activos >= 5200);
+  // Contabilidad: ventas y comisión de Google por mes, sin duplicar al resincronizar
+  await req('POST', '/api/integraciones/play/sincronizar', {});
+  const movs = (await req('GET', '/api/r/movimientos')).data.filter((m) => m.origen === 'googleplay');
+  const ing = movs.filter((m) => m.tipo === 'Ingreso'), fee = movs.filter((m) => m.tipo === 'Gasto');
+  assert.ok(ing.length >= 1 && ing.length === fee.length);
+  assert.ok(ing.every((m) => m.valor === 100000 && m.categoria.startsWith('4136')));
+  assert.ok(fee.every((m) => m.valor === 15000 && m.categoria.startsWith('5165')));
+  // La llave privada nunca sale del servidor
+  const todo = JSON.stringify([(await req('GET', '/api/config')).data, (await req('GET', '/api/integraciones')).data]);
+  assert.ok(!todo.includes('PRIVATE KEY'));
+  assert.ok(todo.includes(google.cuenta.client_email), 'muestra el correo para invitarlo en Play Console');
+  const resp = await fetch(base + '/api/respaldo', { headers: { Cookie: cookie } });
+  assert.ok(!(await resp.text()).includes('PRIVATE KEY'));
 });
 
 test('cambio de contraseña y bloqueo por intentos', async () => {
