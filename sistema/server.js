@@ -61,7 +61,7 @@ const MODULOS = {
   empleados: 'Empleados', nomina: 'Nómina', contratos: 'Contratos', documentos: 'Documentos', juegos: 'Juegos y proyectos',
   marketing: 'Marketing', tareas: 'Tareas y obligaciones', configuracion: 'Configuración de la empresa',
 };
-const MOD_RECURSO = { movimientos: 'contabilidad', facturas: 'facturas', terceros: 'terceros', empleados: 'empleados', contratos: 'contratos', documentos: 'documentos', juegos: 'juegos', campanas: 'marketing', publicaciones: 'marketing', tareas: 'tareas' };
+const MOD_RECURSO = { vacaciones: 'empleados', prestaciones: 'nomina', cuentas_pagar: 'contabilidad', presupuestos: 'contabilidad', movimientos: 'contabilidad', facturas: 'facturas', terceros: 'terceros', empleados: 'empleados', contratos: 'contratos', documentos: 'documentos', juegos: 'juegos', campanas: 'marketing', publicaciones: 'marketing', tareas: 'tareas' };
 const NIVEL = { no: 0, ver: 1, editar: 2 };
 const todos = (n) => Object.fromEntries(Object.keys(MODULOS).map((k) => [k, n]));
 const ROLES = {
@@ -96,6 +96,7 @@ const CONFIG_DEFAULT = {
   representante: '', representante_doc: '', actividad: 'Desarrollo y publicación de videojuegos',
   regimen: 'Responsable de IVA', smmlv: '1750905', aux_transporte: '249095', horas_mes: '210',
   recargo_dominical: '0.9', exoneracion_aportes: '1', prefijo_factura: 'CC-', sesion_minutos: '30',
+  uvt: '52374', sabado_habil: '0',
   trm: '4000',
 };
 const insCfg = db.prepare('INSERT OR IGNORE INTO config (clave, valor) VALUES (?, ?)');
@@ -527,8 +528,20 @@ async function sincronizarPlay(origen = 'automática') {
 // ───────────────────────── Módulos adicionales ─────────────────────────
 // Cada módulo recibe este contexto y devuelve { rutas, periodicas }.
 const ctx = { db, DATA_DIR, FILES_DIR, RESOURCES, getConfig, estado, secreto, ponerSecreto, log, json, readBody, HttpError, exigir, exigirAdmin,
-  tx, insertar, actualizar, obtener, ahora, hoy, alertar: null, version: require('./package.json').version };
-const MODULOS_EXTRA = ['./mod-respaldo'].map((m) => require(m)(ctx));
+  tx, insertar, actualizar, obtener, ahora, hoy, alertar: null, version: require('./package.json').version, HOOKS };
+// Crea, actualiza o borra el movimiento contable asociado a un registro (cobros, prestaciones, cuentas por pagar…)
+ctx.vincularMovimiento = (tabla, fila, pagada, datos) => {
+  const mov = fila.movimiento_id ? obtener('movimientos', fila.movimiento_id) : null;
+  if (pagada) {
+    const d = datos();
+    if (mov) actualizar('movimientos', mov.id, d);
+    else db.prepare(`UPDATE ${tabla} SET movimiento_id = ? WHERE id = ?`).run(insertar('movimientos', d), fila.id);
+  } else if (fila.movimiento_id) {
+    if (mov) db.prepare('DELETE FROM movimientos WHERE id = ?').run(mov.id);
+    db.prepare(`UPDATE ${tabla} SET movimiento_id = NULL WHERE id = ?`).run(fila.id);
+  }
+};
+const MODULOS_EXTRA = ['./mod-respaldo', './mod-laboral'].map((m) => require(m)(ctx));
 ctx.modulos = MODULOS_EXTRA;
 
 // ───────────────────────── Rutas API ─────────────────────────
@@ -1029,7 +1042,7 @@ async function api(req, res, url) {
       tx(() => {
         desvincular(name, id);
         db.prepare(`DELETE FROM ${name} WHERE id = ?`).run(id);
-        if (name === 'movimientos') db.prepare('UPDATE facturas SET movimiento_id = NULL WHERE movimiento_id = ?').run(id);
+        if (name === 'movimientos') for (const [t, d] of Object.entries(RESOURCES)) if (d.fields.some((f) => f.k === 'movimiento_id')) db.prepare(`UPDATE ${t} SET movimiento_id = NULL WHERE movimiento_id = ?`).run(id);
       });
       hook.remove && hook.remove(previo);
       log('eliminar', `${name} #${id}`, ip, quien);

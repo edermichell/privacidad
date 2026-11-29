@@ -301,6 +301,39 @@ test('respaldo automático y restauración', async () => {
   assert.throws(() => respaldo.restaurar({ destino, archivo: '../../etc/passwd', dataDir: otra, filesDir: otra }));
 });
 
+test('vacaciones, prestaciones y liquidación', async () => {
+  const e = (await req('POST', '/api/r/empleados', { nombres: 'Pedro', apellidos: 'Lara', documento: '777', cargo: 'QA', fecha_ingreso: '2024-01-01', tipo_contrato: 'Término indefinido', salario: 2500000, riesgo_arl: '1', estado: 'Activo' })).data;
+  const v = await req('POST', '/api/r/vacaciones', { empleado_id: e.id, desde: '2026-12-21', hasta: '2027-01-08', estado: 'Aprobada' });
+  assert.equal(v.data.dias_habiles, 13);
+  assert.equal((await req('POST', '/api/r/vacaciones', { empleado_id: e.id, desde: '2026-12-25', hasta: '2026-12-20' })).status, 400);
+  const sal = (await req('GET', '/api/laboral/saldos')).data.saldos.find((x) => x.empleado_id === e.id);
+  assert.equal(sal.usados, 13);
+  // Prima: genera y no duplica
+  const g1 = await req('POST', '/api/laboral/generar', { tipo: 'prima', anio: 2026, semestre: 1 });
+  assert.ok(g1.data.creadas >= 1);
+  await req('POST', '/api/laboral/generar', { tipo: 'prima', anio: 2026, semestre: 1 });
+  const primas = (await req('GET', '/api/r/prestaciones')).data.filter((x) => x.empleado_id === e.id && x.tipo === 'Prima de servicios');
+  assert.equal(primas.length, 1);
+  assert.equal(primas[0].valor, Math.round((2500000 + 249095) * 180 / 360));
+  // Pagar → gasto en contabilidad; volver a pendiente → se borra
+  const pg = await req('PUT', `/api/r/prestaciones/${primas[0].id}`, { estado: 'Pagada' });
+  assert.ok(pg.data.movimiento_id);
+  assert.ok((await req('GET', '/api/r/movimientos')).data.some((m) => m.origen === 'prestaciones' && m.valor === primas[0].valor));
+  await req('PUT', `/api/r/prestaciones/${primas[0].id}`, { estado: 'Pendiente' });
+  assert.ok(!(await req('GET', '/api/r/movimientos')).data.some((m) => m.origen === 'prestaciones'));
+  // Cesantías + intereses
+  await req('POST', '/api/laboral/generar', { tipo: 'cesantias', anio: 2025 });
+  const ces = (await req('GET', '/api/r/prestaciones')).data.filter((x) => x.empleado_id === e.id && x.periodo === '2025');
+  assert.equal(ces.length, 2);
+  // Liquidación
+  const q = new URLSearchParams({ empleado_id: e.id, fecha: '2026-11-30', motivo: 'Terminación sin justa causa' });
+  const l = await req('GET', '/api/laboral/liquidacion?' + q);
+  assert.equal(l.status, 200);
+  assert.ok(l.data.total > 0 && l.data.conceptos.length === 5);
+  assert.equal((await req('POST', '/api/laboral/liquidacion', { empleado_id: e.id, fecha: '2026-11-30', motivo: 'Terminación sin justa causa', retirar: true })).status, 200);
+  assert.equal((await req('GET', `/api/r/empleados/${e.id}`)).data.estado, 'Retirado');
+});
+
 test('cambio de contraseña y bloqueo por intentos', async () => {
   assert.equal((await req('POST', '/api/cambiar-clave', { actual: 'mala', nueva: 'OtraClave999' })).status, 400);
   assert.equal((await req('POST', '/api/cambiar-clave', { actual: 'Clave12345x', nueva: 'OtraClave999' })).status, 200);

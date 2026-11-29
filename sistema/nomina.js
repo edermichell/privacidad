@@ -3,6 +3,7 @@
 // transporte, horas del mes, exoneración de aportes) se ajustan en Configuración.
 // Es una herramienta de apoyo: valide siempre con su contador antes de pagar la PILA.
 
+const { retencionFuente } = require('./laboral');
 const ARL = { 1: 0.00522, 2: 0.01044, 3: 0.02436, 4: 0.0435, 5: 0.0696 };
 const r = (n) => Math.round(Number(n) || 0);
 const num = (v, d = 0) => (Number.isFinite(Number(v)) && v !== '' && v !== null ? Number(v) : d);
@@ -68,7 +69,11 @@ function calcular(emp, nov, cfg) {
   const salud = r(ibc * 0.04);
   const pension = r(ibc * 0.04);
   const fsp = r(ibc * fspPct(ibc, smmlv));
-  const retencion = r(nov.retencion);
+  // Retención en la fuente: automática (procedimiento 1) salvo que se escriba un valor en Novedades.
+  const manual = nov.retencion !== undefined && nov.retencion !== null && nov.retencion !== '';
+  const retDetalle = manual ? null : retencionFuente({ ingresos: devengado, aportesObligatorios: salud + pension + fsp, dependientes: !!emp.dependientes,
+    interesesVivienda: emp.intereses_vivienda, medicinaPrepagada: emp.medicina_prepagada, uvt: cfg.uvt });
+  const retencion = manual ? r(nov.retencion) : retDetalle.valor;
   const otrasDed = r(nov.otras_deducciones);
   const deducciones = salud + pension + fsp + retencion + otrasDed;
   const neto = devengado - deducciones;
@@ -98,7 +103,7 @@ function calcular(emp, nov, cfg) {
   return {
     dias, salario, integral, basico, extras, comisiones, bonificacion, auxTransporte,
     devengado, ibc, salud, pension, fsp, fspPct: fspPct(ibc, smmlv), retencion, otrasDed,
-    deducciones, neto, exonerado: exon, aportesEmpresa: ap, aportes, provisionesDet: pr,
+    retencionAuto: !manual, retDetalle, deducciones, neto, exonerado: exon, aportesEmpresa: ap, aportes, provisionesDet: pr,
     provisiones, costoTotal: devengado + aportes + provisiones,
     pila: salud + pension + fsp + aportes,
   };

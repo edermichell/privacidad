@@ -62,8 +62,43 @@ const RESOURCES = {
       { k: 'tipo_cuenta', label: 'Tipo de cuenta', type: 'select', options: ['Ahorros', 'Corriente', 'Billetera digital'] },
       { k: 'numero_cuenta', label: 'N.º de cuenta', type: 'text' },
       { k: 'contacto_emergencia', label: 'Contacto de emergencia', type: 'text' },
+      { k: 'dependientes', label: 'Tiene dependientes (deducción en retención)', type: 'bool' },
+      { k: 'intereses_vivienda', label: 'Intereses de vivienda mensuales (deducción)', type: 'money' },
+      { k: 'medicina_prepagada', label: 'Medicina prepagada mensual (deducción)', type: 'money' },
       { k: 'estado', label: 'Estado', type: 'select', options: ['Activo', 'Vacaciones', 'Incapacidad', 'Retirado'], def: 'Activo', list: true, filter: true },
       { k: 'notas', label: 'Notas', type: 'textarea' },
+    ],
+  },
+
+  vacaciones: {
+    label: 'Vacaciones', singular: 'registro de vacaciones', icon: '🏖️',
+    title: ['desde'], order: 'desde DESC, id DESC',
+    fields: [
+      { k: 'empleado_id', label: 'Empleado', type: 'ref', ref: 'empleados', required: true, list: true },
+      { k: 'tipo', label: 'Tipo', type: 'select', options: ['Disfrute', 'Compensadas en dinero'], def: 'Disfrute', list: true },
+      { k: 'desde', label: 'Desde', type: 'date', required: true, list: true },
+      { k: 'hasta', label: 'Hasta (incluido)', type: 'date', required: true, list: true },
+      { k: 'dias_habiles', label: 'Días hábiles', type: 'number', sys: true, list: true },
+      { k: 'estado', label: 'Estado', type: 'select', options: ['Solicitada', 'Aprobada', 'Rechazada', 'Disfrutada'], def: 'Aprobada', list: true, filter: true },
+      { k: 'nota', label: 'Nota', type: 'textarea' },
+      { k: 'solicitada_por', label: 'Solicitada por', type: 'text', sys: true },
+    ],
+  },
+
+  prestaciones: {
+    label: 'Prestaciones y liquidaciones', singular: 'prestación', icon: '💼',
+    title: ['tipo', 'periodo'], order: 'fecha DESC, id DESC',
+    fields: [
+      { k: 'tipo', label: 'Tipo', type: 'select', options: ['Prima de servicios', 'Cesantías', 'Intereses sobre cesantías', 'Liquidación final'], required: true, list: true, filter: true },
+      { k: 'periodo', label: 'Periodo', type: 'text', required: true, list: true },
+      { k: 'empleado_id', label: 'Empleado', type: 'ref', ref: 'empleados', required: true, list: true },
+      { k: 'fecha', label: 'Fecha límite de pago', type: 'date', required: true, list: true },
+      { k: 'valor', label: 'Valor', type: 'money', required: true, list: true },
+      { k: 'estado', label: 'Estado', type: 'select', options: ['Pendiente', 'Pagada', 'Anulada'], def: 'Pendiente', list: true, filter: true },
+      { k: 'fecha_pago', label: 'Fecha de pago', type: 'date' },
+      { k: 'notas', label: 'Notas', type: 'textarea' },
+      { k: 'detalle', label: 'Detalle del cálculo', type: 'textarea', sys: true },
+      { k: 'movimiento_id', label: 'Movimiento', type: 'int', sys: true },
     ],
   },
 

@@ -24,7 +24,7 @@
   const sum = (arr, k) => arr.reduce((a, r) => a + (Number(typeof k === 'function' ? k(r) : r[k]) || 0), 0);
 
   const S = { schema: null, config: {}, cache: {}, opc: {}, yo: null, idle: null };
-  const MOD = { movimientos: 'contabilidad', facturas: 'facturas', terceros: 'terceros', empleados: 'empleados', contratos: 'contratos', documentos: 'documentos', juegos: 'juegos', campanas: 'marketing', publicaciones: 'marketing', tareas: 'tareas' };
+  const MOD = { vacaciones: 'empleados', prestaciones: 'nomina', cuentas_pagar: 'contabilidad', presupuestos: 'contabilidad', movimientos: 'contabilidad', facturas: 'facturas', terceros: 'terceros', empleados: 'empleados', contratos: 'contratos', documentos: 'documentos', juegos: 'juegos', campanas: 'marketing', publicaciones: 'marketing', tareas: 'tareas' };
   const NIV = { no: 0, ver: 1, editar: 2 };
   const puede = (mod, nivel = 'ver') => !!S.yo && (S.yo.admin || (NIV[S.yo.permisos[mod]] || 0) >= NIV[nivel]);
 
@@ -759,7 +759,29 @@
       <p>La presente certificación se expide a solicitud del interesado(a) en ${esc(c.ciudad || '________')}, el ${esc(flarga(hoy()))}.</p>
       <br><br><br><div style="width:300px;border-top:1px solid #111;padding-top:6px">${esc(c.representante || 'Representante legal')}<br>${esc(c.representante_doc ? 'C.C. ' + c.representante_doc : '')}<br>${esc(c.razon_social)}<br>${esc(c.telefono)} · ${esc(c.email)}</div>`;
   }
-  VISTAS.empleados = (el) => vistaRecurso(el, 'empleados', {
+  VISTAS.empleados = async (el, [sub = 'lista']) => {
+    el.innerHTML = tabs(el, 'empleados', [['lista', 'Empleados'], ['vacaciones', '🏖️ Vacaciones']], sub) + '<div id="ev"></div>';
+    const ev = $('#ev', el);
+    if (sub === 'vacaciones') return vistaVacaciones(ev);
+    return vistaEmpleados(ev);
+  };
+  async function vistaVacaciones(el) {
+    const s = await api('GET', '/api/laboral/saldos');
+    const pend = s.saldos.reduce((a, x) => a + x.solicitudes, 0);
+    el.innerHTML = `<div class="card"><h2>Saldo de vacaciones</h2>
+      <p class="small muted">15 días hábiles por cada año trabajado (art. 186 CST). Se descuentan los registros aprobados o disfrutados. No cuentan domingos ni festivos${s.sabadoHabil ? '' : ' ni sábados'} (cámbielo en Configuración → Parámetros de nómina).</p>
+      ${s.saldos.length ? `<div class="tabla-wrap"><table><thead><tr><th>Empleado</th><th>Ingreso</th><th class="num">Días ganados</th><th class="num">Tomados</th><th class="num">Pendientes</th><th>Solicitudes</th></tr></thead><tbody>
+      ${s.saldos.map((x) => `<tr><td><b>${esc(x.nombre)}</b></td><td>${esc(fdate(x.ingreso))}</td><td class="num">${numf(x.ganados)}</td><td class="num">${numf(x.usados)}</td><td class="num"><b>${numf(x.pendientes)}</b>${x.pendientes > 30 ? ' <span class="badge warn" title="Puede acumular hasta 2 periodos (art. 190 CST)">acumuladas</span>' : ''}</td><td>${x.solicitudes ? `<span class="badge warn">${x.solicitudes} por aprobar</span>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No hay empleados de nómina activos.</p>'}</div>
+      ${pend ? `<div class="alerta warn">Hay ${pend} solicitud(es) de vacaciones esperando aprobación.</div>` : ''}
+      <div id="vreg"></div>`;
+    await vistaRecurso($('#vreg', el), 'vacaciones', {
+      acciones: [
+        { label: '✔ Aprobar', edita: true, si: (v) => v.estado === 'Solicitada', fn: async (v, re) => { try { await api('PUT', `/api/r/vacaciones/${v.id}`, { estado: 'Aprobada' }); toast('Vacaciones aprobadas'); VISTAS.empleados($('#contenido'), ['vacaciones']); } catch (e) { fallo(e); } } },
+        { label: '✕ Rechazar', edita: true, si: (v) => v.estado === 'Solicitada', fn: async (v) => { try { await api('PUT', `/api/r/vacaciones/${v.id}`, { estado: 'Rechazada' }); toast('Solicitud rechazada'); VISTAS.empleados($('#contenido'), ['vacaciones']); } catch (e) { fallo(e); } } },
+      ],
+    });
+  }
+  const vistaEmpleados = (el) => vistaRecurso(el, 'empleados', {
     resumen: (rows) => {
       const a = rows.filter((e) => e.estado !== 'Retirado');
       const nomina = a.filter((e) => e.tipo_contrato !== 'Prestación de servicios');
@@ -775,7 +797,75 @@
 
   // ───────────────────────── Nómina ─────────────────────────
   VISTAS.nomina = async (el, [pid]) => {
-    if (pid) return detalleNomina(el, Number(pid));
+    if (pid && /^\d+$/.test(pid)) return detalleNomina(el, Number(pid));
+    const sub = pid || 'mensual';
+    el.innerHTML = tabs(el, 'nomina', [['mensual', 'Nómina mensual'], ['prestaciones', '💼 Prima y cesantías'], ['liquidacion', '📄 Liquidación final']], sub) + '<div id="nv"></div>';
+    const nv = $('#nv', el);
+    if (sub === 'prestaciones') return vistaPrestaciones(nv);
+    if (sub === 'liquidacion') return vistaLiquidacion(nv);
+    return nominaMensual(nv);
+  };
+  async function vistaPrestaciones(el) {
+    const y = new Date().getFullYear(), ed = puede('nomina', 'editar');
+    el.innerHTML = `${ed ? `<div class="card"><h2>Calcular prestaciones</h2>
+      <div class="toolbar"><label class="check">Año <input type="number" id="pa" value="${y}" min="2000" max="2100" style="width:100px"></label>
+        <button id="g-p1">Prima 1.er semestre (paga hasta 30 jun)</button><button id="g-p2">Prima 2.º semestre (paga hasta 20 dic)</button><button id="g-c">Cesantías e intereses del año</button></div>
+      <p class="small muted">Se calcula para cada empleado de nómina con salario + auxilio de transporte (si aplica) y los días trabajados (base 360). Los intereses (12 % anual) se pagan al empleado antes del 31 de enero; las cesantías se consignan al fondo antes del 14 de febrero. Si vuelve a calcular, se actualizan los registros pendientes.</p></div>` : ''}
+      <div id="plist"></div>`;
+    const gen = async (body) => { try { const r = await api('POST', '/api/laboral/generar', body); toast(`${r.creadas} registro(s) calculados`); vistaPrestaciones(el); } catch (e) { fallo(e); } };
+    $('#g-p1', el)?.addEventListener('click', () => gen({ tipo: 'prima', anio: $('#pa', el).value, semestre: 1 }));
+    $('#g-p2', el)?.addEventListener('click', () => gen({ tipo: 'prima', anio: $('#pa', el).value, semestre: 2 }));
+    $('#g-c', el)?.addEventListener('click', () => gen({ tipo: 'cesantias', anio: $('#pa', el).value }));
+    await vistaRecurso($('#plist', el), 'prestaciones', {
+      sinNuevo: true,
+      resumen: (rows) => { const p = rows.filter((x) => x.estado === 'Pendiente'); return `<div class="kpis">${kpi('Pendiente por pagar', money(sum(p, 'valor')), `${p.length} registro(s)`)}${kpi('Próximo vencimiento', p.length ? esc(fdate(p.map((x) => x.fecha).sort()[0])) : '—')}</div><div class="alerta info small">Al marcar un registro como <b>Pagada</b> se registra el gasto en Contabilidad.</div>`; },
+      acciones: [
+        { label: '✔ Pagada', edita: true, si: (x) => x.estado === 'Pendiente', fn: async (x, re) => { try { await api('PUT', `/api/r/prestaciones/${x.id}`, { estado: 'Pagada' }); toast('Pago registrado en Contabilidad'); re(); } catch (e) { fallo(e); } } },
+        { label: '🔍', fn: (x) => { let d = {}; try { d = JSON.parse(x.detalle || '{}'); } catch { /* sin detalle */ } modal(`${x.tipo} ${x.periodo}`, `<p><b>${esc(refLabel('empleados', x.empleado_id))}</b></p><div class="tabla-wrap"><table><tbody>${d.conceptos ? d.conceptos.map((c) => `<tr><td>${esc(c.concepto)}</td><td class="num">${money(c.valor)}</td></tr>`).join('') : `<tr><td>Desde</td><td>${esc(fdate(d.desde))}</td></tr><tr><td>Hasta</td><td>${esc(fdate(d.hasta))}</td></tr><tr><td>Días</td><td class="num">${esc(d.dias)}</td></tr><tr><td>Base (salario + auxilio)</td><td class="num">${money(d.base)}</td></tr>`}<tr><td><b>Valor</b></td><td class="num"><b>${money(x.valor)}</b></td></tr></tbody></table></div>`, { tam: 'sm' }); } },
+      ],
+    });
+  }
+  async function vistaLiquidacion(el) {
+    await cargarOpc('nomina', 'empleados');
+    const emps = S.opc.empleados || [];
+    el.innerHTML = `<div class="card"><h2>Liquidación de contrato</h2>
+      <form class="form-grid" id="fl">
+        <label><span>Empleado <span class="req">*</span></span><select name="empleado_id">${emps.map((e) => `<option value="${e.id}">${esc(titulo('empleados', e))}</option>`).join('')}</select></label>
+        <label><span>Fecha de retiro <span class="req">*</span></span><input type="date" name="fecha" value="${hoy()}"></label>
+        <label><span>Motivo</span><select name="motivo">${['Renuncia voluntaria', 'Terminación con justa causa', 'Terminación sin justa causa', 'Mutuo acuerdo', 'Vencimiento del término'].map((m) => `<option>${m}</option>`).join('')}</select></label>
+        <label><span>Fecha pactada de fin del contrato (solo término fijo u obra)</span><input type="date" name="fecha_fin"></label>
+        <div class="wide toolbar"><button class="primary" type="submit">Calcular</button></div></form></div><div id="lres"></div>`;
+    const f = $('#fl', el);
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const q = new URLSearchParams({ empleado_id: f.empleado_id.value, fecha: f.fecha.value, motivo: f.motivo.value, fecha_fin: f.fecha_fin.value });
+      try {
+        const l = await api('GET', '/api/laboral/liquidacion?' + q);
+        const doc = docLiquidacion(l);
+        $('#lres', el).innerHTML = `<div class="card"><div class="preview"><div class="doc">${doc}</div></div>
+          <div class="toolbar" style="margin-top:12px"><button id="l-imp">🖨️ Imprimir / PDF</button>${puede('nomina', 'editar') ? '<label class="check small"><input type="checkbox" id="l-ret" checked> Marcar al empleado como retirado</label><button class="primary" id="l-save">💾 Registrar liquidación</button>' : ''}</div>
+          <p class="small muted">Herramienta de apoyo: revise los valores con su contador antes de pagar. ${esc(l.nota)}</p></div>`;
+        $('#l-imp', el).addEventListener('click', () => imprimir(doc));
+        $('#l-save', el)?.addEventListener('click', async () => {
+          if (!(await confirmar(`¿Registrar la liquidación de ${l.empleado.nombre} por ${money(l.total)}? Quedará como pendiente de pago en «Prima y cesantías».`, { ok: 'Registrar', peligro: false }))) return;
+          try { await api('POST', '/api/laboral/liquidacion', { empleado_id: f.empleado_id.value, fecha: f.fecha.value, motivo: f.motivo.value, fecha_fin: f.fecha_fin.value, retirar: $('#l-ret', el).checked }); toast('Liquidación registrada'); location.hash = '#/nomina/prestaciones'; } catch (err) { fallo(err); }
+        });
+      } catch (err) { fallo(err); }
+    });
+  }
+  function docLiquidacion(l) {
+    const c = S.config;
+    return `<div class="enc"><div><b style="font-size:16px">${esc(c.razon_social)}</b><br>NIT ${esc(c.nit)}</div><div style="text-align:right"><b>LIQUIDACIÓN DE CONTRATO DE TRABAJO</b><br>${esc(flarga(l.fechaRetiro))}</div></div>
+      <table><tbody><tr><th>Trabajador</th><td>${esc(l.empleado.nombre)} · ${esc(l.empleado.tipo_doc || '')} ${esc(l.empleado.documento || '')}</td></tr><tr><th>Cargo</th><td>${esc(l.empleado.cargo || '')}</td></tr>
+      <tr><th>Contrato</th><td>${esc(l.empleado.tipo_contrato || '')}</td></tr><tr><th>Fecha de ingreso</th><td>${esc(flarga(l.empleado.ingreso))}</td></tr><tr><th>Fecha de retiro</th><td>${esc(flarga(l.fechaRetiro))}</td></tr>
+      <tr><th>Motivo</th><td>${esc(l.motivo)}</td></tr><tr><th>Salario / base de liquidación</th><td>${money(l.salario)} / ${money(l.base)}</td></tr></tbody></table><br>
+      <table><thead><tr><th>Concepto</th><th style="text-align:right">Valor</th></tr></thead><tbody>${l.conceptos.map((x) => `<tr><td>${esc(x.concepto)}</td><td style="text-align:right">${money(x.valor)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td><b>TOTAL A PAGAR</b></td><td style="text-align:right"><b>${money(l.total)}</b></td></tr></tfoot></table>
+      ${l.notaIndem ? `<p style="font-size:12px">${esc(l.notaIndem)}</p>` : ''}<p style="font-size:12px">${esc(l.nota)}</p>
+      <p>El trabajador declara recibir a satisfacción las sumas aquí liquidadas.</p>
+      <div class="firmas"><div>${esc(c.representante || 'Representante legal')}<br>${esc(c.razon_social)}</div><div>${esc(l.empleado.nombre)}<br>${esc(l.empleado.tipo_doc || '')} ${esc(l.empleado.documento || '')}</div></div>`;
+  }
+  async function nominaMensual(el) {
     const lista = await api('GET', '/api/nomina');
     el.innerHTML = `
       <div class="card"><h2>Liquidar nómina</h2>
@@ -848,7 +938,7 @@
       ${inp('horas_dominicales', `Horas dominicales / festivas (recargo ×${esc(S.config.recargo_dominical)})`)}
       ${inp('comisiones', 'Comisiones (salariales)')}
       ${inp('bonificacion', 'Bonificación no salarial')}
-      ${inp('retencion', 'Retención en la fuente')}
+      ${inp('retencion', 'Retención en la fuente (vacío = automática)', `placeholder="Automática: ${d.calculo.retencionAuto ? money(d.calculo.retencion) : '—'}"`)}
       ${inp('otras_deducciones', 'Otras deducciones (préstamos, libranzas)')}
       <label class="check"><input type="checkbox" name="sin_aux" ${n.sin_aux ? 'checked' : ''}> No pagar auxilio de transporte (teletrabajo / vive cerca)</label>
       <label class="wide">Nota<input name="nota" value="${esc(n.nota || '')}" maxlength="300" placeholder="Ej.: 3 días de incapacidad"></label></form>`,
@@ -871,7 +961,7 @@
           ${fila('Salario básico', c.basico)}${fila('Horas extra y recargos', c.extras)}${fila('Comisiones', c.comisiones)}${fila('Auxilio de transporte', c.auxTransporte)}${fila('Bonificación no salarial', c.bonificacion)}
           </tbody><tfoot><tr><td><b>Total devengado</b></td><td style="text-align:right"><b>${money(c.devengado)}</b></td></tr></tfoot></table>
         <table><thead><tr><th>Deducciones</th><th style="text-align:right">Valor</th></tr></thead><tbody>
-          ${fila('Salud (4 %)', c.salud)}${fila('Pensión (4 %)', c.pension)}${fila(`Fondo de solidaridad (${NUM.format(c.fspPct * 100)} %)`, c.fsp)}${fila('Retención en la fuente', c.retencion)}${fila('Otras deducciones', c.otrasDed)}
+          ${fila('Salud (4 %)', c.salud)}${fila('Pensión (4 %)', c.pension)}${fila(`Fondo de solidaridad (${NUM.format(c.fspPct * 100)} %)`, c.fsp)}${fila(c.retencionAuto ? 'Retención en la fuente (procedimiento 1)' : 'Retención en la fuente', c.retencion)}${fila('Otras deducciones', c.otrasDed)}
           </tbody><tfoot><tr><td><b>Total deducciones</b></td><td style="text-align:right"><b>${money(c.deducciones)}</b></td></tr></tfoot></table></div>
       <p style="font-size:16px;text-align:right;margin-top:14px"><b>NETO A PAGAR: ${money(c.neto)}</b></p>
       ${d.novedades.nota ? `<p><b>Nota:</b> ${esc(d.novedades.nota)}</p>` : ''}
@@ -1148,6 +1238,8 @@
         <form class="form-grid" id="fc">
         ${inp('smmlv', 'Salario mínimo mensual (SMMLV)', 'number')}${inp('aux_transporte', 'Auxilio de transporte', 'number')}
         ${inp('horas_mes', 'Horas laborales al mes (jornada 42 h/sem = 210)', 'number')}${inp('recargo_dominical', 'Recargo dominical / festivo (0,90 = 90 %)', 'number', 'step="0.05"')}
+        ${inp('uvt', 'Valor de la UVT del año (retención en la fuente)', 'number')}
+        <label class="check"><input type="checkbox" name="sabado_habil" ${c.sabado_habil === '1' ? 'checked' : ''}> El sábado es día laboral (cuenta como hábil en vacaciones)</label>
         <label class="check wide"><input type="checkbox" name="exoneracion_aportes" ${c.exoneracion_aportes === '1' ? 'checked' : ''}> Exoneración de salud (8,5 %), ICBF y SENA para empleados que ganan menos de 10 SMMLV (art. 114-1 Estatuto Tributario — aplica a sociedades como las S.A.S.)</label>
         <div class="wide"><button class="primary" type="submit">Guardar</button></div></form></div>`;
     } else if (sub === 'respaldo') {
