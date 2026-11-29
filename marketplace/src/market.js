@@ -219,6 +219,7 @@ function createMarket({
       paidAt: o.paid_at,
       shippedAt: o.shipped_at,
       deliveredAt: o.delivered_at,
+      cancelledAt: o.cancelled_at,
       review: review ? { rating: review.rating, comment: review.comment } : null,
       paymentPending: payment && ['open', 'processing'].includes(payment.status) && o.status === 'pending_payment' ? payment.status : null,
       refunded: !!o.refund_id,

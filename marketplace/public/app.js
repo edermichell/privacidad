@@ -61,6 +61,9 @@
     cal: '<svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>',
     plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
     photo: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 8"/></svg>',
+    help: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17h.01"/></svg>',
+    print: '<svg viewBox="0 0 24 24"><path d="M7 9V3h10v6M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><rect x="7" y="14" width="10" height="7"/></svg>',
+    truck: '<svg viewBox="0 0 24 24"><path d="M3 6h11v10H3zM14 10h4l3 3v3h-7"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/></svg>',
     shield: '<svg viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6z"/><path d="m9 12 2 2 4-4"/></svg>',
     lock: '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',
     device: '<svg viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/></svg>',
@@ -1105,7 +1108,10 @@
       if (o.status === 'pending_payment') actions.push(`<button class="btn ghost sm" data-act="cancel" data-id="${o.id}">Cancelar</button>`);
       if (o.status === 'shipped' || (o.status === 'paid' && o.fulfillment === 'pickup')) actions.push(`<button class="btn primary sm" data-act="deliver" data-id="${o.id}">Ya lo recibí</button>`);
       if (o.status === 'delivered' && !o.review) actions.push(`<button class="btn gold sm" data-act="review" data-id="${o.id}">Calificar</button>`);
+      if (o.lateShipment) actions.push(`<button class="btn live sm" data-act="cancel-late" data-id="${o.id}">Cancelar y reembolsar</button>`);
     }
+    if (o.trackingUrl && o.status === 'shipped') actions.push(`<a class="btn ghost sm" href="${esc(o.trackingUrl)}" target="_blank" rel="noopener noreferrer">${I.truck}Rastrear</a>`);
+    actions.push(`<a class="btn ghost sm" href="#/pedido/${o.id}">Detalles</a>`);
     actions.push(`<a class="btn ghost sm" href="#/mensajes/${other.id}">Mensaje</a>`);
     const shipLine = o.status === 'pending_payment'
       ? (o.shippingCovered ? 'Envío ya cubierto en este show' : `Envío ${money(o.shippingRate)} (combinado por show)`)
@@ -1113,17 +1119,166 @@
     return `<div class="order"><div class="top">
         ${selectable ? `<input type="checkbox" class="check" data-sel="${o.id}" ${o.paymentPending === 'processing' ? 'disabled' : 'checked'} style="margin-top:20px">` : ''}
         <div class="thumb" style="width:60px;height:60px;border-radius:10px;overflow:hidden;background:var(--card-2);flex-shrink:0;display:grid;place-items:center">${thumb(o.image)}</div>
-        <div class="grow"><div class="t" style="font-weight:600">${esc(o.title)}${o.quantity > 1 ? ` ×${o.quantity}` : ''}</div>
+        <div class="grow"><a class="t" href="#/pedido/${o.id}" style="font-weight:600;display:block">${esc(o.title)}${o.quantity > 1 ? ` ×${o.quantity}` : ''}</a>
           <div class="small muted">#${o.id} · ${SOURCE[o.source]} · ${asBuyer ? '@' + esc(o.seller.username) : 'Comprador @' + esc(o.buyer.username)} · ${ago(o.createdAt)}</div>
           <div class="small muted">${esc(shipLine)}</div>
           ${o.tracking ? `<div class="small">📦 ${esc(o.carrier)} · <b>${esc(o.tracking)}</b></div>` : ''}
           ${o.paymentPending === 'processing' ? '<div class="small" style="color:var(--warn)">🧾 Pago en OXXO pendiente de confirmación</div>' : ''}
           ${o.paymentPending === 'open' ? '<div class="small" style="color:var(--warn)">Pago iniciado sin terminar · puedes reintentarlo</div>' : ''}
           ${o.refunded ? '<div class="small" style="color:var(--ok)">↩︎ Reembolsado</div>' : ''}
+          ${o.hold ? '<div class="small" style="color:var(--warn)">🛟 En revisión de soporte</div>' : ''}
+          ${o.lateShipment ? `<div class="small" style="color:var(--live)">⏰ ${asBuyer ? 'El vendedor no envió a tiempo: puedes cancelar con reembolso' : '¡Envío atrasado! El comprador ya puede cancelar'}</div>`
+            : o.shipBy && !asBuyer ? `<div class="small muted">Envía antes del ${esc(fmtDate(o.shipBy))}</div>` : ''}
           ${o.review ? `<div class="stars small">${'★'.repeat(o.review.rating)}</div>` : ''}
         </div>
         <div style="text-align:right"><b>${o.source === 'giveaway' ? 'Gratis' : money(o.subtotal)}</b><br><span class="pill ${kind}">${label}</span></div>
       </div><div class="actions">${actions.join('')}</div></div>`;
+  }
+
+  /** Hoja de empaque imprimible (dirección + contenido del paquete). */
+  function printSlip(pack) {
+    const a = pack[0].address || {};
+    const root = document.createElement('div');
+    root.id = 'print-root';
+    root.innerHTML = `<div class="slip">
+      <div class="slip-h"><b>Remate Live</b><span>Hoja de empaque · ${esc(new Date().toLocaleDateString('es-MX'))}</span></div>
+      <div class="slip-to"><small>ENVIAR A</small><div class="slip-name">${esc(a.name)}</div>
+        <div>${esc(a.street)}${a.neighborhood ? `, ${esc(a.neighborhood)}` : ''}</div><div>${esc(a.city)}, ${esc(a.state)} · C.P. ${esc(a.zip)}</div><div>Tel. ${esc(a.phone)}</div></div>
+      <div class="slip-from"><small>REMITENTE</small><div>@${esc(state.me.username)} · ${esc(state.me.displayName)}</div></div>
+      <table class="slip-items"><thead><tr><th>Pedido</th><th>Artículo</th><th>Cant.</th></tr></thead><tbody>
+        ${pack.map((o) => `<tr><td>#${o.id}</td><td>${esc(o.title)}</td><td>${o.quantity}</td></tr>`).join('')}</tbody></table>
+      <p class="slip-note">Comprador: @${esc(pack[0].buyer.username)}${pack[0].showTitle ? ` · Show: ${esc(pack[0].showTitle)}` : ''}. Gracias por tu compra 💜</p></div>`;
+    document.body.append(root);
+    const done = () => { root.remove(); window.removeEventListener('afterprint', done); };
+    window.addEventListener('afterprint', done);
+    window.print();
+    setTimeout(done, 60000);
+  }
+
+  async function pageOrder({ params }) {
+    if (!requireLogin()) return;
+    const o = await api('GET', `/api/orders/${params[0]}`);
+    const asBuyer = o.viewerRole === 'buyer';
+    const asSeller = o.viewerRole === 'seller';
+    const [label, kind] = STATUS[o.status];
+    const steps = o.status === 'cancelled'
+      ? [['Pedido creado', o.createdAt], ['Cancelado', o.cancelledAt || o.createdAt, true]]
+      : [['Pedido creado', o.createdAt], ['Pagado', o.paidAt], [o.fulfillment === 'pickup' ? 'Listo para entregar' : 'Enviado', o.fulfillment === 'pickup' ? o.paidAt : o.shippedAt], ['Entregado', o.deliveredAt]];
+    const a = o.address;
+    const deposit = asSeller && o.status !== 'cancelled' && o.status !== 'pending_payment'
+      ? (o.transferred ? '<span class="pill ok">Depositado</span>' : o.hold ? '<span class="pill warn">Retenido por soporte</span>' : o.status === 'delivered' ? '<span class="pill acc">Por depositar</span>' : '<span class="pill">Se libera al entregar</span>') : '';
+    view.innerHTML = `${pageHead(`Pedido #${o.id}`)}
+      <div class="section">
+        <div class="order-hero"><div class="thumb">${thumb(o.image)}</div>
+          <div class="grow"><div class="t">${esc(o.title)}${o.quantity > 1 ? ` ×${o.quantity}` : ''}</div>
+          <div class="small muted">${SOURCE[o.source]} · ${asBuyer ? `Vendedor @${esc(o.seller.username)}` : `Comprador @${esc(o.buyer.username)}`}${o.showTitle ? ` · ${esc(o.showTitle)}` : ''}</div>
+          <span class="pill ${kind}">${label}</span> ${deposit}</div></div>
+        ${o.hold ? `<div class="notice warn">🛟 Este pedido está en revisión de soporte${o.supportTicket ? ` · <a href="#/soporte/${o.supportTicket.id}">Ver solicitud #${o.supportTicket.id}</a>` : ''}. ${asSeller ? 'El depósito queda en pausa hasta que se resuelva.' : ''}</div>` : ''}
+        ${o.lateShipment ? `<div class="notice bad">⏰ ${asBuyer ? 'El vendedor no envió en 5 días. Puedes cancelar y recibir tu reembolso completo.' : 'El envío está atrasado: el comprador ya puede cancelar con reembolso.'}</div>` : ''}
+        <ol class="timeline">${steps.map(([t, at, bad]) => `<li class="${at ? 'done' : ''} ${bad ? 'bad' : ''}"><b>${esc(t)}</b><span class="small muted">${at ? esc(fmtDate(at)) : 'Pendiente'}</span></li>`).join('')}</ol>
+        ${o.tracking ? `<div class="item"><span class="grow">${I.truck} ${esc(o.carrier)} · <b>${esc(o.tracking)}</b></span>${o.trackingUrl ? `<a class="btn ghost sm" href="${esc(o.trackingUrl)}" target="_blank" rel="noopener noreferrer">Rastrear</a>` : ''}</div>` : ''}
+        ${o.shipBy && o.status === 'paid' && !o.lateShipment ? `<p class="small muted">${asSeller ? 'Envíalo' : 'El vendedor debe enviarlo'} antes del <b>${esc(fmtDate(o.shipBy))}</b></p>` : ''}
+        <div class="stat" style="margin-top:12px">
+          <div class="row"><span class="grow muted">Artículos</span><b>${o.source === 'giveaway' ? 'Gratis' : money(o.subtotal)}</b></div>
+          <div class="row"><span class="grow muted">${o.fulfillment === 'pickup' ? 'Entrega en persona' : 'Envío'}</span><b>${o.status === 'pending_payment' ? 'Por calcular' : o.shippingCost ? money(o.shippingCost) : 'Gratis'}</b></div>
+          ${asSeller && o.status !== 'pending_payment' ? `<div class="row"><span class="grow muted">Comisión</span><b>−${money(o.commission)}</b></div><div class="row" style="margin-top:6px"><span class="grow">Neto para ti</span><b>${money(o.sellerNet)}</b></div>`
+            : `<div class="row" style="margin-top:6px"><span class="grow">Total</span><b>${money(o.total)}</b></div>`}
+        </div>
+        ${a ? `<div class="addr"><b style="color:var(--text)">${esc(a.name)}</b><br>${esc(a.street)}${a.neighborhood ? `, ${esc(a.neighborhood)}` : ''}<br>${esc(a.city)}, ${esc(a.state)} · C.P. ${esc(a.zip)}<br>Tel. ${esc(a.phone)}</div>`
+          : o.fulfillment === 'pickup' ? `<div class="addr">Entrega en persona: ${esc(o.pickupLocation)}</div>` : ''}
+        <div class="stack" style="margin-top:14px" id="oa">${orderRow(o).match(/<div class="actions">([\s\S]*)<\/div><\/div>$/)[1]}</div>
+        <div class="btns" style="margin-top:10px">
+          ${asSeller && o.status === 'paid' && o.fulfillment === 'ship' ? `<button class="btn ghost" id="slip">${I.print}Hoja de empaque</button><button class="btn primary" id="ship">${I.box}Marcar enviado</button>` : ''}
+          ${asSeller && o.status === 'paid' && o.fulfillment === 'pickup' ? `<button class="btn primary" data-act="deliver" data-id="${o.id}">Marcar entregado en persona</button>` : ''}
+          ${!o.supportTicket || o.supportTicket.status === 'closed' ? `<button class="btn ghost" id="problem">${I.help}${asBuyer ? 'Tengo un problema' : 'Contactar a soporte'}</button>` : `<a class="btn ghost" href="#/soporte/${o.supportTicket.id}">${I.help}Ver solicitud #${o.supportTicket.id}</a>`}
+        </div>
+        ${asBuyer && ['paid', 'shipped', 'delivered'].includes(o.status) && !o.transferred ? '<p class="small muted">🛡️ Protección al comprador: si reportas un problema, el pago al vendedor se pausa hasta que soporte lo revise.</p>' : ''}
+      </div>`;
+    bindBack();
+    const reload = () => pageOrder({ params });
+    bindOrderActions(view, reload);
+    const sl = $('#slip');
+    if (sl) sl.onclick = () => printSlip([o]);
+    const sh = $('#ship');
+    if (sh) sh.onclick = () => shipSheet([o], reload);
+    const pr = $('#problem');
+    if (pr) pr.onclick = () => ticketSheet({ orderId: o.id, category: asBuyer ? 'pedido' : 'vendedor', subject: `Pedido #${o.id}: ` });
+  }
+
+  const TICKET_CATS = { pedido: 'Problema con un pedido', pago: 'Pagos y reembolsos', cuenta: 'Mi cuenta', vendedor: 'Vender en Remate Live', otro: 'Otro' };
+  const TICKET_STATUS = { open: ['Abierta', 'warn'], answered: ['Respondida', 'acc'], closed: ['Cerrada', ''] };
+
+  function ticketSheet({ orderId, category = 'otro', subject = '' } = {}) {
+    if (!requireLogin()) return;
+    const s = sheet(`<h3>Contactar a soporte</h3><form class="stack" id="tkf">
+      <label class="f">Tema<select class="in" name="category">${Object.entries(TICKET_CATS).map(([k, l]) => `<option value="${k}" ${k === category ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+      <label class="f">Asunto<input class="in" name="subject" maxlength="120" value="${esc(subject)}" required></label>
+      <label class="f">Cuéntanos qué pasó<textarea class="in" name="body" maxlength="4000" required placeholder="Incluye todos los detalles que puedas: qué esperabas, qué pasó y desde cuándo."></textarea></label>
+      ${orderId ? `<p class="small muted">Se vinculará al pedido #${orderId}.${category === 'pedido' ? ' Mientras soporte lo revisa, el pago al vendedor queda en pausa.' : ''}</p>` : ''}
+      <button class="btn primary block">Enviar solicitud</button></form>`);
+    $('#tkf', s.el).onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      try {
+        const t = await api('POST', '/api/support/tickets', { category: f.category.value, subject: f.subject.value, body: f.body.value, orderId });
+        s.close();
+        toast('Recibimos tu solicitud. Te responderemos aquí mismo.', 'ok', 5000);
+        go(`#/soporte/${t.id}`);
+      } catch (err) { fail(err); }
+    };
+  }
+
+  const FAQ = [
+    ['¿Cómo funcionan las subastas?', 'Cada puja es un compromiso de compra. Si eres el mejor postor al terminar el tiempo, el artículo se agrega a tus pedidos por pagar. Una puja en los últimos segundos extiende el reloj (salvo en "muerte súbita").'],
+    ['¿Cuánto cuesta el envío?', 'Lo fija cada vendedor por transmisión y se cobra una sola vez por show, aunque ganes varios artículos. También puedes elegir entrega en persona si el vendedor la ofrece.'],
+    ['¿Es seguro pagar?', 'Pagas con el formulario de Stripe (tarjeta u OXXO); Remate Live nunca ve tu tarjeta. El dinero llega al vendedor solo cuando confirmas que recibiste tu pedido (o 7 días después del envío).'],
+    ['El vendedor no ha enviado mi pedido', 'El vendedor tiene 5 días para enviarlo. Después de ese plazo puedes cancelarlo desde el pedido y te reembolsamos el pago completo.'],
+    ['Mi pedido llegó dañado o no es lo que compré', 'Abre el pedido y toca "Tengo un problema". El pago al vendedor se pausa mientras soporte revisa tu caso y puede reembolsarte.'],
+    ['¿Cuándo recibo mi dinero como vendedor?', 'Cuando el comprador confirma la entrega (o 7 días después del envío) depositamos tu neto en tu cuenta de Stripe, y Stripe lo envía a tu banco. En tus primeras 3 ventas el depósito espera 72 h extra como protección.'],
+    ['¿Por qué no puedo pujar?', 'Si tienes pedidos sin pagar de hace más de 48 horas, págalos para seguir comprando. Con 3 pedidos cancelados por falta de pago la cuenta pierde la posibilidad de comprar.'],
+    ['¿Cómo protejo mi cuenta?', 'Activa la verificación en dos pasos en Cuenta → Seguridad y revisa tus sesiones activas. Nunca compartas tus códigos.'],
+  ];
+
+  async function pageHelp() {
+    const tickets = state.me ? await api('GET', '/api/support/tickets') : [];
+    view.innerHTML = `${pageHead('Ayuda y soporte')}
+      <div class="section">
+        <div class="help-hero">${I.help}<div><b>¿En qué te ayudamos?</b><div class="small muted">Respuestas rápidas abajo, o escríbenos y te contestamos aquí mismo.</div></div></div>
+        <button class="btn primary block" id="newt">${I.chat}Contactar a soporte</button>
+        ${tickets.length ? `<h2>Mis solicitudes</h2><div class="list">${tickets.map((t) => `<a class="item" href="#/soporte/${t.id}"><div class="grow"><div class="t ellipsis">${esc(t.subject)}</div><div class="small muted">#${t.id} · ${esc(t.categoryLabel)} · ${ago(t.updatedAt)}</div></div><span class="pill ${TICKET_STATUS[t.status][1]}">${TICKET_STATUS[t.status][0]}</span></a>`).join('')}</div>` : ''}
+        <h2>Preguntas frecuentes</h2>
+        <div class="faq">${FAQ.map(([q, a]) => `<details><summary>${esc(q)}</summary><p>${esc(a)}</p></details>`).join('')}</div>
+        <p class="small muted center" style="margin-top:18px"><a href="#/legal/terminos">Términos</a> · <a href="#/legal/privacidad">Aviso de privacidad</a></p>
+      </div>`;
+    bindBack();
+    $('#newt').onclick = () => ticketSheet();
+  }
+
+  async function pageTicket({ params }) {
+    if (!requireLogin()) return;
+    const t = await api('GET', `/api/support/tickets/${params[0]}`);
+    const [sl, sk] = TICKET_STATUS[t.status];
+    view.innerHTML = `${pageHead(`Solicitud #${t.id}`)}
+      <div class="section">
+        <div class="row"><b class="grow">${esc(t.subject)}</b><span class="pill ${sk}">${sl}</span></div>
+        <div class="small muted">${esc(t.categoryLabel)} · ${t.canStaff ? `@${esc(t.user.username)} · ` : ''}abierta ${ago(t.createdAt)}${t.order ? ` · <a href="#/pedido/${t.order.id}">Pedido #${t.order.id}</a>` : ''}</div>
+        ${t.canStaff && t.order && t.order.hold ? `<div class="notice warn" style="margin-top:12px">Pedido #${t.order.id} retenido. <div class="btns" style="margin-top:8px"><button class="btn ghost sm" data-resolve="release">Liberar al vendedor</button><button class="btn live sm" data-resolve="refund">Reembolsar al comprador</button></div></div>` : ''}
+        <div class="thread">${t.messages.map((m) => `<div class="msg ${m.isStaff ? 'staff' : ''} ${m.mine ? 'mine' : ''}"><div class="small"><b>${esc(m.author)}</b> · ${ago(m.createdAt)}</div><div class="body">${esc(m.body)}</div></div>`).join('')}</div>
+        ${t.status === 'closed' ? `<div class="notice">Solicitud cerrada${t.resolution ? `: ${esc(t.resolution)}` : ''}.</div>`
+          : `<form class="stack" id="rf"><textarea class="in" name="body" maxlength="4000" placeholder="${t.canStaff && t.user.id !== state.me.id ? 'Responder como soporte…' : 'Escribe tu respuesta…'}" required></textarea>
+            <div class="btns"><button type="button" class="btn ghost" id="closet">${t.canStaff && t.user.id !== state.me.id ? 'Cerrar como resuelta' : 'Ya se resolvió'}</button><button class="btn primary">Enviar</button></div></form>`}
+      </div>`;
+    bindBack();
+    const reload = () => pageTicket({ params });
+    const f = $('#rf');
+    if (f) f.onsubmit = async (e) => { e.preventDefault(); try { await api('POST', `/api/support/tickets/${t.id}/reply`, { body: e.target.body.value }); reload(); } catch (err) { fail(err); } };
+    const c = $('#closet');
+    if (c) c.onclick = async () => { try { await api('POST', `/api/support/tickets/${t.id}/close`, {}); toast('Solicitud cerrada', 'ok'); reload(); } catch (err) { fail(err); } };
+    $$('[data-resolve]').forEach((b) => { b.onclick = async () => {
+      const refund = b.dataset.resolve === 'refund';
+      if (!(await confirmSheet(refund ? '¿Reembolsar al comprador?' : '¿Liberar el pago al vendedor?', refund ? 'Se cancela el pedido y se devuelve el total al comprador.' : 'Se quita la retención y, si ya se entregó, se deposita al vendedor.', refund ? 'Reembolsar' : 'Liberar', refund ? 'live' : 'primary'))) return;
+      try { await api('POST', `/api/admin/orders/${t.order.id}/resolve`, { action: b.dataset.resolve }); toast('Listo ✅', 'ok'); reload(); } catch (err) { fail(err); }
+    }; });
   }
 
   function bindOrderActions(root, reload) {
@@ -1138,6 +1293,10 @@
             if (!(await confirmSheet('¿Confirmas que lo recibiste?', 'Esto libera el pago al vendedor.', 'Sí, lo recibí'))) return;
             await api('POST', `/api/orders/${id}/deliver`);
             toast('¡Gracias! Califica tu compra ⭐', 'ok');
+          } else if (b.dataset.act === 'cancel-late') {
+            if (!(await confirmSheet('¿Cancelar y pedir reembolso?', 'El vendedor no envió en el plazo de 5 días. Se cancela el pedido y te devolvemos el pago completo.', 'Cancelar y reembolsar', 'live'))) return;
+            await api('POST', `/api/orders/${id}/cancel`);
+            toast('Pedido cancelado. El reembolso llega a tu método de pago en unos días.', 'ok', 5000);
           } else if (b.dataset.act === 'review') {
             return reviewSheet(id, reload);
           }
@@ -1357,13 +1516,16 @@
       el.innerHTML = `<p class="small muted" style="margin-top:0">Agrupados por paquete: mismo comprador y misma transmisión.</p><div class="stack">${[...packs.values()].map((g, i) => {
         const a = g[0].address;
         return `<div class="group"><div class="group-h">${avatar(g[0].buyer, 'sm')}<span class="grow">@${esc(g[0].buyer.username)} · ${g.length} artículo${g.length > 1 ? 's' : ''}</span><span class="pill ${g[0].fulfillment === 'pickup' ? 'warn' : 'acc'}">${g[0].fulfillment === 'pickup' ? 'En persona' : 'Envío'}</span></div>
-          ${g.map((o) => `<div class="row small"><span class="grow ellipsis">#${o.id} ${esc(o.title)}${o.quantity > 1 ? ` ×${o.quantity}` : ''}</span><b>${o.source === 'giveaway' ? 'Sorteo' : money(o.subtotal)}</b><button class="btn ghost sm" data-cancel="${o.id}">Reembolsar</button></div>`).join('')}
+          ${g.map((o) => `<div class="row small"><a class="grow ellipsis" href="#/pedido/${o.id}">#${o.id} ${esc(o.title)}${o.quantity > 1 ? ` ×${o.quantity}` : ''}${o.hold ? ' <span class="pill warn">🛟 En revisión</span>' : ''}</a><b>${o.source === 'giveaway' ? 'Sorteo' : money(o.subtotal)}</b><button class="btn ghost sm" data-cancel="${o.id}">Reembolsar</button></div>`).join('')}
           ${a ? `<div class="addr"><b style="color:var(--text)">${esc(a.name)}</b><br>${esc(a.street)}${a.neighborhood ? `, ${esc(a.neighborhood)}` : ''}<br>${esc(a.city)}, ${esc(a.state)} · C.P. ${esc(a.zip)}<br>Tel. ${esc(a.phone)}</div>` : ''}
-          ${g[0].fulfillment === 'pickup' ? `<button class="btn primary block" data-pickup="${i}">Marcar entregado en persona</button>` : `<button class="btn primary block" data-ship="${i}">${I.box}Marcar enviado</button>`}
+          ${g.some((o) => o.lateShipment) ? '<div class="small" style="color:var(--live)">⏰ Envío atrasado: el comprador ya puede cancelar con reembolso</div>' : g[0].shipBy ? `<div class="small muted">Envía antes del ${esc(fmtDate(g[0].shipBy))}</div>` : ''}
+          <div class="btns">${g[0].fulfillment === 'ship' ? `<button class="btn ghost" data-slip="${i}">${I.print}Hoja de empaque</button>` : ''}
+          ${g[0].fulfillment === 'pickup' ? `<button class="btn primary" data-pickup="${i}">Marcar entregado en persona</button>` : `<button class="btn primary" data-ship="${i}">${I.box}Marcar enviado</button>`}</div>
         </div>`;
       }).join('')}</div>`;
       const packList = [...packs.values()];
       $$('[data-ship]', el).forEach((b) => { b.onclick = () => shipSheet(packList[Number(b.dataset.ship)]); });
+      $$('[data-slip]', el).forEach((b) => { b.onclick = () => printSlip(packList[Number(b.dataset.slip)]); });
       $$('[data-pickup]', el).forEach((b) => { b.onclick = async () => {
         try { for (const o of packList[Number(b.dataset.pickup)]) await api('POST', `/api/orders/${o.id}/deliver`); toast('Entregado ✅', 'ok'); refreshMe(); pageSales(); } catch (e) { fail(e); }
       }; });
@@ -1377,7 +1539,7 @@
     }
   }
 
-  function shipSheet(pack) {
+  function shipSheet(pack, after) {
     const s = sheet(`<h3>Datos de envío</h3><form class="stack" id="sf">
       <label class="f">Paquetería<select class="in" name="carrier">${['Estafeta', 'DHL', 'FedEx', 'Correos de México', 'Paquetexpress', 'J&T', '99 Minutos', 'Otra'].map((c) => `<option>${c}</option>`).join('')}</select></label>
       <label class="f">Número de guía<input class="in" name="tracking" maxlength="60" required></label>
@@ -1387,7 +1549,7 @@
       e.preventDefault();
       try {
         for (const o of pack) await api('POST', `/api/orders/${o.id}/ship`, { carrier: e.target.carrier.value, tracking: e.target.tracking.value });
-        s.close(); toast('📦 Enviado', 'ok'); refreshMe(); pageSales();
+        s.close(); toast('📦 Enviado', 'ok'); refreshMe(); (after || pageSales)();
       } catch (err) { fail(err); }
     };
   }
@@ -1511,8 +1673,10 @@
       try { await api('GET', '/api/seller/stripe/status'); } catch (e) { fail(e); }
       await refreshMe();
     }
-    const e = await api('GET', '/api/seller/earnings');
+    const [e, cs] = await Promise.all([api('GET', '/api/seller/earnings'), api('GET', '/api/seller/stripe/status').catch(() => null)]);
     const st = e.stripe;
+    const SCHED = { daily: 'cada día', weekly: 'cada semana', monthly: 'cada mes', manual: 'cuando lo solicites' };
+    const bankLine = cs && cs.bank ? `<div class="bank-line">${I.wallet}<div class="grow"><div class="small muted">Stripe deposita a</div><b>${esc(cs.bank.name)} •••• ${esc(cs.bank.last4)}</b>${cs.payoutSchedule ? `<div class="small muted">${esc(SCHED[cs.payoutSchedule.interval] || cs.payoutSchedule.interval)}${cs.payoutSchedule.delayDays ? ` · ${cs.payoutSchedule.delayDays} días hábiles de tránsito` : ''}</div>` : ''}</div></div>` : '';
     const stripeCard = !st.connected
       ? `<div class="stat" style="border:1px solid #3a2f6b"><b>Recibe tus ganancias con Stripe</b>
           <p class="small muted">Stripe verifica tu identidad y deposita directo a tu cuenta bancaria (CLABE). Remate Live no guarda tus datos bancarios.</p>
@@ -1523,6 +1687,8 @@
             <div class="btns"><button class="btn primary" id="connect">${st.detailsSubmitted ? 'Revisar datos' : 'Completar alta'}</button><button class="btn ghost" id="refresh">Actualizar</button></div></div>`
         : `<div class="stat" style="border:1px solid #1f5c43"><div class="row"><b class="grow">✅ Stripe conectado</b><span class="pill ok">${st.payoutsEnabled ? 'Depósitos activos' : 'Depósitos en revisión'}</span></div>
             <p class="small muted">Cada pedido entregado se transfiere automáticamente a tu cuenta de Stripe, y Stripe lo deposita a tu banco según tu calendario de pagos.</p>
+            ${bankLine}
+            ${cs && cs.newSeller ? '<p class="small" style="color:var(--warn)">🛡️ Protección para vendedores nuevos: en tus primeras 3 ventas el depósito se hace 72 h después de la entrega.</p>' : ''}
             ${e.provider === 'stripe' ? '<button class="btn ghost block" id="dash">Abrir mi panel de Stripe</button>' : ''}</div>`;
     view.innerHTML = `${pageHead('Ganancias')}
       <div class="section"><div class="statgrid">
@@ -1677,6 +1843,7 @@
       <div class="section"><div class="list">
         <a class="item" href="#/notificaciones">${I.bell}<span class="grow">Notificaciones</span>${I.chev}</a>
         <a class="item" href="#/mensajes">${I.chat}<span class="grow">Mensajes</span>${I.chev}</a>
+        <a class="item" href="#/ayuda">${I.help}<span class="grow">Ayuda y soporte</span>${I.chev}</a>
         ${me.role === 'admin' ? `<a class="item" href="#/admin">🛡️<span class="grow">Administración</span>${I.chev}</a>` : ''}
       </div>
       <h2>Seguridad</h2>
@@ -1887,37 +2054,100 @@
   }
 
   // ─────────── Administración ───────────
-  async function pageAdmin() {
+  const ADMIN_TABS = [['resumen', 'Resumen'], ['soporte', 'Soporte'], ['retenidos', 'Retenidos'], ['usuarios', 'Usuarios'], ['reportes', 'Reportes'], ['bitacora', 'Bitácora']];
+
+  function salesChart(days) {
+    const max = Math.max(1, ...days.map((d) => d.amount));
+    const w = 28;
+    const h = 120;
+    const bars = days.map((d, i) => {
+      const bh = Math.round((d.amount / max) * (h - 18));
+      const label = new Date(d.day).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' });
+      return `<g><title>${esc(label)}: ${esc(money(d.amount))} · ${d.orders} pedidos</title>
+        <rect x="${i * (w + 6)}" y="${h - bh}" width="${w}" height="${Math.max(bh, 2)}" rx="5" class="${d.amount ? 'bar' : 'bar empty'}"/></g>`;
+    }).join('');
+    const total = days.reduce((t, d) => t + d.amount, 0);
+    return `<div class="stat chart"><div class="row"><span class="grow muted">Ventas · últimos 14 días</span><b>${money(total)}</b></div>
+      <svg viewBox="0 0 ${days.length * (w + 6)} ${h}" role="img" aria-label="Ventas por día">${bars}</svg>
+      <div class="row small muted"><span class="grow">${esc(new Date(days[0].day).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' }))}</span><span>Hoy</span></div></div>`;
+  }
+
+  async function pageAdmin({ query } = {}) {
     if (!requireLogin()) return;
-    const [o, reports, auditLog] = await Promise.all([api('GET', '/api/admin/overview'), api('GET', '/api/admin/reports'), api('GET', '/api/admin/audit?limit=60')]);
-    const st = o.ordersByStatus;
+    const tab = (query && query.get('tab')) || 'resumen';
+    const o = await api('GET', '/api/admin/overview');
+    const badge = { soporte: o.openTickets, retenidos: o.heldOrders, reportes: o.openReports };
     view.innerHTML = `${pageHead('Administración')}
-      <div class="section"><div class="statgrid">
-        <div class="stat hero"><div class="muted">Ventas totales (GMV)</div><div class="v">${money(o.gmv)}</div><div class="small muted">Comisión: ${money(o.commission)} · Pagos: ${esc(o.provider)}</div></div>
-        <div class="stat"><div class="small muted">Usuarios</div><div class="v">${o.users}</div><div class="small muted">${o.suspended} suspendidos</div></div>
-        <div class="stat"><div class="small muted">En vivo ahora</div><div class="v">${o.liveShows}</div></div>
-        <div class="stat"><div class="small muted">Por pagar / por enviar</div><div class="v">${st.pending_payment || 0} / ${st.paid || 0}</div></div>
-        <div class="stat"><div class="small muted">Reportes abiertos</div><div class="v">${o.openReports}</div></div>
-      </div>
-      ${o.paymentsInReview.length || o.disputed.length ? `<h2>⚠️ Pagos que requieren atención</h2><div class="list">${[...o.paymentsInReview.map((p) => ({ ...p, k: 'En revisión' })), ...o.disputed.map((p) => ({ ...p, k: 'Disputa' }))].map((p) => `<div class="item"><div class="grow"><b>Pago #${p.id} · ${money(p.amount)}</b><div class="small muted">${esc(p.paymentIntent || 'sin referencia')}</div></div><span class="pill bad">${p.k}</span></div>`).join('')}</div><p class="small muted">Resuélvelos en el panel de Stripe (reembolso o respuesta a la disputa).</p>` : ''}
-      <h2>Reportes</h2>
-      ${reports.length ? `<div class="list">${reports.map((r) => `<div class="item" style="align-items:flex-start"><div class="grow">
+      <div class="chips">${ADMIN_TABS.map(([k, l]) => `<a class="chip ${k === tab ? 'on' : ''}" href="#/admin?tab=${k}">${l}${badge[k] ? ` · ${badge[k]}` : ''}</a>`).join('')}</div>
+      <div class="section" id="adm"><div class="spinner"></div></div>`;
+    bindBack();
+    const el = $('#adm');
+    const reload = () => pageAdmin({ query: new URLSearchParams(`tab=${tab}`) });
+    const st = o.ordersByStatus;
+
+    if (tab === 'resumen') {
+      el.innerHTML = `<div class="statgrid">
+          <div class="stat hero"><div class="muted">Ventas totales (GMV)</div><div class="v">${money(o.gmv)}</div><div class="small muted">Comisión: ${money(o.commission)} · Pagos: ${esc(o.provider)}</div></div>
+          <div class="stat"><div class="small muted">Usuarios</div><div class="v">${o.users}</div><div class="small muted">+${o.newUsers7d} esta semana · ${o.suspended} suspendidos</div></div>
+          <div class="stat"><div class="small muted">En vivo ahora</div><div class="v">${o.liveShows}</div></div>
+          <div class="stat"><div class="small muted">Por pagar / por enviar</div><div class="v">${st.pending_payment || 0} / ${st.paid || 0}</div><div class="small ${o.lateShipments ? '' : 'muted'}" style="${o.lateShipments ? 'color:var(--live)' : ''}">${o.lateShipments} con envío atrasado</div></div>
+          <div class="stat"><div class="small muted">Soporte abierto</div><div class="v">${o.openTickets}</div><div class="small muted">${o.heldOrders} pedidos retenidos</div></div>
+        </div>
+        <div style="height:12px"></div>${salesChart(o.salesByDay)}
+        ${o.paymentsInReview.length || o.disputed.length ? `<h2>⚠️ Pagos que requieren atención</h2><div class="list">${[...o.paymentsInReview.map((p) => ({ ...p, k: 'En revisión' })), ...o.disputed.map((p) => ({ ...p, k: 'Disputa' }))].map((p) => `<div class="item"><div class="grow"><b>Pago #${p.id} · ${money(p.amount)}</b><div class="small muted">${esc(p.paymentIntent || 'sin referencia')}</div></div><span class="pill bad">${p.k}</span></div>`).join('')}</div><p class="small muted">Resuélvelos en el panel de Stripe (reembolso o respuesta a la disputa).</p>` : '<p class="small muted">✅ Sin pagos en revisión ni disputas.</p>'}`;
+    } else if (tab === 'soporte') {
+      const list = await api('GET', '/api/admin/tickets');
+      el.innerHTML = list.length ? `<div class="list">${list.map((t) => `<a class="item" href="#/soporte/${t.id}"><div class="grow"><div class="t ellipsis">${esc(t.subject)}</div><div class="small muted">#${t.id} · @${esc(t.user.username)} · ${esc(t.categoryLabel)}${t.order ? ` · pedido #${t.order.id}${t.order.hold ? ' (retenido)' : ''}` : ''} · ${ago(t.updatedAt)}</div></div><span class="pill ${TICKET_STATUS[t.status][1]}">${TICKET_STATUS[t.status][0]}</span></a>`).join('')}</div>` : empty('Sin solicitudes de soporte', I.help);
+    } else if (tab === 'retenidos') {
+      const list = await api('GET', '/api/admin/held');
+      el.innerHTML = list.length ? `<div class="stack">${list.map((x) => `<div class="order"><div class="top"><div class="grow"><a class="t" href="#/pedido/${x.id}"><b>#${x.id} ${esc(x.title)}</b></a>
+          <div class="small muted">@${esc(x.buyer.username)} → @${esc(x.seller.username)} · ${money(x.total)} · ${esc(STATUS[x.status][0])}</div>
+          ${x.supportTicket ? `<a class="small" href="#/soporte/${x.supportTicket.id}">Solicitud #${x.supportTicket.id}</a>` : ''}</div></div>
+          <div class="actions"><button class="btn ghost sm" data-r="release" data-id="${x.id}">Liberar al vendedor</button><button class="btn live sm" data-r="refund" data-id="${x.id}">Reembolsar</button></div></div>`).join('')}</div>` : empty('No hay pedidos retenidos', I.shield);
+      $$('[data-r]', el).forEach((b) => { b.onclick = async () => {
+        const refund = b.dataset.r === 'refund';
+        if (!(await confirmSheet(refund ? '¿Reembolsar al comprador?' : '¿Liberar al vendedor?', refund ? 'Se cancela el pedido y se devuelve el total.' : 'Se quita la retención; si ya se entregó, se deposita al vendedor.', refund ? 'Reembolsar' : 'Liberar', refund ? 'live' : 'primary'))) return;
+        try { await api('POST', `/api/admin/orders/${b.dataset.id}/resolve`, { action: b.dataset.r }); toast('Listo ✅', 'ok'); reload(); } catch (e) { fail(e); }
+      }; });
+    } else if (tab === 'usuarios') {
+      el.innerHTML = `<form class="search" id="us" style="margin-bottom:12px">${I.search}<input name="q" placeholder="Buscar usuario" autocomplete="off"></form><div id="ul"></div>`;
+      const load = async (q = '') => {
+        const users = await api('GET', `/api/admin/users?q=${encodeURIComponent(q)}`);
+        $('#ul').innerHTML = users.length ? `<div class="list">${users.map((u) => `<div class="item" style="align-items:flex-start">${avatar(u, 'md')}<div class="grow">
+            <div class="row"><a href="#/u/${esc(u.username)}"><b>@${esc(u.username)}</b></a>${u.role === 'admin' ? '<span class="pill acc">admin</span>' : ''}${u.suspended ? '<span class="pill bad">suspendido</span>' : ''}${u.twoFactor ? '<span class="pill ok">2FA</span>' : ''}</div>
+            <div class="small muted">${u.sales} ventas · ${u.purchases} compras · ${u.strikes} faltas · ${u.stripe.transfersActive ? 'Stripe activo' : u.stripe.connected ? 'Stripe pendiente' : 'sin Stripe'}${u.bank ? ` · ${esc(u.bank)}` : ''} · desde ${esc(new Date(u.createdAt).toLocaleDateString('es-MX'))}</div>
+            <div class="actions" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+              ${u.strikes ? `<button class="btn ghost sm" data-strikes="${u.id}">Quitar faltas</button>` : ''}
+              ${u.role !== 'admin' ? `<button class="btn ${u.suspended ? 'ghost' : 'live'} sm" data-sus="${u.id}" data-on="${u.suspended ? 0 : 1}">${u.suspended ? 'Reactivar' : 'Suspender'}</button>` : ''}
+            </div></div></div>`).join('')}</div>` : empty('Sin resultados', I.search);
+        $$('[data-strikes]').forEach((b) => { b.onclick = async () => { try { await api('POST', `/api/admin/users/${b.dataset.strikes}/strikes/reset`); load(q); } catch (e) { fail(e); } }; });
+        bindSuspend(() => load(q));
+      };
+      $('#us').onsubmit = (e) => { e.preventDefault(); load(e.target.q.value.trim()); };
+      load();
+    } else if (tab === 'reportes') {
+      const reports = await api('GET', '/api/admin/reports');
+      el.innerHTML = reports.length ? `<div class="list">${reports.map((r) => `<div class="item" style="align-items:flex-start"><div class="grow">
           <div class="row"><span class="pill ${r.status === 'open' ? 'warn' : ''}">${r.status === 'open' ? 'Abierto' : 'Resuelto'}</span><span class="small muted">${esc(r.type)} · por @${esc(r.reporter)} · ${ago(r.createdAt)}</span></div>
           ${r.target ? `<a href="${esc(r.target.link)}"><b>${esc(r.target.label)}</b></a>` : '<i class="muted">Eliminado</i>'}
           <div class="small">${esc(r.reason)}</div>
           <div class="actions" style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
             ${r.status === 'open' ? `<button class="btn ghost sm" data-res="${r.id}">Marcar resuelto</button>` : ''}
             ${r.target ? `<button class="btn ${r.target.suspended ? 'ghost' : 'live'} sm" data-sus="${r.target.userId}" data-on="${r.target.suspended ? 0 : 1}">${r.target.suspended ? 'Reactivar cuenta' : 'Suspender cuenta'}</button>` : ''}
-          </div></div></div>`).join('')}</div>` : empty('Sin reportes')}
-      <h2>Bitácora de seguridad</h2>
-      <div class="list">${auditLog.map((a) => `<div class="item small"><div class="grow"><b>${esc(a.action)}</b> ${a.username ? `@${esc(a.username)}` : ''}<div class="muted ellipsis">${esc(a.detail)}${a.ip ? ` · ${esc(a.ip)}` : ''}</div></div><span class="muted">${ago(a.createdAt)}</span></div>`).join('')}</div>
-      </div>`;
-    bindBack();
-    $$('[data-res]').forEach((b) => { b.onclick = async () => { try { await api('POST', `/api/admin/reports/${b.dataset.res}/resolve`); pageAdmin(); } catch (e) { fail(e); } }; });
+          </div></div></div>`).join('')}</div>` : empty('Sin reportes', I.flag);
+      $$('[data-res]').forEach((b) => { b.onclick = async () => { try { await api('POST', `/api/admin/reports/${b.dataset.res}/resolve`); reload(); } catch (e) { fail(e); } }; });
+      bindSuspend(reload);
+    } else {
+      const auditLog = await api('GET', '/api/admin/audit?limit=150');
+      el.innerHTML = `<div class="list">${auditLog.map((a) => `<div class="item small"><div class="grow"><b>${esc(a.action)}</b> ${a.username ? `@${esc(a.username)}` : ''}<div class="muted ellipsis">${esc(a.detail)}${a.ip ? ` · ${esc(a.ip)}` : ''}</div></div><span class="muted">${ago(a.createdAt)}</span></div>`).join('')}</div>`;
+    }
+  }
+
+  function bindSuspend(after) {
     $$('[data-sus]').forEach((b) => { b.onclick = async () => {
       const on = b.dataset.on === '1';
       if (on && !(await confirmSheet('¿Suspender cuenta?', 'Se cerrarán sus sesiones y sus transmisiones en vivo.', 'Suspender', 'live'))) return;
-      try { await api('POST', `/api/admin/users/${b.dataset.sus}/suspend`, { on }); toast(on ? 'Cuenta suspendida' : 'Cuenta reactivada', 'ok'); pageAdmin(); } catch (e) { fail(e); }
+      try { await api('POST', `/api/admin/users/${b.dataset.sus}/suspend`, { on }); toast(on ? 'Cuenta suspendida' : 'Cuenta reactivada', 'ok'); after(); } catch (e) { fail(e); }
     }; });
   }
 
@@ -1931,6 +2161,9 @@
     [/^\/p\/(\d+)$/, pageListing, ''],
     [/^\/u\/([^/]+)$/, pageProfile, ''],
     [/^\/pedidos$/, pageOrders, 'orders'],
+    [/^\/pedido\/(\d+)$/, pageOrder, 'orders'],
+    [/^\/ayuda$/, pageHelp, 'account'],
+    [/^\/soporte\/(\d+)$/, pageTicket, 'account'],
     [/^\/tienda$/, pageShop, 'shop'],
     [/^\/tienda\/ventas$/, pageSales, 'shop'],
     [/^\/tienda\/listados$/, pageMyListings, 'shop'],

@@ -404,3 +404,70 @@ span.block { display: block; }
   .composer { max-width: 760px; }
   .bubbles { max-width: 760px; margin: 0 auto; }
 }
+
+/* ───────── Detalle de pedido ───────── */
+.order-hero { display: flex; gap: 14px; align-items: center; margin-bottom: 14px; }
+.order-hero .thumb { width: 84px; height: 84px; border-radius: 14px; overflow: hidden; background: var(--card-2); flex-shrink: 0; display: grid; place-items: center; color: var(--muted); }
+.order-hero .thumb img { width: 100%; height: 100%; object-fit: cover; }
+.order-hero .t { font-weight: 700; font-size: 17px; margin-bottom: 2px; }
+.order-hero .pill { margin-top: 6px; }
+.notice { padding: 12px 14px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); font-size: 14px; margin: 10px 0; }
+.notice.warn { border-color: #6b5a2a; background: rgba(255,176,32,.07); }
+.notice.bad { border-color: #6b2a33; background: rgba(255,59,78,.08); }
+.notice a { color: #b9a6ff; }
+.timeline { list-style: none; padding: 0; margin: 16px 0; display: grid; gap: 0; }
+.timeline li { position: relative; padding: 0 0 18px 30px; display: flex; flex-direction: column; color: var(--muted); }
+.timeline li::before { content: ""; position: absolute; left: 6px; top: 4px; width: 12px; height: 12px; border-radius: 50%; background: var(--card-2); border: 2px solid var(--line); }
+.timeline li::after { content: ""; position: absolute; left: 12px; top: 20px; bottom: 0; width: 2px; background: var(--line); }
+.timeline li:last-child::after { display: none; }
+.timeline li.done { color: var(--text); }
+.timeline li.done::before { background: var(--ok); border-color: var(--ok); box-shadow: 0 0 0 4px rgba(47,209,139,.15); }
+.timeline li.done::after { background: rgba(47,209,139,.45); }
+.timeline li.bad::before { background: var(--live); border-color: var(--live); box-shadow: 0 0 0 4px rgba(255,59,78,.15); }
+.item svg + .grow, .item .grow svg { vertical-align: middle; }
+.btn svg { flex-shrink: 0; }
+
+/* ───────── Ganancias ───────── */
+.bank-line { display: flex; gap: 12px; align-items: center; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 10px 0; }
+.bank-line svg { color: var(--ok); flex-shrink: 0; }
+
+/* ───────── Ayuda y soporte ───────── */
+.help-hero { display: flex; gap: 14px; align-items: center; padding: 16px; border-radius: 16px; background: linear-gradient(120deg, #241d45, #19162b); border: 1px solid #3a2f6b; margin-bottom: 12px; }
+.help-hero svg { width: 36px; height: 36px; color: #b9a6ff; flex-shrink: 0; }
+.faq { display: grid; gap: 8px; }
+.faq details { background: var(--card); border-radius: 12px; border: 1px solid var(--line); }
+.faq summary { cursor: pointer; padding: 14px 16px; font-weight: 600; list-style: none; display: flex; justify-content: space-between; gap: 12px; }
+.faq summary::-webkit-details-marker { display: none; }
+.faq summary::after { content: "+"; color: var(--muted); font-weight: 400; font-size: 20px; line-height: 1; }
+.faq details[open] summary::after { content: "−"; }
+.faq details p { margin: 0; padding: 0 16px 16px; color: #d6d6de; line-height: 1.6; }
+.thread { display: grid; gap: 10px; margin: 16px 0; }
+.msg { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 10px 14px; max-width: 92%; }
+.msg.mine { justify-self: end; background: var(--accent-soft); border-color: #3a2f6b; }
+.msg.staff { border-color: #1f5c43; background: rgba(47,209,139,.06); }
+.msg .body { white-space: pre-wrap; word-break: break-word; margin-top: 4px; line-height: 1.5; }
+
+/* ───────── Gráfica del panel ───────── */
+.chart svg { width: 100%; height: 130px; margin: 10px 0 4px; display: block; }
+.chart .bar { fill: var(--accent); }
+.chart .bar.empty { fill: var(--card-2); }
+.chart g:hover .bar { fill: #b9a6ff; }
+a.chip { display: inline-block; }
+
+/* ───────── Impresión (hoja de empaque) ───────── */
+#print-root { display: none; }
+@media print {
+  @page { margin: 12mm; }
+  body { background: #fff !important; }
+  body > *:not(#print-root) { display: none !important; }
+  #print-root { display: block !important; color: #000; font: 13px/1.45 system-ui, sans-serif; }
+  .slip { border: 2px solid #000; border-radius: 8px; padding: 16px; max-width: 640px; }
+  .slip-h { display: flex; justify-content: space-between; border-bottom: 1px solid #000; padding-bottom: 8px; margin-bottom: 12px; }
+  .slip small { font-weight: 700; letter-spacing: 1px; color: #444; }
+  .slip-to { border: 2px dashed #000; padding: 12px; margin-bottom: 12px; font-size: 15px; }
+  .slip-name { font-size: 20px; font-weight: 800; margin: 4px 0; }
+  .slip-from { margin-bottom: 12px; }
+  .slip-items { width: 100%; border-collapse: collapse; }
+  .slip-items th, .slip-items td { border-bottom: 1px solid #999; padding: 6px 4px; text-align: left; }
+  .slip-note { margin-top: 12px; color: #333; }
+}
