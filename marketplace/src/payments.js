@@ -145,8 +145,9 @@ function createStripeProvider({
           requirement_collection: 'stripe',
           stripe_dashboard: { type: 'express' },
         },
-        business_profile: { url: `${base}/#/u/${encodeURIComponent(username)}`, product_description: 'Venta de coleccionables en vivo' },
-        metadata: { app: APP_TAG, seller_id: String(sellerId) },
+        // Sin business_profile.url: Stripe puede rechazar URLs con puerto o "#"; el vendedor la confirma en el alta.
+        business_profile: { product_description: 'Venta de coleccionables en vivo' },
+        metadata: { app: APP_TAG, seller_id: String(sellerId), username: String(username).slice(0, 40) },
       };
       try {
         // Solo se pide recibir transferencias: es lo único que necesita (menos requisitos de alta).

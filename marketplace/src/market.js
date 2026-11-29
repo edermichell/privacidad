@@ -1805,6 +1805,7 @@ function createMarket({
     const stripeFail = (e, step) => {
       if (e instanceof AppError) throw e;
       const detail = String((e && e.message) || e).slice(0, 300);
+      console.error(`Stripe Connect (${step}) @${u.username}:`, detail);
       audit(sellerId, 'stripe_connect_error', `${step}: ${detail}`, meta.ip);
       notifyAdmins(`⚠️ Stripe Connect no pudo ${step} para @${u.username}: ${detail}`, '#/admin?tab=bitacora');
       fail(503, 'No pudimos abrir el registro de Stripe en este momento. Ya avisamos al equipo; intenta más tarde.');
