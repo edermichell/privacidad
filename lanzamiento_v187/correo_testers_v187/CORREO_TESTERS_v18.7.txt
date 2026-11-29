@@ -1,0 +1,22 @@
+Asunto: Último Refugio v18.7 «Mando completo» — ¿tienes un mando? ¡pruébalo!
+
+Hola equipo:
+
+La v18.7 hace que TODO el juego se pueda jugar con un mando (Xbox, PlayStation o genérico, por Bluetooth o USB), en el teléfono y en PC.
+
+LO NUEVO
+- Menús con el mando: un recuadro naranja marca la opción. Cruceta o stick para moverte, A para aceptar, B para volver.
+- Mochila, fabricar, construir, diálogos y pantalla de muerte, también con el mando.
+- Construir: A coloca, X gira, B sale.
+- En el teléfono: al usar el mando se ocultan los botones táctiles (vuelven al tocar la pantalla). B ya no cierra el juego.
+- El mando vibra con los golpes (si lo admite).
+
+QUÉ NECESITO QUE PRUEBEN (con mando)
+1. Conecten el mando y jueguen 15 minutos sin tocar la pantalla: ¿pueden hacer todo? ¿Dónde se atascan?
+2. ¿Algún botón no responde o hace otra cosa? Díganme el MODELO del mando.
+3. ¿El recuadro naranja se ve bien y va a donde esperan?
+4. Sin mando: ¿todo sigue igual?
+
+Cualquier cosa rara, con captura y modelo de teléfono y de mando. ¡Gracias!
+
+[PEGAR AQUÍ el enlace de la prueba cerrada]

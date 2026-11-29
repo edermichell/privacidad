@@ -1,0 +1,15 @@
+PLAY CONSOLE → «¿Qué novedades hay en esta versión?» (máximo 500 caracteres por idioma)
+
+--- Español (Latinoamérica / España) ---
+Novedades de la v18.7:
+• Juega con mando (Xbox o genérico, Bluetooth o USB): menús, mochila, construir y diálogos incluidos.
+• Cruceta o stick para elegir, A aceptar, B volver. B ya no cierra el juego.
+• Con mando se ocultan los botones táctiles y el mando vibra.
+• Incluye la 18.6 y la 18.5: suéltate de un agarrón con el mando, consejos de uno en uno e historia día a día.
+
+--- English (optional) ---
+What's new in v18.7:
+• Play with a controller (Xbox or generic, Bluetooth or USB): menus, backpack, building and dialogs included.
+• D-pad or stick to choose, A to accept, B to go back. B no longer closes the game.
+• With a controller, touch buttons hide and the controller vibrates.
+• Includes 18.6 and 18.5: break free from grabs with the controller, one-at-a-time tips and a day-by-day story.
