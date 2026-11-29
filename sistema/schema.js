@@ -122,6 +122,7 @@ const RESOURCES = {
 
   movimientos: {
     label: 'Movimientos contables', singular: 'movimiento', icon: '📒',
+    refsExtra: { terceros: ['tipo_doc', 'identificacion'] },
     title: ['descripcion'], order: 'fecha DESC, id DESC',
     fields: [
       { k: 'fecha', label: 'Fecha', type: 'date', required: true, list: true, def: '@hoy' },
@@ -135,6 +136,8 @@ const RESOURCES = {
       { k: 'retencion', label: 'Retención en la fuente', type: 'money' },
       { k: 'medio_pago', label: 'Medio de pago', type: 'select', options: MEDIOS_PAGO, def: 'Transferencia' },
       { k: 'comprobante', label: 'N.º de comprobante / soporte', type: 'text' },
+      { k: 'documento_id', label: 'Soporte adjunto (de Documentos)', type: 'ref', ref: 'documentos' },
+      { k: 'conciliado', label: 'Conciliado con el banco', type: 'bool' },
       { k: 'notas', label: 'Notas', type: 'textarea' },
       { k: 'origen', label: 'Origen', type: 'text', sys: true },
     ],
@@ -159,6 +162,40 @@ const RESOURCES = {
       { k: 'fecha_pago', label: 'Fecha de pago', type: 'date' },
       { k: 'notas', label: 'Notas', type: 'textarea' },
       { k: 'movimiento_id', label: 'Movimiento', type: 'int', sys: true },
+    ],
+  },
+
+  cuentas_pagar: {
+    label: 'Cuentas por pagar', singular: 'cuenta por pagar', icon: '📥',
+    title: ['numero_factura'], order: "estado = 'Pagada', vencimiento IS NULL OR vencimiento = '', vencimiento ASC",
+    fields: [
+      { k: 'tercero_id', label: 'Proveedor', type: 'ref', ref: 'terceros', required: true, list: true },
+      { k: 'numero_factura', label: 'N.º de factura del proveedor', type: 'text', list: true },
+      { k: 'concepto', label: 'Concepto', type: 'text', required: true, list: true },
+      { k: 'categoria', label: 'Cuenta de gasto', type: 'select', options: CAT_GASTO, required: true, def: '5196 Diversos' },
+      { k: 'fecha', label: 'Fecha de la factura', type: 'date', required: true, def: '@hoy' },
+      { k: 'vencimiento', label: 'Fecha de vencimiento', type: 'date', list: true },
+      { k: 'subtotal', label: 'Subtotal', type: 'money', required: true },
+      { k: 'iva', label: 'IVA', type: 'money' },
+      { k: 'retencion', label: 'Retención que usted practica', type: 'money' },
+      { k: 'total', label: 'Total a pagar', type: 'money', sys: true, list: true },
+      { k: 'estado', label: 'Estado', type: 'select', options: ['Pendiente', 'Pagada', 'Anulada'], def: 'Pendiente', list: true, filter: true },
+      { k: 'fecha_pago', label: 'Fecha de pago', type: 'date' },
+      { k: 'medio_pago', label: 'Medio de pago', type: 'select', options: MEDIOS_PAGO, def: 'Transferencia' },
+      { k: 'documento_id', label: 'Factura escaneada (de Documentos)', type: 'ref', ref: 'documentos' },
+      { k: 'notas', label: 'Notas', type: 'textarea' },
+      { k: 'movimiento_id', label: 'Movimiento', type: 'int', sys: true },
+    ],
+  },
+
+  presupuestos: {
+    label: 'Presupuesto', singular: 'línea de presupuesto', icon: '🎯',
+    title: ['categoria'], order: 'anio DESC, categoria ASC',
+    fields: [
+      { k: 'anio', label: 'Año', type: 'int', required: true, list: true, filter: false },
+      { k: 'categoria', label: 'Cuenta', type: 'select', options: [...CAT_INGRESO, ...CAT_GASTO], required: true, list: true },
+      { k: 'valor_mensual', label: 'Valor mensual presupuestado', type: 'money', required: true, list: true },
+      { k: 'notas', label: 'Notas', type: 'text' },
     ],
   },
 

@@ -528,7 +528,7 @@ async function sincronizarPlay(origen = 'automática') {
 // ───────────────────────── Módulos adicionales ─────────────────────────
 // Cada módulo recibe este contexto y devuelve { rutas, periodicas }.
 const ctx = { db, DATA_DIR, FILES_DIR, RESOURCES, getConfig, estado, secreto, ponerSecreto, log, json, readBody, HttpError, exigir, exigirAdmin,
-  tx, insertar, actualizar, obtener, ahora, hoy, alertar: null, version: require('./package.json').version, HOOKS };
+  tx, insertar, actualizar, obtener, ahora, hoy, alertar: null, version: require('./package.json').version, HOOKS, limpiar };
 // Crea, actualiza o borra el movimiento contable asociado a un registro (cobros, prestaciones, cuentas por pagar…)
 ctx.vincularMovimiento = (tabla, fila, pagada, datos) => {
   const mov = fila.movimiento_id ? obtener('movimientos', fila.movimiento_id) : null;
@@ -541,7 +541,7 @@ ctx.vincularMovimiento = (tabla, fila, pagada, datos) => {
     db.prepare(`UPDATE ${tabla} SET movimiento_id = NULL WHERE id = ?`).run(fila.id);
   }
 };
-const MODULOS_EXTRA = ['./mod-respaldo', './mod-laboral'].map((m) => require(m)(ctx));
+const MODULOS_EXTRA = ['./mod-respaldo', './mod-laboral', './mod-contable'].map((m) => require(m)(ctx));
 ctx.modulos = MODULOS_EXTRA;
 
 // ───────────────────────── Rutas API ─────────────────────────

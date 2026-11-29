@@ -334,6 +334,29 @@ test('vacaciones, prestaciones y liquidación', async () => {
   assert.equal((await req('GET', `/api/r/empleados/${e.id}`)).data.estado, 'Retirado');
 });
 
+test('cuentas por pagar, banco y presupuesto', async () => {
+  const prov = (await req('POST', '/api/r/terceros', { nombre: 'Hosting SAS', tipo: 'Proveedor', identificacion: '900111' })).data;
+  const c = await req('POST', '/api/r/cuentas_pagar', { tercero_id: prov.id, numero_factura: 'FE-99', concepto: 'Servidor multijugador', categoria: '5135 Servicios (internet, energía, hosting)', fecha: '2026-11-01', vencimiento: '2026-11-15', subtotal: 500000, iva: 95000, retencion: 20000 });
+  assert.equal(c.status, 200);
+  assert.equal(c.data.total, 575000);
+  const pag = await req('PUT', `/api/r/cuentas_pagar/${c.data.id}`, { estado: 'Pagada' });
+  const mov = (await req('GET', `/api/r/movimientos/${pag.data.movimiento_id}`)).data;
+  assert.equal(mov.tipo, 'Gasto'); assert.equal(mov.valor, 500000); assert.equal(mov.iva, 95000); assert.equal(mov.retencion, 20000); assert.equal(mov.tercero_id, prov.id);
+  // Borrar el movimiento a mano no deja la cuenta apuntando a nada
+  await req('DELETE', `/api/r/movimientos/${mov.id}`);
+  assert.equal((await req('GET', `/api/r/cuentas_pagar/${c.data.id}`)).data.movimiento_id, null);
+  // Extracto bancario: crea y concilia
+  const otro = (await req('POST', '/api/r/movimientos', { fecha: '2026-11-03', tipo: 'Gasto', categoria: '5196 Diversos', descripcion: 'Papelería', valor: 30000 })).data;
+  const b = await req('POST', '/api/contable/banco', { crear: [{ fecha: '2026-11-05', tipo: 'Gasto', categoria: '5305 Gastos financieros y bancarios', descripcion: 'CUOTA DE MANEJO', valor: -12500 }], conciliar: [otro.id] });
+  assert.deepEqual(b.data, { creados: 1, conciliados: 1 });
+  const movs = (await req('GET', '/api/r/movimientos')).data;
+  assert.ok(movs.find((m) => m.descripcion === 'CUOTA DE MANEJO' && m.valor === 12500 && m.conciliado === 1 && m.origen === 'banco'));
+  assert.equal(movs.find((m) => m.id === otro.id).conciliado, 1);
+  assert.equal((await req('POST', '/api/contable/banco', { crear: [{ fecha: 'ayer', tipo: 'Gasto', categoria: 'x', valor: 1 }] })).status, 400, 'valida cada fila');
+  // Presupuesto
+  assert.equal((await req('POST', '/api/r/presupuestos', { anio: 2026, categoria: '5195 Publicidad y marketing', valor_mensual: 2000000 })).status, 200);
+});
+
 test('cambio de contraseña y bloqueo por intentos', async () => {
   assert.equal((await req('POST', '/api/cambiar-clave', { actual: 'mala', nueva: 'OtraClave999' })).status, 400);
   assert.equal((await req('POST', '/api/cambiar-clave', { actual: 'Clave12345x', nueva: 'OtraClave999' })).status, 200);

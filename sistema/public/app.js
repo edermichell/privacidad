@@ -307,7 +307,7 @@
       else if (a === 'borrar') eliminar(n, row, recargar);
       else acciones[Number(a)].fn(row, recargar);
     });
-    if (opts.alMontar) opts.alMontar(el, recargar, editable);
+    if (opts.alMontar) opts.alMontar(el, recargar, editable, filas);
     return { pintar, recargar };
   }
 
@@ -615,25 +615,218 @@
 
   // ───────────────────────── Contabilidad ─────────────────────────
   VISTAS.contabilidad = async (el, [sub = 'movimientos']) => {
-    el.innerHTML = tabs(el, 'contabilidad', [['movimientos', 'Libro de movimientos'], ['resultados', 'Estado de resultados'], ['impuestos', 'IVA y retenciones']], sub) + '<div id="cv"></div>';
+    el.innerHTML = tabs(el, 'contabilidad', [['movimientos', 'Libro'], ['pagar', '📥 Cuentas por pagar'], ['banco', '🏦 Banco'], ['presupuesto', '🎯 Presupuesto'], ['resultados', 'Estado de resultados'], ['impuestos', 'IVA y retenciones']], sub) + '<div id="cv"></div>';
     const cv = $('#cv', el);
     if (sub === 'resultados') return estadoResultados(cv);
     if (sub === 'impuestos') return impuestos(cv);
+    if (sub === 'pagar') return cuentasPagar(cv);
+    if (sub === 'banco') return importarBanco(cv);
+    if (sub === 'presupuesto') return presupuesto(cv);
     const ini = mesActual();
     await vistaRecurso(cv, 'movimientos', {
-      toolbarExtra: `<label class="check small">Periodo <input type="month" id="per" value="${ini}" data-refiltrar></label><label class="check small"><input type="checkbox" id="todo" data-refiltrar> Todo</label>`,
+      toolbarExtra: `<label class="check small">Periodo <input type="month" id="per" value="${ini}" data-refiltrar></label><label class="check small"><input type="checkbox" id="todo" data-refiltrar> Todo</label><label class="check small"><input type="checkbox" id="sinconc" data-refiltrar> Sin conciliar</label><button id="diario" title="Libro diario a doble partida para el programa contable">📤 Exportar para el contador</button>`,
       filtrar: (rows, c) => {
         const per = $('#per', c), todo = $('#todo', c);
-        return todo.checked || !per.value ? rows : rows.filter((r) => r.fecha && r.fecha.startsWith(per.value));
+        const x = todo.checked || !per.value ? rows : rows.filter((r) => r.fecha && r.fecha.startsWith(per.value));
+        return $('#sinconc', c).checked ? x.filter((r) => !r.conciliado) : x;
       },
+      alMontar: (c, re, ed, filas) => $('#diario', c).addEventListener('click', () => exportarDiario(filas(), $('#todo', c).checked ? 'todo' : $('#per', c).value)),
+      acciones: [
+        { label: '📎', si: (r) => r.documento_id && puede('documentos'), fn: (r) => { window.location.href = `/api/documentos/${r.documento_id}/descargar`; } },
+        { label: '📤 Soporte', edita: true, si: (r) => !r.documento_id && puede('documentos', 'editar'), fn: (r, re) => subirSoporte('movimientos', r, re) },
+      ],
       resumen: (rows) => {
         const i = sum(rows.filter((r) => r.tipo === 'Ingreso'), 'valor'), g = sum(rows.filter((r) => r.tipo === 'Gasto'), 'valor');
         const ivaG = sum(rows.filter((r) => r.tipo === 'Ingreso'), 'iva'), ivaD = sum(rows.filter((r) => r.tipo === 'Gasto'), 'iva');
         return `<div class="kpis">${kpi('Ingresos', money(i))}${kpi('Gastos', money(g))}${kpi('Resultado', money(i - g), '', i - g >= 0 ? 'ok' : 'bad')}${kpi('IVA generado − descontable', money(ivaG - ivaD), `${money(ivaG)} − ${money(ivaD)}`)}</div>`;
       },
-      extraCols: [{ label: 'Origen', html: (r) => (r.origen && r.origen !== 'manual' ? `<span class="badge info">${esc(r.origen)}</span>` : '') }],
+      extraCols: [
+        { label: 'Origen', html: (r) => (r.origen && r.origen !== 'manual' ? `<span class="badge info">${esc(r.origen)}</span>` : '') },
+        { label: '🏦', html: (r) => (r.conciliado ? '<span title="Conciliado con el banco">✓</span>' : ''), csv: (r) => (r.conciliado ? 'Sí' : 'No') },
+      ],
     });
   };
+
+  // Sube un archivo a Documentos y lo enlaza como soporte del registro
+  function subirSoporte(recurso, row, re) {
+    const m = modal('Adjuntar soporte', `<form class="grid" id="fs"><label><span>Archivo (factura, recibo, comprobante) <span class="req">*</span></span><input type="file" name="archivo" accept="image/*,application/pdf" required></label>
+      <p class="small muted">Se guarda en Documentos (categoría Contable) y queda enlazado a este registro. En el celular puede tomar una foto del recibo.</p></form>`,
+      { tam: 'sm', pie: '<button data-cerrar>Cancelar</button><button class="primary" id="fs-ok">Subir</button>' });
+    $('#fs-ok', m.el).addEventListener('click', async () => {
+      const file = $('#fs', m.el).archivo.files[0];
+      if (!file) return toast('Seleccione un archivo', true);
+      if (file.size > 15 * 1024 * 1024) return toast('El archivo supera 15 MB', true);
+      try {
+        const datos = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = rej; r.readAsDataURL(file); });
+        const d = await api('POST', '/api/documentos/subir', { nombre: `Soporte: ${row.descripcion || row.concepto || ''}`.slice(0, 280), categoria: 'Contable', archivo: { nombre: file.name, tipo: file.type, datos } });
+        await api('PUT', `/api/r/${recurso}/${row.id}`, { documento_id: d.id });
+        m.cerrar(); toast('Soporte adjuntado'); re();
+      } catch (e) { fallo(e); }
+    });
+  }
+
+  // Libro diario a doble partida (para importar en el programa del contador)
+  async function exportarDiario(rows, etiqueta) {
+    const ter = (id) => (S.opc.terceros || []).find((t) => t.id === id) || {};
+    const caja = (r) => (r.medio_pago === 'Efectivo' ? ['110505', 'Caja general'] : ['111005', 'Bancos']);
+    const cta = (cat) => { const m = String(cat || '').match(/^(\d+)\s+(.*)$/); return m ? [m[1], m[2]] : ['', cat || '']; };
+    const out = [];
+    for (const r of [...rows].sort((a, b) => (a.fecha || '').localeCompare(b.fecha || ''))) {
+      const t = ter(r.tercero_id), v = Number(r.valor) || 0, iva = Number(r.iva) || 0, ret = Number(r.retencion) || 0, neto = v + iva - ret;
+      const comp = r.comprobante || `MOV-${r.id}`;
+      const L = (c, d, cr) => out.push([r.fecha, comp, c[0], c[1], t.identificacion || '', t.nombre || '', r.descripcion, d ? Math.round(d * 100) / 100 : '', cr ? Math.round(cr * 100) / 100 : '']);
+      if (r.tipo === 'Ingreso') {
+        L(caja(r), neto, 0); if (ret) L(['135515', 'Retención en la fuente (anticipo)'], ret, 0);
+        L(cta(r.categoria), 0, v); if (iva) L(['240805', 'IVA generado'], 0, iva);
+      } else {
+        L(cta(r.categoria), v, 0); if (iva) L(['240810', 'IVA descontable'], iva, 0);
+        if (ret) L(['236540', 'Retención en la fuente por pagar'], 0, ret); L(caja(r), 0, neto);
+      }
+    }
+    csv(`libro-diario-${etiqueta || 'todo'}.csv`, ['Fecha', 'Comprobante', 'Cuenta', 'Nombre de la cuenta', 'NIT tercero', 'Tercero', 'Descripción', 'Débito', 'Crédito'], out);
+    toast(`Exportadas ${out.length} líneas (débitos = créditos). Revíselas con su contador.`);
+  }
+
+  function cuentasPagar(el) {
+    return vistaRecurso(el, 'cuentas_pagar', {
+      resumen: (rows) => {
+        const p = rows.filter((x) => x.estado === 'Pendiente'), v = p.filter((x) => x.vencimiento && diasHasta(x.vencimiento) < 0), s7 = p.filter((x) => x.vencimiento && diasHasta(x.vencimiento) >= 0 && diasHasta(x.vencimiento) <= 7);
+        return `<div class="kpis">${kpi('Por pagar', money(sum(p, 'total')), `${p.length} factura(s)`)}${kpi('Vencidas', money(sum(v, 'total')), `${v.length} factura(s)`, v.length ? 'bad' : '')}${kpi('Vencen en 7 días', money(sum(s7, 'total')), `${s7.length} factura(s)`)}</div>
+          <div class="alerta info small">Al marcar una factura como <b>Pagada</b>, el gasto (con su IVA y retención) se registra en el Libro.</div>`;
+      },
+      acciones: [
+        { label: '✔ Pagada', edita: true, si: (x) => x.estado === 'Pendiente', fn: async (x, re) => { try { await api('PUT', `/api/r/cuentas_pagar/${x.id}`, { estado: 'Pagada' }); toast('Pago registrado en el Libro'); re(); } catch (e) { fallo(e); } } },
+        { label: '📎', si: (x) => x.documento_id && puede('documentos'), fn: (x) => { window.location.href = `/api/documentos/${x.documento_id}/descargar`; } },
+        { label: '📤 Factura', edita: true, si: (x) => !x.documento_id && puede('documentos', 'editar'), fn: (x, re) => subirSoporte('cuentas_pagar', x, re) },
+      ],
+    });
+  }
+
+  // ─── Extracto bancario ───
+  function numeroBanco(t) {
+    let s2 = String(t || '').replace(/[^\d,.\-()]/g, '');
+    const neg = /^\(.*\)$/.test(s2) || s2.includes('-');
+    s2 = s2.replace(/[()\-]/g, '');
+    const uc = s2.lastIndexOf(','), up = s2.lastIndexOf('.');
+    if (uc > -1 && up > -1) s2 = uc > up ? s2.replace(/\./g, '').replace(',', '.') : s2.replace(/,/g, '');
+    else if (uc > -1) s2 = /,\d{3}$/.test(s2) && !/,\d{3},\d{1,2}$/.test(s2) ? s2.replace(/,/g, '') : s2.replace(',', '.');
+    else if (up > -1 && /\.\d{3}$/.test(s2) && (s2.match(/\./g) || []).length >= 1 && !/\.\d{1,2}$/.test(s2)) s2 = s2.replace(/\./g, '');
+    const n = Number(s2);
+    return Number.isFinite(n) ? (neg ? -n : n) : NaN;
+  }
+  function fechaBanco(t) {
+    const x = String(t || '').trim();
+    let m = x.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+    if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+    m = x.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})/);
+    if (m) { const y = m[3].length === 2 ? '20' + m[3] : m[3]; return `${y}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`; }
+    return '';
+  }
+  function leerCSV(txt) {
+    const linea1 = txt.split(/\r?\n/)[0] || '';
+    const sep = [';', ',', '\t', '|'].map((c) => [c, linea1.split(c).length]).sort((a, b) => b[1] - a[1])[0][0];
+    const filas = []; let fila = [], campo = '', q = false;
+    for (let i = 0; i < txt.length; i++) {
+      const c = txt[i];
+      if (q) { if (c === '"' && txt[i + 1] === '"') { campo += '"'; i++; } else if (c === '"') q = false; else campo += c; }
+      else if (c === '"') q = true;
+      else if (c === sep) { fila.push(campo.trim()); campo = ''; }
+      else if (c === '\n' || c === '\r') { if (c === '\r' && txt[i + 1] === '\n') i++; fila.push(campo.trim()); campo = ''; if (fila.some((x) => x)) filas.push(fila); fila = []; }
+      else campo += c;
+    }
+    fila.push(campo.trim()); if (fila.some((x) => x)) filas.push(fila);
+    return filas;
+  }
+  const PALABRAS = [[/google|play/i, '4136 Compras dentro de la app', '5165 Comisiones de tiendas (Play/App Store)'], [/unity/i, '4170 Publicidad in-app (Ads)', '5195 Publicidad y marketing'],
+    [/n[oó]mina|salario/i, null, '5105 Gastos de personal (nómina)'], [/pila|aportes|seguridad social/i, null, '5105 Gastos de personal (nómina)'], [/dian|impuesto|ica|predial/i, null, '5115 Impuestos y tasas'],
+    [/arriendo|arrendamiento/i, null, '5120 Arrendamientos'], [/claro|movistar|tigo|etb|internet|energ|codensa|epm|acueducto|hosting|aws|digitalocean|hetzner/i, null, '5135 Servicios (internet, energía, hosting)'],
+    [/meta|facebook|tiktok|ads|publicidad/i, null, '5195 Publicidad y marketing'], [/cuota de manejo|comisi[oó]n|4x1000|gmf|intereses/i, '4210 Ingresos financieros', '5305 Gastos financieros y bancarios'],
+    [/adobe|microsoft|apple|steam|software|licencia|asset/i, null, '5160 Software, licencias y assets']];
+  const adivinar = (desc, tipo) => { for (const [re, ci, cg] of PALABRAS) if (re.test(desc)) { const c = tipo === 'Ingreso' ? ci : cg; if (c) return c; } return tipo === 'Ingreso' ? '4250 Otros ingresos' : '5196 Diversos'; };
+
+  async function importarBanco(el) {
+    await cargar('movimientos');
+    const ed = puede('contabilidad', 'editar');
+    el.innerHTML = `<div class="card"><h2>🏦 Importar extracto bancario</h2>
+      <p>Descargue el extracto de su banca en línea en formato <b>CSV o Excel guardado como CSV</b> (Bancolombia, Davivienda, BBVA, Nequi… todos lo permiten). El sistema compara cada línea con el Libro: lo que coincide se marca como <b>conciliado</b> y lo que falta se puede crear con un clic.</p>
+      <div class="toolbar"><input type="file" id="ext" accept=".csv,.txt,text/csv"><label class="check small"><input type="checkbox" id="cab" checked> La primera fila son títulos</label></div><div id="map"></div><div id="prev"></div></div>`;
+    let filas = [];
+    const f = $('#ext', el);
+    f.addEventListener('change', async () => {
+      const file = f.files[0]; if (!file) return;
+      const buf = await file.arrayBuffer();
+      let txt = new TextDecoder('utf-8').decode(buf);
+      if (txt.includes('\ufffd')) txt = new TextDecoder('windows-1252').decode(buf);
+      filas = leerCSV(txt.replace(/^\ufeff/, ''));
+      if (filas.length < 2) return toast('El archivo no tiene filas', true);
+      mapear();
+    });
+    $('#cab', el).addEventListener('change', () => filas.length && mapear());
+    function mapear() {
+      const cab = $('#cab', el).checked ? filas[0] : filas[0].map((_, i) => `Columna ${i + 1}`);
+      const guess = (re) => cab.findIndex((h) => re.test(h));
+      const sel = (id, l, idx, opc = false) => `<label><span>${l}</span><select id="${id}">${opc ? '<option value="-1">— No aplica —</option>' : ''}${cab.map((h, i) => `<option value="${i}" ${i === idx ? 'selected' : ''}>${esc(h || `Columna ${i + 1}`)}</option>`).join('')}</select></label>`;
+      const iDeb = guess(/d[eé]bito|cargo|retiro|salida/i), iCre = guess(/cr[eé]dito|abono|dep[oó]sito|entrada/i);
+      $('#map', el).innerHTML = `<form class="form-grid" style="margin:12px 0">${sel('c-f', 'Columna de fecha', Math.max(0, guess(/fecha|date/i)))}${sel('c-d', 'Columna de descripción', Math.max(0, guess(/desc|concepto|detalle|referencia|movimiento/i)))}
+        ${sel('c-v', 'Valor (con signo: + entra, − sale)', iDeb >= 0 && iCre >= 0 ? -1 : guess(/valor|monto|importe|amount/i), true)}${sel('c-deb', 'O bien: columna de débitos (salidas)', iDeb, true)}${sel('c-cre', 'Columna de créditos (entradas)', iCre, true)}
+        <div class="wide"><button type="button" class="primary" id="ver">Revisar movimientos</button></div></form>`;
+      $('#ver', el).addEventListener('click', revisar);
+    }
+    function revisar() {
+      const g = (id) => Number($('#' + id, el).value);
+      const [cf, cd, cv, cdb, ccr] = ['c-f', 'c-d', 'c-v', 'c-deb', 'c-cre'].map(g);
+      const datos = ($('#cab', el).checked ? filas.slice(1) : filas).map((r, i) => {
+        let v = cv >= 0 ? numeroBanco(r[cv]) : (numeroBanco(r[ccr]) || 0) - Math.abs(numeroBanco(r[cdb]) || 0);
+        return { i, fecha: fechaBanco(r[cf]), descripcion: (r[cd] || '').slice(0, 300), valor: v };
+      }).filter((x) => x.fecha && Number.isFinite(x.valor) && x.valor !== 0);
+      if (!datos.length) return toast('No se reconocieron filas. Revise las columnas elegidas.', true);
+      const usados = new Set();
+      for (const d of datos) {
+        const tipo = d.valor > 0 ? 'Ingreso' : 'Gasto', monto = Math.abs(d.valor);
+        const c = S.cache.movimientos.find((m) => !usados.has(m.id) && m.tipo === tipo && Math.abs(diasHasta(m.fecha) - diasHasta(d.fecha)) <= 5
+          && [Number(m.valor) + (Number(m.iva) || 0) - (Number(m.retencion) || 0), Number(m.valor)].some((x) => Math.abs(x - monto) < 1));
+        d.tipo = tipo; d.monto = monto;
+        if (c) { usados.add(c.id); d.match = c; } else d.categoria = adivinar(d.descripcion, tipo);
+      }
+      const nuevos = datos.filter((d) => !d.match), coinc = datos.filter((d) => d.match);
+      const opciones = (d) => def('movimientos').fields.find((x) => x.k === 'categoria').groups[d.tipo].map((o) => `<option ${o === d.categoria ? 'selected' : ''}>${esc(o)}</option>`).join('');
+      $('#prev', el).innerHTML = `<div class="kpis">${kpi('Líneas del extracto', String(datos.length))}${kpi('Ya están en el Libro', String(coinc.length), `${coinc.filter((d) => d.match.conciliado).length} ya conciliadas`, 'ok')}${kpi('Faltan en el Libro', String(nuevos.length), '', nuevos.length ? 'bad' : '')}</div>
+        <div class="tabla-wrap"><table><thead><tr><th>${ed ? '<input type="checkbox" id="todos" checked aria-label="Todos">' : ''}</th><th>Fecha</th><th>Descripción del banco</th><th class="num">Valor</th><th>En el Libro</th></tr></thead><tbody>
+        ${datos.map((d) => `<tr data-i="${d.i}"><td>${d.match || !ed ? '' : '<input type="checkbox" class="crear" checked>'}</td><td>${esc(fdate(d.fecha))}</td><td>${esc(d.descripcion)}</td><td class="num" style="color:var(--${d.valor > 0 ? 'ok' : 'bad'})">${money(d.valor)}</td>
+          <td>${d.match ? `<span class="badge ok">✓ Coincide</span> <span class="small muted">${esc(d.match.descripcion)}</span>` : ed ? `<select class="cat" style="min-width:220px">${opciones(d)}</select>` : '<span class="badge warn">Falta</span>'}</td></tr>`).join('')}</tbody></table></div>
+        ${ed ? '<div class="toolbar" style="margin-top:12px"><button class="primary" id="aplicar">✔ Conciliar y crear los marcados</button><span class="small muted">Se marcan como conciliados los que coinciden y se crean en el Libro los que tengan la casilla.</span></div>' : ''}`;
+      $('#todos', el)?.addEventListener('change', (e) => $$('.crear', el).forEach((c) => { c.checked = e.target.checked; }));
+      $('#aplicar', el)?.addEventListener('click', async () => {
+        const crear = [];
+        for (const tr of $$('#prev tbody tr', el)) {
+          const d = datos.find((x) => x.i === Number(tr.dataset.i));
+          if (!d.match && $('.crear', tr)?.checked) crear.push({ fecha: d.fecha, tipo: d.tipo, categoria: $('.cat', tr).value, descripcion: d.descripcion, valor: d.monto });
+        }
+        try { const r = await api('POST', '/api/contable/banco', { crear, conciliar: coinc.map((d) => d.match.id) }); toast(`${r.creados} creado(s), ${r.conciliados} conciliado(s)`); importarBanco(el); } catch (e) { fallo(e); }
+      });
+    }
+  }
+
+  // ─── Presupuesto vs. real ───
+  async function presupuesto(el) {
+    await cargar('movimientos', 'presupuestos');
+    const anios = [...new Set([new Date().getFullYear(), ...S.cache.presupuestos.map((x) => x.anio)])].sort().reverse();
+    el.innerHTML = `<div class="card"><div class="toolbar"><h2 style="margin:0">Presupuesto vs. real</h2><span class="grow"></span><label class="check">Año <select id="pa">${anios.map((a) => `<option>${a}</option>`).join('')}</select></label></div><div id="pr"></div></div><div id="plist"></div>`;
+    const pintar = () => {
+      const a = Number($('#pa', el).value), mesHoy = new Date().getFullYear() === a ? new Date().getMonth() + 1 : 12;
+      const lineas = S.cache.presupuestos.filter((x) => x.anio === a);
+      if (!lineas.length) { $('#pr', el).innerHTML = `<p class="muted">No hay presupuesto para ${a}. ${puede('contabilidad', 'editar') ? 'Agregue líneas abajo con «Nuevo» (por ejemplo: 5195 Publicidad y marketing, $2.000.000 al mes).' : ''}</p>`; return; }
+      const real = (cat, m) => sum(S.cache.movimientos.filter((x) => x.categoria === cat && (x.fecha || '').startsWith(`${a}-${String(m).padStart(2, '0')}`)), 'valor');
+      const celda = (pres, r, ing) => { const u = pres ? r / pres : 0; const mal = ing ? u < 0.9 : u > 1; return `<td class="num" title="${esc(money(r))} de ${esc(money(pres))}">${pres || r ? `<span style="color:var(--${mal ? 'bad' : 'ok'})">${pct(u)}</span>` : ''}</td>`; };
+      $('#pr', el).innerHTML = `<p class="small muted">Porcentaje ejecutado cada mes. En gastos, rojo = se pasó del presupuesto; en ingresos, rojo = no llegó al 90 %. Pase el cursor para ver los valores.</p>
+        <div class="tabla-wrap"><table><thead><tr><th>Cuenta</th><th class="num">Mensual</th>${MES_CORTO.slice(0, mesHoy).map((m) => `<th class="num">${m}</th>`).join('')}<th class="num">Acumulado</th></tr></thead><tbody>
+        ${lineas.map((l) => { const ing = l.categoria.startsWith('4'); const tot = Array.from({ length: mesHoy }, (_, i) => real(l.categoria, i + 1)).reduce((x, y) => x + y, 0); const pres = l.valor_mensual * mesHoy;
+          return `<tr><td>${esc(l.categoria)}</td><td class="num">${money(l.valor_mensual)}</td>${Array.from({ length: mesHoy }, (_, i) => celda(l.valor_mensual, real(l.categoria, i + 1), ing)).join('')}<td class="num"><b>${money(tot)}</b> / ${money(pres)}</td></tr>`; }).join('')}</tbody></table></div>`;
+    };
+    pintar();
+    $('#pa', el).addEventListener('change', pintar);
+    await vistaRecurso($('#plist', el), 'presupuestos', { alNuevo: (re) => abrirFormulario('presupuestos', null, () => presupuesto(el), { anio: Number($('#pa', el).value) }), alEditar: (r) => abrirFormulario('presupuestos', r, () => presupuesto(el)) });
+  }
 
   async function estadoResultados(el) {
     await cargar('movimientos');
