@@ -181,13 +181,29 @@ async function descargar({ cuenta, bucket, paquetes, meses = 2 }) {
         if (!c) continue;
         const u = c.userComment;
         const resp = (rv.comments || []).find((x) => x.developerComment);
+        const respuesta = resp ? String(resp.developerComment.text || '').slice(0, 1000) : '';
         res.resenas.push({ id: rv.reviewId, paquete: pkg, autor: rv.authorName || 'Usuario de Google Play', estrellas: u.starRating || 0,
           texto: String(u.text || '').trim().slice(0, 2000), idioma: u.reviewerLanguage || '', version: u.appVersionName || '', dispositivo: (u.deviceMetadata && u.deviceMetadata.productName) || '',
-          fecha: u.lastModified && u.lastModified.seconds ? new Date(Number(u.lastModified.seconds) * 1000).toISOString() : '', respondida: resp ? 1 : 0 });
+          fecha: u.lastModified && u.lastModified.seconds ? new Date(Number(u.lastModified.seconds) * 1000).toISOString() : '', respondida: resp ? 1 : 0, respuesta });
       }
     } catch (e) { res.avisos.push(`Reseñas de ${pkg}: ${e.status ? 'active la «Google Play Android Developer API» en Google Cloud y dé el permiso «Responder a reseñas» a la cuenta de servicio.' : e.message}`); }
   }
   return res;
 }
 
-module.exports = { descargar, validarCuentaServicio, descomprimirZip, interpretarInstalaciones, interpretarVentas, interpretarGanancias, texto, normBucket, ErrorGoogle };
+// Responde (o reemplaza la respuesta de) una reseña. Google permite hasta 350 caracteres.
+async function responder({ cuenta, paquete, reviewId, texto }) {
+  const token = await obtenerToken(cuenta);
+  let r;
+  try {
+    r = await fetch(`${PUBLISHER_URL}/androidpublisher/v3/applications/${encodeURIComponent(paquete)}/reviews/${encodeURIComponent(reviewId)}:reply`, {
+      method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ replyText: texto }), signal: AbortSignal.timeout(20000) });
+  } catch { throw new ErrorGoogle('No se pudo conectar con Google.'); }
+  if (r.status === 401 || r.status === 403) throw new ErrorGoogle('La cuenta de servicio no tiene el permiso «Responder a reseñas» en Play Console, o falta activar la Google Play Android Developer API.');
+  if (r.status === 404) throw new ErrorGoogle('Google no encontró esa reseña (puede que el usuario la haya borrado).');
+  if (!r.ok) { const d = await r.json().catch(() => ({})); throw new ErrorGoogle(`Google no aceptó la respuesta: ${(d.error && d.error.message) || r.status}.`); }
+  const d = await r.json().catch(() => ({}));
+  return { texto: (d.result && d.result.replyText) || texto };
+}
+
+module.exports = { responder, descargar, validarCuentaServicio, descomprimirZip, interpretarInstalaciones, interpretarVentas, interpretarGanancias, texto, normBucket, ErrorGoogle };

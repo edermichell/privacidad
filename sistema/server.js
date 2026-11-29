@@ -121,6 +121,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS play_resenas (id TEXT PRIMARY KEY, paquete TEXT, autor TEXT, estrellas INTEGER, texto TEXT, idioma TEXT,
     version TEXT, dispositivo TEXT, fecha TEXT, respondida INTEGER);
 `);
+agregarColumna('play_resenas', 'respuesta', 'TEXT');
 
 // Juego inicial de ejemplo
 if (db.prepare('SELECT COUNT(*) n FROM juegos').get().n === 0) {
@@ -479,9 +480,10 @@ async function sincronizarPlay(origen = 'automática') {
         for (const v of d.ventas) { const k = [v.fecha, v.paquete, v.producto, v.moneda].join('|'); const a = (agr[k] ||= { ...v, pedidos: 0, monto: 0 }); a.pedidos++; a.monto += v.monto; }
         const insV = db.prepare('INSERT INTO play_ventas VALUES (?, ?, ?, ?, ?, ?)');
         for (const a of Object.values(agr)) insV.run(a.fecha, a.paquete, a.producto, a.moneda, a.pedidos, Math.round(a.monto * 100) / 100);
-        const upR = db.prepare(`INSERT INTO play_resenas VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET estrellas = excluded.estrellas,
-          texto = excluded.texto, version = excluded.version, fecha = excluded.fecha, respondida = excluded.respondida`);
-        for (const r of d.resenas) upR.run(r.id, r.paquete, r.autor, r.estrellas, r.texto, r.idioma, r.version, r.dispositivo, r.fecha, r.respondida);
+        const upR = db.prepare(`INSERT INTO play_resenas (id, paquete, autor, estrellas, texto, idioma, version, dispositivo, fecha, respondida, respuesta) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET estrellas = excluded.estrellas, texto = excluded.texto, version = excluded.version, fecha = excluded.fecha,
+          respondida = excluded.respondida, respuesta = COALESCE(NULLIF(excluded.respuesta, ''), play_resenas.respuesta)`);
+        for (const r of d.resenas) upR.run(r.id, r.paquete, r.autor, r.estrellas, r.texto, r.idioma, r.version, r.dispositivo, r.fecha, r.respondida, r.respuesta || '');
         db.prepare("DELETE FROM play_resenas WHERE fecha < ?").run(new Date(Date.now() - 365 * 864e5).toISOString());
         // Cifras del portafolio de juegos con el último dato disponible
         for (const pkg of paquetes) {
@@ -874,6 +876,25 @@ async function api(req, res, url) {
     log('integraciones', r.ok ? `Google Play sincronizado (${r.estadisticas} días, ${r.ventas} ventas, ${r.resenas} reseñas)` : 'Google Play: error al sincronizar', ip, quien);
     if (!r.ok) throw new HttpError(502, r.error);
     return json(res, 200, r);
+  }
+  mo = p.match(/^\/api\/play\/resenas\/([^/]{1,300})\/responder$/);
+  if (mo && method === 'POST') {
+    try { mo[1] = decodeURIComponent(mo[1]); } catch { throw new HttpError(400, 'Identificador no válido.'); }
+    if (!/^[A-Za-z0-9_:.-]{1,200}$/.test(mo[1])) throw new HttpError(400, 'Identificador no válido.');
+    exigir(yo, 'juegos', 'editar');
+    const b = await readBody(req, 5000);
+    const texto = String(b.texto || '').trim();
+    if (!texto) throw new HttpError(400, 'Escriba la respuesta.');
+    if (texto.length > 350) throw new HttpError(400, 'Google permite máximo 350 caracteres.');
+    const rv = db.prepare('SELECT * FROM play_resenas WHERE id = ?').get(mo[1]);
+    if (!rv) throw new HttpError(404, 'Reseña no encontrada.');
+    const cuenta = secreto('play_cuenta');
+    if (!cuenta) throw new HttpError(400, 'Google Play no está conectado.');
+    let r;
+    try { r = await gplay.responder({ cuenta: JSON.parse(cuenta), paquete: rv.paquete, reviewId: rv.id, texto }); } catch (e) { throw new HttpError(502, e instanceof gplay.ErrorGoogle ? e.message : 'Error al enviar la respuesta a Google.'); }
+    db.prepare('UPDATE play_resenas SET respondida = 1, respuesta = ? WHERE id = ?').run(r.texto, rv.id);
+    log('editar', `Respuesta a reseña de ${rv.autor} (${rv.estrellas}★)`, ip, quien);
+    return json(res, 200, { ok: true, respuesta: r.texto });
   }
   if (p === '/api/play/estadisticas' && method === 'GET') {
     exigir(yo, 'juegos', 'ver');

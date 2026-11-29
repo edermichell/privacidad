@@ -1404,13 +1404,36 @@
             <p class="small muted">Montos en la moneda del comprador, antes de la comisión de Google. El valor neto en pesos llega a Contabilidad con el informe mensual de ganancias.</p>` : '<p class="muted">Sin compras en este periodo.</p>'}</div>
           <div class="card"><h2>⭐ Reseñas recientes</h2>
             ${dd.resenas.length ? `<div class="grid" style="grid-template-columns:auto 1fr auto;gap:4px 10px;align-items:center;margin-bottom:12px">${dist.map(([e, c]) => `<span class="small">${e} ★</span><div class="bar"><span style="width:${(c / maxDist) * 100}%"></span></div><span class="small muted">${c}</span>`).join('')}</div>
-            <ul class="lista">${dd.resenas.slice(0, 15).map((x) => `<li style="display:block"><div><b>${esc(estrellas(x.estrellas))}</b> <span class="small muted">${esc(x.autor)} · ${esc(x.fecha ? fts(Date.parse(x.fecha)) : '')}${x.version ? ` · v${esc(x.version)}` : ''}${x.dispositivo ? ` · ${esc(x.dispositivo)}` : ''}</span> ${x.respondida ? '<span class="badge ok">Respondida</span>' : '<span class="badge warn">Sin responder</span>'}</div><div>${esc(x.texto)}</div></li>`).join('')}</ul>
-            <p class="small muted">Google solo entrega por API las reseñas de los últimos 7 días; el sistema las va guardando para que tenga el historial. Respóndalas desde Play Console.</p>` : '<p class="muted">No hay reseñas recientes (Google solo entrega las de la última semana).</p>'}</div>
+            <ul class="lista" id="resenas">${dd.resenas.slice(0, 15).map((x) => `<li style="display:block" data-id="${esc(x.id)}"><div><b>${esc(estrellas(x.estrellas))}</b> <span class="small muted">${esc(x.autor)} · ${esc(x.fecha ? fts(Date.parse(x.fecha)) : '')}${x.version ? ` · v${esc(x.version)}` : ''}${x.dispositivo ? ` · ${esc(x.dispositivo)}` : ''}</span> ${x.respondida ? '<span class="badge ok">Respondida</span>' : '<span class="badge warn">Sin responder</span>'}
+              ${puede('juegos', 'editar') ? `<button class="sm" data-responder>${x.respondida ? '✏️ Editar respuesta' : '💬 Responder'}</button>` : ''}</div><div>${esc(x.texto)}</div>
+              ${x.respuesta ? `<div class="small" style="margin:6px 0 0 14px;padding-left:10px;border-left:3px solid var(--border)"><b>Su respuesta:</b> ${esc(x.respuesta)}</div>` : ''}</li>`).join('')}</ul>
+            <p class="small muted">Google solo entrega por API las reseñas de los últimos 7 días; el sistema las va guardando para que tenga el historial.</p>` : '<p class="muted">No hay reseñas recientes (Google solo entrega las de la última semana).</p>'}</div>
         </div>`;
     };
     pintar();
     $('#dias', el).addEventListener('change', pintar);
     $('#pkg', el)?.addEventListener('change', pintar);
+    $('#pv', el).addEventListener('click', (ev) => {
+      const b = ev.target.closest('[data-responder]'); if (!b) return;
+      const rv = d.resenas.find((x) => x.id === b.closest('li').dataset.id);
+      const nombre1 = String(rv.autor || '').split(' ')[0];
+      const PLANTILLAS = [
+        ['Agradecer', `¡Gracias, ${nombre1}! Nos alegra mucho que disfrutes Último Refugio. Seguimos trabajando en nuevas actualizaciones. 🧟`],
+        ['Problema técnico', `Hola ${nombre1}, lamentamos el inconveniente. ¿Nos escribes a impulsocapitalciudadano@gmail.com con el modelo de tu celular? Lo revisamos para la próxima actualización.`],
+        ['Anuncios', `Hola ${nombre1}, gracias por tu opinión. Puedes quitar los anuncios con la compra «Sin anuncios» en la Tienda, y estamos ajustando su frecuencia.`],
+      ];
+      const m = modal(`Responder a ${rv.autor}`, `<p><b>${esc(estrellas(rv.estrellas))}</b> ${esc(rv.texto)}</p>
+        <div class="toolbar">${PLANTILLAS.map(([n], i) => `<button type="button" class="sm" data-pl="${i}">${esc(n)}</button>`).join('')}</div>
+        <label><span>Su respuesta (pública en Google Play)</span><textarea id="rt" maxlength="350">${esc(rv.respuesta || '')}</textarea></label><p class="small muted" id="rc"></p>`,
+        { pie: '<button data-cerrar>Cancelar</button><button class="primary" id="r-ok">Publicar respuesta</button>' });
+      const ta = $('#rt', m.el), rc = $('#rc', m.el);
+      const contar = () => { rc.textContent = `${ta.value.length} / 350 caracteres`; };
+      ta.addEventListener('input', contar); contar();
+      $$('[data-pl]', m.el).forEach((x) => x.addEventListener('click', () => { ta.value = PLANTILLAS[Number(x.dataset.pl)][1].slice(0, 350); contar(); ta.focus(); }));
+      $('#r-ok', m.el).addEventListener('click', async () => {
+        try { const r = await api('POST', `/api/play/resenas/${encodeURIComponent(rv.id)}/responder`, { texto: ta.value }); rv.respondida = 1; rv.respuesta = r.respuesta; m.cerrar(); toast('Respuesta publicada en Google Play'); pintar(); } catch (err) { fallo(err); }
+      });
+    });
     $('#sync', el)?.addEventListener('click', async (e) => {
       e.target.disabled = true; e.target.textContent = 'Sincronizando…';
       try { const r = await api('POST', '/api/integraciones/play/sincronizar', {}); toast(`Google Play: ${r.estadisticas} días, ${r.ventas} ventas, ${r.resenas} reseñas`); router(); } catch (err) { fallo(err); e.target.disabled = false; e.target.textContent = '🔄 Sincronizar ahora'; }

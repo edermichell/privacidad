@@ -57,6 +57,7 @@ function crearGoogleFalso({ paquete = 'com.impulso.ultimorefugio', bucket = 'pub
     archivos[`earnings/earnings_${m}_1234567.zip`] = zip({ [`PlayApps_${m}.csv`]: gan });
   }
   let consultas = [];
+  const respuestas = [];
   const srv = http.createServer((q, r) => {
     const u = new URL(q.url, 'http://x');
     consultas.push(u.pathname);
@@ -84,18 +85,28 @@ function crearGoogleFalso({ paquete = 'com.impulso.ultimorefugio', bucket = 'pub
       r.writeHead(200, { 'Content-Type': 'application/json' });
       return r.end(JSON.stringify({ items: Object.keys(archivos).filter((k) => k.startsWith(pre)).map((name) => ({ name })) }));
     }
+    const mr = u.pathname.match(/^\/androidpublisher\/v3\/applications\/([^/]+)\/reviews\/([^/]+):reply$/);
+    if (mr && q.method === 'POST' && mr[1] === paquete) {
+      let b = ''; q.on('data', (c) => (b += c)); q.on('end', () => {
+        const t = JSON.parse(b).replyText;
+        if (!t || t.length > 350) { r.writeHead(400); return r.end('{"error":{"message":"replyText inválido"}}'); }
+        respuestas.push({ id: decodeURIComponent(mr[2]), texto: t });
+        r.writeHead(200, { 'Content-Type': 'application/json' }); r.end(JSON.stringify({ result: { replyText: t, lastEdited: { seconds: '1' } } }));
+      });
+      return;
+    }
     if (u.pathname === `/androidpublisher/v3/applications/${paquete}/reviews`) {
       const seg = (h) => String(Math.floor((Date.now() - h * 3600e3) / 1000));
       r.writeHead(200, { 'Content-Type': 'application/json' });
       return r.end(JSON.stringify({ reviews: [
-        { reviewId: 'r1', authorName: 'Camila R.', comments: [{ userComment: { text: '¡Me encanta el multijugador! Pero a veces se traba en las salas grandes.', starRating: 4, reviewerLanguage: 'es', appVersionName: '16.3', deviceMetadata: { productName: 'Galaxy A54' }, lastModified: { seconds: seg(5) } } }] },
+        { reviewId: 'gp:AOqpTOr1', authorName: 'Camila R.', comments: [{ userComment: { text: '¡Me encanta el multijugador! Pero a veces se traba en las salas grandes.', starRating: 4, reviewerLanguage: 'es', appVersionName: '16.3', deviceMetadata: { productName: 'Galaxy A54' }, lastModified: { seconds: seg(5) } } }] },
         { reviewId: 'r2', authorName: 'Jorge M.', comments: [{ userComment: { text: 'El chat de voz es genial, muy buen juego de supervivencia.', starRating: 5, appVersionName: '16.3', lastModified: { seconds: seg(30) } } }, { developerComment: { text: '¡Gracias!' } }] },
         { reviewId: 'r3', authorName: 'Ana P.', comments: [{ userComment: { text: 'Demasiados anuncios al morir.', starRating: 2, appVersionName: '16.2', lastModified: { seconds: seg(70) } } }] },
       ] }));
     }
     r.writeHead(404); r.end('{}');
   });
-  return { srv, cuenta, bucket, paquete, consultas: () => consultas, zip };
+  return { srv, cuenta, bucket, paquete, consultas: () => consultas, zip, respuestas };
 }
 
 module.exports = { crearGoogleFalso, zip };

@@ -268,6 +268,15 @@ test('integración con Google Play', async () => {
   assert.ok(d.ventas.some((v) => v.moneda === 'USD' && v.producto === 'pack_fundador'), 'lee CSV con comas entre comillas');
   assert.ok(!d.ventas.some((v) => v.pedidos && v.fecha && v.producto === 'sin_anuncios' && v.monto % 9900 !== 0));
   assert.equal(d.resenas.find((r) => r.id === 'r2').respondida, 1);
+  assert.equal(d.resenas.find((r) => r.id === 'r2').respuesta, '¡Gracias!');
+  // Responder una reseña (el id de Google lleva «:»)
+  assert.equal((await req('POST', `/api/play/resenas/${encodeURIComponent('gp:AOqpTOr1')}/responder`, { texto: 'x'.repeat(351) })).status, 400);
+  const respR = await req('POST', `/api/play/resenas/${encodeURIComponent('gp:AOqpTOr1')}/responder`, { texto: '¡Gracias Camila! Revisaremos las salas grandes.' });
+  assert.equal(respR.status, 200, JSON.stringify(respR.data));
+  assert.deepEqual(google.respuestas.at(-1), { id: 'gp:AOqpTOr1', texto: '¡Gracias Camila! Revisaremos las salas grandes.' });
+  const r1 = (await req('GET', '/api/play/estadisticas')).data.resenas.find((r) => r.id === 'gp:AOqpTOr1');
+  assert.equal(r1.respondida, 1);
+  assert.match(r1.respuesta, /Camila/);
   // El portafolio se actualiza con el último dato
   const j2 = (await req('GET', `/api/r/juegos/${juego.id}`)).data;
   assert.equal(j2.calificacion, 4.31);
