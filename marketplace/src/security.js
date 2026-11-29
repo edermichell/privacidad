@@ -53,8 +53,9 @@ function securityHeaders(res, { secure }) {
 /** IP del cliente (solo confía en X-Forwarded-For detrás de un proxy propio). */
 function clientIp(req, trustProxy) {
   if (trustProxy) {
-    const xff = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
-    if (xff) return xff;
+    // Se usa el ÚLTIMO valor: lo agrega nuestro proxy. Los anteriores los puede inventar el cliente.
+    const parts = String(req.headers['x-forwarded-for'] || '').split(',').map((x) => x.trim()).filter(Boolean);
+    if (parts.length) return parts[parts.length - 1];
   }
   return req.socket.remoteAddress || 'unknown';
 }

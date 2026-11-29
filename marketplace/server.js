@@ -391,6 +391,8 @@ function configFromEnv(env = process.env) {
   }
   return {
     port: Number(env.PORT) || 3000,
+    // En una PC detrás de Tailscale usa HOST=127.0.0.1 para que solo se llegue a la app por el proxy.
+    host: env.HOST || '0.0.0.0',
     dataDir: env.DATA_DIR || path.join(__dirname, 'data'),
     commissionRate: rate,
     publicUrl,
@@ -407,7 +409,7 @@ if (require.main === module) {
   if (fs.existsSync(envFile)) process.loadEnvFile(envFile);
   const cfg = configFromEnv();
   const { server } = createApp(cfg);
-  server.listen(cfg.port, () => {
+  server.listen(cfg.port, cfg.host, () => {
     console.log(`Remate Live en ${cfg.publicUrl || `http://localhost:${cfg.port}`} · comisión ${(cfg.commissionRate * 100).toFixed(1)}% · pagos: ${cfg.payments.name}`);
   });
   const shutdown = () => server.close(() => process.exit(0));

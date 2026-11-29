@@ -9,7 +9,15 @@ const { open } = require('../src/db');
 const { createMarket } = require('../src/market');
 const { nullHub } = require('../src/realtime');
 const { createApp, configFromEnv, stripJpegMetadata } = require('../server');
-const { sniffImage, sha256 } = require('../src/security');
+const { sniffImage, sha256, clientIp } = require('../src/security');
+
+test('IP del cliente detrás de un proxy: no se puede falsificar con X-Forwarded-For', () => {
+  const req = (xff) => ({ headers: xff ? { 'x-forwarded-for': xff } : {}, socket: { remoteAddress: '127.0.0.1' } });
+  // El atacante manda "1.1.1.1"; el proxy agrega la IP real al final.
+  assert.equal(clientIp(req('1.1.1.1, 203.0.113.7'), true), '203.0.113.7');
+  assert.equal(clientIp(req('203.0.113.7'), true), '203.0.113.7');
+  assert.equal(clientIp(req('1.1.1.1'), false), '127.0.0.1'); // sin proxy de confianza se ignora la cabecera
+});
 
 function setup() {
   let clock = 1_800_000_000_000;
