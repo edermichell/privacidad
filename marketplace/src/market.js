@@ -2313,6 +2313,9 @@ function createMarket({
       openTickets: n("SELECT COUNT(*) n FROM tickets WHERE status = 'open'"),
       heldOrders: n('SELECT COUNT(*) n FROM orders WHERE hold = 1'),
       lockedAccounts: n('SELECT COUNT(*) n FROM users WHERE locked_until > ?', now()),
+      failedCharges: n("SELECT COUNT(*) n FROM orders WHERE status = 'pending_payment' AND charge_status IN ('failed','action_required')"),
+      pendingDeposits: n("SELECT COUNT(*) n FROM orders WHERE status = 'delivered' AND transfer_status IS NULL AND seller_net > 0 AND hold = 0 AND delivered_at < ?", now() - 4 * DAY),
+      urgentTickets: n("SELECT COUNT(*) n FROM tickets WHERE status = 'open' AND (category IN ('pago','pedido') OR updated_at < ?)", now() - DAY),
       riskyPayments: n("SELECT COUNT(*) n FROM payments WHERE risk_level IN ('elevated','highest') AND created_at > ?", now() - 30 * DAY),
       failedLogins24h: n("SELECT COUNT(*) n FROM audit_log WHERE action IN ('login_failed','2fa_failed') AND created_at > ?", now() - DAY),
       lateShipments: n("SELECT COUNT(*) n FROM orders WHERE status = 'paid' AND fulfillment = 'ship' AND paid_at < ?", now() - SHIP_BY_MS),
@@ -2476,6 +2479,153 @@ function createMarket({
     return { suspended: !!on };
   }
 
+  // ───────────────────────── Administración: pedidos, usuarios, finanzas y avisos ─────────────────────────
+  const ADMIN_ORDER_FILTERS = {
+    todos: '1 = 1',
+    por_pagar: "o.status = 'pending_payment'",
+    cobro_rechazado: "o.status = 'pending_payment' AND o.charge_status IN ('failed','action_required')",
+    por_enviar: "o.status = 'paid'",
+    atrasados: `o.status = 'paid' AND o.fulfillment = 'ship' AND o.paid_at < ${'?'}`,
+    retenidos: 'o.hold = 1',
+    por_depositar: "o.status = 'delivered' AND o.transfer_status IS NULL AND o.seller_net > 0",
+    reembolsados: 'o.refund_id IS NOT NULL',
+    cancelados: "o.status = 'cancelled'",
+  };
+  function adminOrders(adminId, { q = '', filter = 'todos' } = {}) {
+    assertAdmin(adminId);
+    const where = ADMIN_ORDER_FILTERS[filter] || ADMIN_ORDER_FILTERS.todos;
+    const args = filter === 'atrasados' ? [now() - SHIP_BY_MS] : [];
+    const term = String(q || '').trim().replace(/^[#@]/, '').slice(0, 60);
+    let search = '';
+    if (term) {
+      if (/^\d+$/.test(term)) { search = ' AND o.id = ?'; args.push(Number(term)); } else {
+        search = ' AND (o.title LIKE ? OR b.username LIKE ? OR s.username LIKE ?)';
+        args.push(`%${term}%`, `%${term}%`, `%${term}%`);
+      }
+    }
+    const counts = Object.fromEntries(Object.entries(ADMIN_ORDER_FILTERS).map(([k, w]) => [k,
+      db.get(`SELECT COUNT(*) n FROM orders o WHERE ${w}`, ...(k === 'atrasados' ? [now() - SHIP_BY_MS] : [])).n]));
+    const rows = db.all(
+      `SELECT o.* FROM orders o JOIN users b ON b.id = o.buyer_id JOIN users s ON s.id = o.seller_id
+       WHERE ${where}${search} ORDER BY o.id DESC LIMIT 100`, ...args,
+    );
+    return { counts, orders: rows.map(orderOut) };
+  }
+
+  function adminUserDetail(adminId, userId) {
+    assertAdmin(adminId);
+    const u = mustUser(Number(userId));
+    const n = (sql, ...p) => db.get(sql, ...p).n || 0;
+    const ok = "('paid','shipped','delivered')";
+    return {
+      ...publicUser(u), role: u.role, createdAt: u.created_at, suspended: !!u.suspended_at, strikes: u.strikes,
+      locked: !!(u.locked_until && u.locked_until > now()), failedLogins: u.failed_logins,
+      twoFactor: !!u.totp_enabled, card: cardOf(u), stripe: stripeStatus(u), bank: u.stripe_bank_label, address: parseJson(u.address),
+      stats: {
+        purchases: n(`SELECT COUNT(*) n FROM orders WHERE buyer_id = ? AND status IN ${ok}`, u.id),
+        spent: n(`SELECT SUM(price * quantity + shipping_cost) n FROM orders WHERE buyer_id = ? AND status IN ${ok}`, u.id),
+        sales: n(`SELECT COUNT(*) n FROM orders WHERE seller_id = ? AND status IN ${ok}`, u.id),
+        sold: n(`SELECT SUM(price * quantity) n FROM orders WHERE seller_id = ? AND status IN ${ok}`, u.id),
+        unpaid: n("SELECT COUNT(*) n FROM orders WHERE buyer_id = ? AND status = 'pending_payment'", u.id),
+        refunds: n('SELECT COUNT(*) n FROM orders WHERE (buyer_id = ? OR seller_id = ?) AND refund_id IS NOT NULL', u.id, u.id),
+        reportsAgainst: n("SELECT COUNT(*) n FROM reports WHERE target_type = 'user' AND target_id = ?", u.id),
+        sessions: n('SELECT COUNT(*) n FROM sessions WHERE user_id = ?', u.id),
+        followers: n('SELECT COUNT(*) n FROM follows WHERE seller_id = ?', u.id),
+      },
+      ips: db.all("SELECT ip, MAX(created_at) last, COUNT(*) n FROM audit_log WHERE user_id = ? AND action IN ('login','register') AND ip IS NOT NULL GROUP BY ip ORDER BY last DESC LIMIT 5", u.id)
+        .map((r) => ({ ip: r.ip, last: r.last, count: r.n })),
+      orders: db.all('SELECT * FROM orders WHERE buyer_id = ? OR seller_id = ? ORDER BY id DESC LIMIT 12', u.id, u.id).map(orderOut),
+      activity: db.all('SELECT action, detail, ip, created_at FROM audit_log WHERE user_id = ? ORDER BY id DESC LIMIT 25', u.id)
+        .map((a) => ({ action: a.action, detail: a.detail, ip: a.ip, createdAt: a.created_at })),
+    };
+  }
+
+  /** Cierra todas las sesiones de un usuario (p. ej. si reporta que le robaron la cuenta). */
+  function adminLogoutUser(adminId, userId) {
+    assertAdmin(adminId);
+    const u = mustUser(Number(userId));
+    const r = db.run('DELETE FROM sessions WHERE user_id = ?', u.id);
+    hub.toUser(u.id, { type: 'suspended' });
+    audit(adminId, 'admin_logout_user', `@${u.username}: ${r.changes} sesiones`);
+    notify(u.id, '🔐 Soporte cerró tus sesiones por seguridad. Vuelve a entrar y, si no reconoces algún acceso, cambia tu contraseña.', '#/cuenta?seguridad=1');
+    return { closed: r.changes };
+  }
+
+  /** Finanzas: este mes contra el anterior, depósitos pendientes y mejores vendedores. */
+  function adminFinance(adminId) {
+    assertAdmin(adminId);
+    const d = new Date(now());
+    const monthStart = new Date(d.getFullYear(), d.getMonth(), 1).getTime();
+    const prevStart = new Date(d.getFullYear(), d.getMonth() - 1, 1).getTime();
+    const period = (from, to) => {
+      const r = db.get(
+        `SELECT COUNT(*) orders, COALESCE(SUM(price * quantity), 0) gmv, COALESCE(SUM(commission), 0) commission,
+         COALESCE(SUM(shipping_cost), 0) shipping FROM orders WHERE paid_at >= ? AND paid_at < ? AND status IN ('paid','shipped','delivered')`, from, to,
+      );
+      const refunds = db.get("SELECT COUNT(*) n, COALESCE(SUM(price * quantity + shipping_cost), 0) amount FROM orders WHERE refund_id IS NOT NULL AND cancelled_at >= ? AND cancelled_at < ?", from, to);
+      return { orders: r.orders, gmv: r.gmv, commission: r.commission, shipping: r.shipping, avgTicket: r.orders ? Math.round(r.gmv / r.orders) : 0, refunds: refunds.n, refunded: refunds.amount };
+    };
+    const n = (sql, ...p) => db.get(sql, ...p).n || 0;
+    return {
+      month: period(monthStart, now() + 1),
+      prev: period(prevStart, monthStart),
+      monthLabel: d.toLocaleDateString('es-MX', { month: 'long', year: 'numeric' }),
+      pendingDeposits: { count: n("SELECT COUNT(*) n FROM orders WHERE status = 'delivered' AND transfer_status IS NULL AND seller_net > 0"), amount: n("SELECT SUM(seller_net) n FROM orders WHERE status = 'delivered' AND transfer_status IS NULL AND seller_net > 0") },
+      inTransit: { count: n("SELECT COUNT(*) n FROM orders WHERE status IN ('paid','shipped')"), amount: n("SELECT SUM(seller_net) n FROM orders WHERE status IN ('paid','shipped')") },
+      held: { count: n('SELECT COUNT(*) n FROM orders WHERE hold = 1'), amount: n("SELECT SUM(price * quantity + shipping_cost) n FROM orders WHERE hold = 1 AND status != 'cancelled'") },
+      deposited: n("SELECT SUM(seller_net) n FROM orders WHERE transfer_status = 'done'"),
+      topSellers: db.all(
+        `SELECT u.id, u.username, COUNT(*) orders, SUM(o.price * o.quantity) gmv, SUM(o.commission) commission FROM orders o JOIN users u ON u.id = o.seller_id
+         WHERE o.paid_at >= ? AND o.status IN ('paid','shipped','delivered') GROUP BY u.id ORDER BY gmv DESC LIMIT 5`, monthStart,
+      ).map((r) => ({ username: r.username, orders: r.orders, gmv: r.gmv, commission: r.commission })),
+    };
+  }
+
+  /** CSV de ventas pagadas para contabilidad (protegido contra inyección de fórmulas en Excel). */
+  function adminExportCsv(adminId, { from, to } = {}) {
+    assertAdmin(adminId);
+    const start = Number(from) || 0;
+    const end = Number(to) || now() + 1;
+    const rows = db.all(
+      `SELECT o.*, b.username buyer, s.username seller FROM orders o JOIN users b ON b.id = o.buyer_id JOIN users s ON s.id = o.seller_id
+       WHERE o.paid_at >= ? AND o.paid_at < ? ORDER BY o.paid_at`, start, end,
+    );
+    const cell = (v) => {
+      let x = v == null ? '' : String(v);
+      if (/^[=+\-@\t\r]/.test(x)) x = `'${x}`;
+      return /[",\n;]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x;
+    };
+    const mxn = (c) => (c / 100).toFixed(2);
+    const head = ['Pedido', 'Fecha de pago', 'Comprador', 'Vendedor', 'Artículo', 'Cantidad', 'Precio unitario', 'Subtotal', 'Envío', 'Comisión', 'Neto vendedor', 'Estado', 'Referencia de pago', 'Depositado', 'Reembolso'];
+    const lines = rows.map((o) => [
+      o.id, new Date(o.paid_at).toISOString().replace('T', ' ').slice(0, 19), o.buyer, o.seller, o.title, o.quantity, mxn(o.price),
+      mxn(o.price * o.quantity), mxn(o.shipping_cost), mxn(o.commission), mxn(o.seller_net), o.status, o.payment_ref || '',
+      o.transfer_status === 'done' ? 'sí' : 'no', o.refund_id ? 'sí' : '',
+    ].map(cell).join(','));
+    audit(adminId, 'admin_export', `${rows.length} pedidos`);
+    return '﻿' + [head.join(','), ...lines].join('\r\n'); // BOM: Excel abre bien los acentos
+  }
+
+  /** Aviso a todos (o solo vendedores / compradores): llega como notificación. Máx. 5 por día. */
+  function adminBroadcast(adminId, { body, link = '', audience = 'all' } = {}) {
+    assertAdmin(adminId);
+    body = str(body, 220, 'Mensaje', { min: 5 });
+    const l = str(link, 120, 'Enlace', { required: false });
+    if (l && !/^#\/[\w\-/?=&.%]*$/.test(l)) fail(400, 'El enlace debe ser una sección de la app (empieza con #/)');
+    if (!['all', 'sellers', 'buyers'].includes(audience)) fail(400, 'Audiencia inválida');
+    const today = db.get("SELECT COUNT(*) n FROM audit_log WHERE action = 'admin_broadcast' AND created_at > ?", now() - DAY).n;
+    if (today >= 5) fail(429, 'Ya enviaste 5 avisos hoy. Evita saturar a los usuarios.');
+    const sql = {
+      all: 'SELECT id FROM users WHERE deleted_at IS NULL AND suspended_at IS NULL',
+      sellers: 'SELECT id FROM users WHERE deleted_at IS NULL AND suspended_at IS NULL AND id IN (SELECT DISTINCT seller_id FROM listings)',
+      buyers: 'SELECT id FROM users WHERE deleted_at IS NULL AND suspended_at IS NULL AND id IN (SELECT DISTINCT buyer_id FROM orders)',
+    }[audience];
+    const ids = db.all(sql).map((r) => r.id);
+    db.tx(() => ids.forEach((id) => notify(id, `📣 ${body}`, l || '#/')));
+    audit(adminId, 'admin_broadcast', `${audience} (${ids.length}): ${body.slice(0, 120)}`);
+    return { sent: ids.length };
+  }
+
   function adminAudit(adminId, limit = 100) {
     assertAdmin(adminId);
     return db.all(
@@ -2602,6 +2752,7 @@ function createMarket({
     loginTwoFactor, twoFactorSetup, twoFactorEnable, twoFactorDisable, exportData, deleteAccount,
     getOrder, releaseEligible, createTicket, getTicket, listTickets, replyTicket, closeTicket,
     adminUsers, adminResetStrikes, adminTickets, adminHeldOrders, adminResolveOrder, adminSecurity, adminUnlock,
+    adminOrders, adminUserDetail, adminLogoutUser, adminFinance, adminExportCsv, adminBroadcast,
     cardSetup, cardConfirm, cardRemove, autoCharge, retryCharge, secondChanceOptions, offerSecondChance, setShowNotes,
     banUser, listBans, report, adminOverview, adminReports, resolveReport, suspendUser, adminAudit,
     listNotifications, readNotifications, conversations, thread, sendMessage, search, stop,

@@ -679,3 +679,23 @@ a.item.urgent { border-left: 3px solid var(--live); background: linear-gradient(
 .show-notes .sn-body { padding: 4px 12px 10px; font-size: 13.5px; line-height: 1.45; white-space: pre-wrap; max-height: 112px; overflow-y: auto; overflow-wrap: anywhere; }
 .show-notes.flash-in { animation: notes-in .9s ease; }
 @keyframes notes-in { 0% { box-shadow: 0 0 0 0 rgba(255,197,61,.8); transform: scale(.98); } 60% { box-shadow: 0 0 0 10px rgba(255,197,61,0); transform: scale(1.01); } 100% { transform: scale(1); } }
+
+/* ═════════ Administración v3 ═════════ */
+.todo { display: grid; gap: 8px; }
+.todo-item { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 14px; background: linear-gradient(90deg, rgba(255,59,78,.12), rgba(255,255,255,.02)); border: 1px solid rgba(255,59,78,.3); }
+.todo-item .ic { font-size: 18px; }
+.todo-item b { font-size: 18px; min-width: 24px; }
+.todo-item:hover { border-color: rgba(255,59,78,.6); }
+.todo-ok { padding: 14px; border-radius: 14px; background: rgba(47,209,139,.1); border: 1px solid rgba(47,209,139,.35); }
+.small-chips .chip { font-size: 12.5px; padding: 6px 11px; }
+.chip.hot:not(.on) { border-color: rgba(255,59,78,.6); color: #ff8a96; }
+.delta { font-size: 12px; font-weight: 800; padding: 2px 6px; border-radius: 6px; vertical-align: middle; }
+.delta.up { color: #2fd18b; background: rgba(47,209,139,.12); }
+.delta.down { color: #ff8a96; background: rgba(255,59,78,.12); }
+.rank-n { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--card-2); font-weight: 800; font-size: 12px; flex-shrink: 0; }
+.list .item:first-child .rank-n { background: linear-gradient(135deg, #ffc53d, #ff9f1a); color: #2a1a00; }
+.linkish { background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; text-decoration: underline; text-decoration-color: rgba(139,108,255,.5); text-underline-offset: 3px; }
+.ud-head { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 12px; }
+.ud-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+/* La tarjeta principal del panel comparte la clase .hero con el banner del inicio: se anula su altura fija */
+.stat.hero { height: auto; margin: 0; overflow: hidden; }

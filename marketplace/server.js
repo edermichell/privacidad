@@ -250,6 +250,21 @@ function createApp({
   route('GET', '/api/admin/tickets', ({ user, query }) => market.adminTickets(user.id, query.get('status') || undefined));
   route('GET', '/api/admin/held', ({ user }) => market.adminHeldOrders(user.id));
   route('GET', '/api/admin/security', ({ user }) => market.adminSecurity(user.id));
+  route('GET', '/api/admin/orders', ({ user, query }) => market.adminOrders(user.id, { q: query.get('q'), filter: query.get('filter') }));
+  route('GET', '/api/admin/users/:id', ({ user, params }) => market.adminUserDetail(user.id, params.id));
+  route('POST', '/api/admin/users/:id/logout', ({ user, params }) => market.adminLogoutUser(user.id, params.id), { rate: 'sensitive' });
+  route('GET', '/api/admin/finance', ({ user }) => market.adminFinance(user.id));
+  route('POST', '/api/admin/broadcast', ({ user, body }) => market.adminBroadcast(user.id, body), { rate: 'sensitive' });
+  route('GET', '/api/admin/export.csv', ({ user, query, res }) => {
+    const csv = market.adminExportCsv(user.id, { from: query.get('from'), to: query.get('to') });
+    res.writeHead(200, {
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': `attachment; filename="remate-live-ventas-${new Date().toISOString().slice(0, 10)}.csv"`,
+      'Cache-Control': 'no-store',
+    });
+    res.end(csv);
+    return undefined;
+  }, { rate: 'sensitive' });
   route('POST', '/api/admin/users/:id/unlock', ({ user, params }) => market.adminUnlock(user.id, params.id));
   route('POST', '/api/admin/orders/:id/resolve', ({ user, params, body }) => market.adminResolveOrder(user.id, params.id, body), { rate: 'sensitive' });
   route('GET', '/api/admin/audit', ({ user, query }) => market.adminAudit(user.id, query.get('limit')));
@@ -359,7 +374,7 @@ function createApp({
     if (r.auth && !user) return sendJson(res, 401, { error: 'Inicia sesión para continuar' });
     if (r.rate && user) limit(r.rate, user.id);
     const out = await r.handler({ req, res, params, query: url.searchParams, body, user, token });
-    sendJson(res, 200, out);
+    if (!res.headersSent) sendJson(res, 200, out); // algunas rutas (CSV) responden por su cuenta
   }
 
   const server = http.createServer(async (req, res) => {

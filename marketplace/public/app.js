@@ -2508,7 +2508,7 @@
   }
 
   // ─────────── Administración ───────────
-  const ADMIN_TABS = [['resumen', 'Resumen'], ['seguridad', 'Seguridad'], ['soporte', 'Soporte'], ['retenidos', 'Retenidos'], ['usuarios', 'Usuarios'], ['reportes', 'Reportes'], ['bitacora', 'Bitácora']];
+  const ADMIN_TABS = [['resumen', 'Resumen'], ['pedidos', 'Pedidos'], ['finanzas', 'Finanzas'], ['seguridad', 'Seguridad'], ['soporte', 'Soporte'], ['retenidos', 'Retenidos'], ['usuarios', 'Usuarios'], ['reportes', 'Reportes'], ['bitacora', 'Bitácora']];
   const SECURITY_ACTIONS = {
     payout_bank_changed: ['🏦', 'Cambió su cuenta de depósito'], password_changed: ['🔑', 'Cambió su contraseña'],
     '2fa_disabled': ['⚠️', 'Desactivó la verificación en dos pasos'], recovery_code_used: ['🆘', 'Usó un código de respaldo'],
@@ -2545,7 +2545,7 @@
     if (!requireLogin()) return;
     const tab = (query && query.get('tab')) || 'resumen';
     const o = await api('GET', '/api/admin/overview');
-    const badge = { soporte: o.openTickets, retenidos: o.heldOrders, reportes: o.openReports, seguridad: (o.lockedAccounts || 0) + (o.riskyPayments || 0) };
+    const badge = { soporte: o.openTickets, retenidos: o.heldOrders, reportes: o.openReports, seguridad: (o.lockedAccounts || 0) + (o.riskyPayments || 0), pedidos: o.failedCharges || 0 };
     view.innerHTML = `${pageHead('Administración')}
       <div class="chips">${ADMIN_TABS.map(([k, l]) => `<a class="chip ${k === tab ? 'on' : ''}" href="#/admin?tab=${k}">${l}${badge[k] ? ` · ${badge[k]}` : ''}</a>`).join('')}</div>
       <div class="section" id="adm"><div class="spinner"></div></div>`;
@@ -2555,7 +2555,19 @@
     const st = o.ordersByStatus;
 
     if (tab === 'resumen') {
-      el.innerHTML = `<div class="statgrid">
+      const todo = [
+        [o.urgentTickets, '🛟', 'solicitudes urgentes de soporte', '#/admin?tab=soporte'],
+        [o.failedCharges, '💳', 'cobros rechazados', '#/admin?tab=pedidos&filter=cobro_rechazado'],
+        [o.lateShipments, '⏰', 'envíos atrasados', '#/admin?tab=pedidos&filter=atrasados'],
+        [o.heldOrders, '🔒', 'pedidos retenidos', '#/admin?tab=retenidos'],
+        [o.pendingDeposits, '🏦', 'depósitos detenidos (+4 días entregados)', '#/admin?tab=pedidos&filter=por_depositar'],
+        [o.riskyPayments, '🚨', 'pagos con riesgo de fraude', '#/admin?tab=seguridad'],
+        [o.lockedAccounts, '🔐', 'cuentas bloqueadas', '#/admin?tab=seguridad'],
+        [o.openReports, '🚩', 'reportes abiertos', '#/admin?tab=reportes'],
+      ].filter(([n]) => n);
+      el.innerHTML = `<div class="todo">${todo.length ? todo.map(([n, ic, label, href]) => `<a class="todo-item" href="${href}"><span class="ic">${ic}</span><b>${n}</b><span class="grow">${label}</span>${I.chev}</a>`).join('') : '<div class="todo-ok">✅ Todo en orden: nada pendiente por atender.</div>'}</div>
+        <button class="btn ghost block" id="bcast" style="margin:10px 0 14px">📣 Enviar un aviso a los usuarios</button>
+        <div class="statgrid">
           <div class="stat hero"><div class="muted">Ventas totales (GMV)</div><div class="v">${money(o.gmv)}</div><div class="small muted">Comisión: ${money(o.commission)} · Pagos: ${esc(o.provider)}</div></div>
           <div class="stat"><div class="small muted">Usuarios</div><div class="v">${o.users}</div><div class="small muted">+${o.newUsers7d} esta semana · ${o.suspended} suspendidos</div></div>
           <div class="stat"><div class="small muted">En vivo ahora</div><div class="v">${o.liveShows}</div></div>
@@ -2564,6 +2576,69 @@
         </div>
         <div style="height:12px"></div>${salesChart(o.salesByDay)}
         ${o.paymentsInReview.length || o.disputed.length ? `<h2>⚠️ Pagos que requieren atención</h2><div class="list">${[...o.paymentsInReview.map((p) => ({ ...p, k: 'En revisión' })), ...o.disputed.map((p) => ({ ...p, k: 'Disputa' }))].map((p) => `<div class="item"><div class="grow"><b>Pago #${p.id} · ${money(p.amount)}</b><div class="small muted">${esc(p.paymentIntent || 'sin referencia')}</div></div><span class="pill bad">${p.k}</span></div>`).join('')}</div><p class="small muted">Resuélvelos en el panel de Stripe (reembolso o respuesta a la disputa).</p>` : '<p class="small muted">✅ Sin pagos en revisión ni disputas.</p>'}`;
+      const bc = $('#bcast', el);
+      if (bc) bc.onclick = broadcastSheet;
+    } else if (tab === 'pedidos') {
+      const FILTERS = [['todos', 'Todos'], ['por_pagar', 'Por pagar'], ['cobro_rechazado', 'Cobro rechazado'], ['por_enviar', 'Por enviar'], ['atrasados', 'Atrasados'], ['retenidos', 'Retenidos'], ['por_depositar', 'Por depositar'], ['reembolsados', 'Reembolsados'], ['cancelados', 'Cancelados']];
+      let filter = (query && query.get('filter')) || 'todos';
+      el.innerHTML = `<form class="search" id="osf" style="margin-bottom:10px">${I.search}<input name="q" placeholder="Buscar por # de pedido, usuario o artículo" autocomplete="off"></form><div class="chips small-chips" id="ofl"></div><div id="ol"><div class="spinner"></div></div>`;
+      const load = async (q = '') => {
+        const r = await api('GET', `/api/admin/orders?filter=${filter}&q=${encodeURIComponent(q)}`);
+        $('#ofl').innerHTML = FILTERS.map(([k, l]) => `<button class="chip ${k === filter ? 'on' : ''} ${['cobro_rechazado', 'atrasados', 'retenidos'].includes(k) && r.counts[k] ? 'hot' : ''}" data-f="${k}">${l} · ${r.counts[k]}</button>`).join('');
+        $$('#ofl [data-f]').forEach((b) => { b.onclick = () => { filter = b.dataset.f; load($('#osf').q.value.trim()); }; });
+        $('#ol').innerHTML = r.orders.length ? `<div class="list">${r.orders.map((x) => {
+          const [lbl, kind] = STATUS[x.status];
+          const flags = [x.chargeStatus === 'failed' || x.chargeStatus === 'action_required' ? `<span class="pill bad">💳 ${esc(x.chargeError || 'Cobro rechazado')}</span>` : '', x.lateShipment ? '<span class="pill bad">⏰ Atrasado</span>' : '', x.hold ? '<span class="pill warn">🔒 Retenido</span>' : '', x.refunded ? '<span class="pill">↩︎ Reembolsado</span>' : '', x.transferred ? '<span class="pill ok">Depositado</span>' : ''].join('');
+          return `<a class="item" href="#/pedido/${x.id}" style="align-items:flex-start"><div class="thumb" style="width:46px;height:46px;border-radius:10px;overflow:hidden;background:var(--card-2);flex-shrink:0;display:grid;place-items:center">${thumb(x.image)}</div>
+            <div class="grow" style="min-width:0"><div class="t ellipsis"><b>#${x.id}</b> ${esc(x.title)}</div>
+            <div class="small muted">@${esc(x.buyer.username)} → @${esc(x.seller.username)} · ${ago(x.createdAt)}</div>
+            <div class="row" style="gap:4px;flex-wrap:wrap;margin-top:4px"><span class="pill ${kind}">${lbl}</span>${flags}</div></div><b>${money(x.total)}</b></a>`;
+        }).join('')}</div>` : empty('Sin pedidos con ese filtro', I.box);
+      };
+      $('#osf').onsubmit = (e) => { e.preventDefault(); load(e.target.q.value.trim()); };
+      load();
+    } else if (tab === 'finanzas') {
+      const f = await api('GET', '/api/admin/finance');
+      const delta = (a, b) => { if (!b) return a ? '<span class="delta up">nuevo</span>' : ''; const p = Math.round(((a - b) / b) * 100); return `<span class="delta ${p >= 0 ? 'up' : 'down'}">${p >= 0 ? '▲' : '▼'} ${Math.abs(p)}%</span>`; };
+      const m = f.month;
+      const pv = f.prev;
+      const ym = new Date();
+      const first = new Date(ym.getFullYear(), ym.getMonth(), 1);
+      const prevFirst = new Date(ym.getFullYear(), ym.getMonth() - 1, 1);
+      el.innerHTML = `<p class="small muted" style="margin-top:0">${esc(f.monthLabel.charAt(0).toUpperCase() + f.monthLabel.slice(1))} · comparado con el mes anterior</p>
+        <div class="statgrid">
+          <div class="stat hero"><div class="muted">Tu comisión este mes</div><div class="v">${money(m.commission)} ${delta(m.commission, pv.commission)}</div><div class="small muted">Mes anterior: ${money(pv.commission)}</div></div>
+          <div class="stat"><div class="small muted">Ventas (GMV)</div><div class="v">${money(m.gmv)}</div><div class="small">${delta(m.gmv, pv.gmv)} <span class="muted">vs ${money(pv.gmv)}</span></div></div>
+          <div class="stat"><div class="small muted">Pedidos pagados</div><div class="v">${m.orders}</div><div class="small">${delta(m.orders, pv.orders)} <span class="muted">ticket prom. ${money(m.avgTicket)}</span></div></div>
+          <div class="stat ${m.refunds ? 'alert' : ''}"><div class="small muted">Reembolsos</div><div class="v">${m.refunds}</div><div class="small muted">${money(m.refunded)} devueltos</div></div>
+          <div class="stat"><div class="small muted">Envíos cobrados</div><div class="v">${money(m.shipping)}</div><div class="small muted">van al vendedor</div></div>
+        </div>
+        <h2>💸 Dinero de los vendedores</h2>
+        <div class="list">
+          <div class="item"><span class="sec-ic">🚚</span><div class="grow"><b>En camino</b><div class="small muted">${f.inTransit.count} pedidos pagados o enviados · se libera al entregar</div></div><b>${money(f.inTransit.amount)}</b></div>
+          <a class="item" href="#/admin?tab=pedidos&filter=por_depositar"><span class="sec-ic">🏦</span><div class="grow"><b>Por depositar</b><div class="small muted">${f.pendingDeposits.count} entregados esperando transferencia</div></div><b>${money(f.pendingDeposits.amount)}</b></a>
+          <a class="item" href="#/admin?tab=retenidos"><span class="sec-ic">🔒</span><div class="grow"><b>Retenido por soporte</b><div class="small muted">${f.held.count} pedidos</div></div><b>${money(f.held.amount)}</b></a>
+          <div class="item"><span class="sec-ic">✅</span><div class="grow"><b>Depositado en total</b></div><b>${money(f.deposited)}</b></div>
+        </div>
+        <h2>🏆 Mejores vendedores del mes</h2>
+        ${f.topSellers.length ? `<div class="list">${f.topSellers.map((t, i) => `<a class="item" href="#/u/${esc(t.username)}"><span class="rank-n">${i + 1}</span><div class="grow"><b>@${esc(t.username)}</b><div class="small muted">${t.orders} pedidos · comisión ${money(t.commission)}</div></div><b>${money(t.gmv)}</b></a>`).join('')}</div>` : '<p class="small muted">Aún no hay ventas este mes.</p>'}
+        <h2>📄 Exportar para contabilidad</h2>
+        <div class="btns"><button class="btn ghost" data-exp="month">CSV de este mes</button><button class="btn ghost" data-exp="prev">CSV del mes anterior</button><button class="btn ghost" data-exp="all">Todo</button></div>
+        <p class="small muted">Se abre en Excel o Google Sheets: pedido, fecha, comprador, vendedor, precio, envío, comisión, neto y referencia de pago de Stripe.</p>`;
+      $$('[data-exp]', el).forEach((b) => { b.onclick = async () => {
+        const range = { month: [first.getTime(), Date.now() + 1], prev: [prevFirst.getTime(), first.getTime()], all: [0, Date.now() + 1] }[b.dataset.exp];
+        try {
+          const res = await fetch(`/api/admin/export.csv?from=${range[0]}&to=${range[1]}`, { credentials: 'same-origin' });
+          if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'No se pudo exportar');
+          const url = URL.createObjectURL(await res.blob());
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `remate-live-ventas-${b.dataset.exp}-${new Date().toISOString().slice(0, 10)}.csv`;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 2000);
+          toast('📄 Archivo descargado', 'ok');
+        } catch (e) { fail(e); }
+      }; });
     } else if (tab === 'seguridad') {
       const sec = await api('GET', '/api/admin/security');
       const tf = sec.twoFactor;
@@ -2604,13 +2679,14 @@
       const load = async (q = '') => {
         const users = await api('GET', `/api/admin/users?q=${encodeURIComponent(q)}`);
         $('#ul').innerHTML = users.length ? `<div class="list">${users.map((u) => `<div class="item" style="align-items:flex-start">${avatar(u, 'md')}<div class="grow">
-            <div class="row"><a href="#/u/${esc(u.username)}"><b>@${esc(u.username)}</b></a>${u.role === 'admin' ? '<span class="pill acc">admin</span>' : ''}${u.suspended ? '<span class="pill bad">suspendido</span>' : ''}${u.twoFactor ? '<span class="pill ok">2FA</span>' : ''}</div>
+            <div class="row"><button class="linkish" data-ud="${u.id}"><b>@${esc(u.username)}</b></button>${u.role === 'admin' ? '<span class="pill acc">admin</span>' : ''}${u.suspended ? '<span class="pill bad">suspendido</span>' : ''}${u.twoFactor ? '<span class="pill ok">2FA</span>' : ''}</div>
             <div class="small muted">${u.sales} ventas · ${u.purchases} compras · ${u.strikes} faltas · ${u.stripe.transfersActive ? 'Stripe activo' : u.stripe.connected ? 'Stripe pendiente' : 'sin Stripe'}${u.bank ? ` · ${esc(u.bank)}` : ''} · desde ${esc(new Date(u.createdAt).toLocaleDateString('es-MX'))}</div>
             <div class="actions" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
               ${u.strikes ? `<button class="btn ghost sm" data-strikes="${u.id}">Quitar faltas</button>` : ''}
               ${u.role !== 'admin' ? `<button class="btn ${u.suspended ? 'ghost' : 'live'} sm" data-sus="${u.id}" data-on="${u.suspended ? 0 : 1}">${u.suspended ? 'Reactivar' : 'Suspender'}</button>` : ''}
             </div></div></div>`).join('')}</div>` : empty('Sin resultados', I.search);
         $$('[data-strikes]').forEach((b) => { b.onclick = async () => { try { await api('POST', `/api/admin/users/${b.dataset.strikes}/strikes/reset`); load(q); } catch (e) { fail(e); } }; });
+        $$('[data-ud]').forEach((b) => { b.onclick = () => userDetailSheet(b.dataset.ud, () => load(q)); });
         bindSuspend(() => load(q));
       };
       $('#us').onsubmit = (e) => { e.preventDefault(); load(e.target.q.value.trim()); };
@@ -2631,6 +2707,61 @@
       const auditLog = await api('GET', '/api/admin/audit?limit=150');
       el.innerHTML = `<div class="list">${auditLog.map((a) => `<div class="item small"><div class="grow"><b>${esc(a.action)}</b> ${a.username ? `@${esc(a.username)}` : ''}<div class="muted ellipsis">${esc(a.detail)}${a.ip ? ` · ${esc(a.ip)}` : ''}</div></div><span class="muted">${ago(a.createdAt)}</span></div>`).join('')}</div>`;
     }
+  }
+
+  function broadcastSheet() {
+    const s = sheet(`<h3>📣 Aviso a los usuarios</h3><form class="stack" id="bf">
+      <div class="seg" id="aud"><button type="button" data-a="all" class="on">Todos</button><button type="button" data-a="sellers">Vendedores</button><button type="button" data-a="buyers">Compradores</button></div>
+      <label class="f">Mensaje<textarea class="in" name="body" maxlength="220" required placeholder="Ej.: 🔥 Este sábado a las 8 pm: maratón de subastas Pokémon con sorteos"></textarea></label>
+      <label class="f">Al tocarlo, abrir (opcional)<input class="in" name="link" maxlength="120" placeholder="#/explorar"></label>
+      <p class="small muted">Llega como notificación a cada usuario. Máximo 5 avisos por día para no saturar.</p>
+      <button class="btn primary block">Enviar aviso</button></form>`);
+    let audience = 'all';
+    $$('#aud button', s.el).forEach((b) => { b.onclick = () => { audience = b.dataset.a; $$('#aud button', s.el).forEach((x) => x.classList.toggle('on', x === b)); }; });
+    $('#bf', s.el).onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        const r = await api('POST', '/api/admin/broadcast', { body: e.target.body.value, link: e.target.link.value.trim(), audience });
+        s.close();
+        toast(`📣 Aviso enviado a ${r.sent} usuario${r.sent === 1 ? '' : 's'}`, 'ok');
+      } catch (err) { fail(err); }
+    };
+  }
+
+  async function userDetailSheet(id, after) {
+    const u = await api('GET', `/api/admin/users/${id}`);
+    const st = u.stats;
+    const s = sheet(`<div class="ud-head">${avatar(u, 'lg')}<div class="grow"><h3 style="margin:0">@${esc(u.username)}</h3>
+        <div class="small muted">${esc(u.displayName)} · desde ${esc(new Date(u.createdAt).toLocaleDateString('es-MX'))}</div>
+        <div class="row" style="gap:4px;flex-wrap:wrap;margin-top:6px">${u.role === 'admin' ? '<span class="pill acc">admin</span>' : ''}${u.suspended ? '<span class="pill bad">suspendido</span>' : ''}${u.locked ? '<span class="pill bad">bloqueado</span>' : ''}${u.twoFactor ? '<span class="pill ok">2FA</span>' : '<span class="pill">sin 2FA</span>'}${u.card ? cardChip(u.card) : '<span class="pill">sin tarjeta</span>'}${u.strikes ? `<span class="pill warn">${u.strikes} falta${u.strikes === 1 ? '' : 's'}</span>` : ''}</div></div></div>
+      <div class="statgrid ud-stats">
+        <div class="stat"><div class="small muted">Compras</div><div class="v">${st.purchases}</div><div class="small muted">${money(st.spent)}</div></div>
+        <div class="stat"><div class="small muted">Ventas</div><div class="v">${st.sales}</div><div class="small muted">${money(st.sold)}</div></div>
+        <div class="stat ${st.unpaid ? 'alert' : ''}"><div class="small muted">Sin pagar</div><div class="v">${st.unpaid}</div></div>
+        <div class="stat ${st.reportsAgainst ? 'alert' : ''}"><div class="small muted">Reportes en contra</div><div class="v">${st.reportsAgainst}</div></div>
+      </div>
+      <div class="small muted" style="margin:10px 0">${st.followers} seguidores · ${st.sessions} sesiones activas · ${st.refunds} reembolsos · Stripe: ${u.stripe.transfersActive ? 'activo' : u.stripe.connected ? 'pendiente' : 'no conectado'}${u.bank ? ` · ${esc(u.bank)}` : ''}</div>
+      <div class="btns" style="flex-wrap:wrap">
+        <a class="btn ghost sm" href="#/u/${esc(u.username)}">Ver perfil</a><a class="btn ghost sm" href="#/mensajes/${u.id}">Mensaje</a>
+        ${st.sessions ? '<button class="btn ghost sm" id="ud-lo">🔐 Cerrar sus sesiones</button>' : ''}
+        ${u.locked ? '<button class="btn ghost sm" id="ud-un">🔓 Desbloquear</button>' : ''}
+        ${u.strikes ? '<button class="btn ghost sm" id="ud-st">Quitar faltas</button>' : ''}
+        ${u.role !== 'admin' ? `<button class="btn ${u.suspended ? 'ghost' : 'live'} sm" data-sus="${u.id}" data-on="${u.suspended ? 0 : 1}">${u.suspended ? 'Reactivar' : 'Suspender'}</button>` : ''}
+      </div>
+      ${u.ips.length ? `<h4>Últimas IPs</h4><div class="list">${u.ips.map((x) => `<div class="item small"><b class="mono grow">${esc(x.ip)}</b><span class="muted">${x.count}× · ${ago(x.last)}</span></div>`).join('')}</div>` : ''}
+      <h4>Pedidos recientes</h4>
+      ${u.orders.length ? `<div class="list">${u.orders.map((x) => `<a class="item small" href="#/pedido/${x.id}"><div class="grow ellipsis"><b>#${x.id}</b> ${esc(x.title)} <span class="muted">· ${x.buyer.id === u.id ? 'compra' : 'venta'}</span></div><span class="pill ${STATUS[x.status][1]}">${STATUS[x.status][0]}</span></a>`).join('')}</div>` : '<p class="small muted">Sin pedidos.</p>'}
+      <h4>Actividad</h4>
+      <div class="list">${u.activity.map((a) => `<div class="item small"><div class="grow"><b>${esc(a.action)}</b><div class="muted ellipsis">${esc(a.detail || '')}${a.ip ? ` · ${esc(a.ip)}` : ''}</div></div><span class="muted">${ago(a.createdAt)}</span></div>`).join('') || '<p class="small muted">Sin actividad.</p>'}</div>`);
+    const again = () => { s.close(); userDetailSheet(id, after); if (after) after(); };
+    const act = async (fn, msg) => { try { await fn(); toast(msg, 'ok'); again(); } catch (e) { fail(e); } };
+    const lo = $('#ud-lo', s.el);
+    if (lo) lo.onclick = () => act(() => api('POST', `/api/admin/users/${u.id}/logout`), 'Sesiones cerradas 🔐');
+    const un = $('#ud-un', s.el);
+    if (un) un.onclick = () => act(() => api('POST', `/api/admin/users/${u.id}/unlock`), 'Cuenta desbloqueada 🔓');
+    const sk = $('#ud-st', s.el);
+    if (sk) sk.onclick = () => act(() => api('POST', `/api/admin/users/${u.id}/strikes/reset`), 'Faltas eliminadas');
+    bindSuspend(again);
   }
 
   function bindSuspend(after) {
