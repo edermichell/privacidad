@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f0f12">
+  <meta name="description" content="Compra y vende en vivo: subastas en tiempo real, sorteos y tienda con comisión baja.">
+  <title>Remate Live</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon.svg">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="app">
+    <main id="view" aria-live="polite"></main>
+    <div id="pay-banner" hidden></div>
+    <nav id="tabbar" aria-label="Navegación principal">
+      <a href="#/" data-tab="home"><svg viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/></svg><span>En vivo</span></a>
+      <a href="#/explorar" data-tab="explore"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg><span>Explorar</span></a>
+      <a href="#/pedidos" data-tab="orders"><svg viewBox="0 0 24 24"><path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/></svg><span>Pedidos</span><i class="dot" data-count="toPay"></i></a>
+      <a href="#/tienda" data-tab="shop"><svg viewBox="0 0 24 24"><path d="M4 9h16l-1.5-5h-13zM5 9v11h14V9M9 20v-6h6v6"/></svg><span>Mi tienda</span><i class="dot" data-count="toShip"></i></a>
+      <a href="#/cuenta" data-tab="account"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg><span>Cuenta</span></a>
+    </nav>
+    <div id="sheet-root"></div>
+    <div id="toasts" role="status"></div>
+  </div>
+  <script src="/app.js"></script>
+</body>
+</html>

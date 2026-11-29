@@ -1,0 +1,1485 @@
+/* Remate Live — cliente web móvil (sin dependencias). */
+(() => {
+  'use strict';
+
+  // ───────────────────────── Utilidades ─────────────────────────
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+  const view = $('#view');
+  const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ESC[c]);
+  const money = (c) => {
+    const v = (Number(c) || 0) / 100;
+    return '$' + v.toLocaleString('es-MX', { minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 });
+  };
+  const toCents = (v) => {
+    const n = Number(String(v).replace(/[$,\s]/g, ''));
+    return Number.isFinite(n) ? Math.round(n * 100) : NaN;
+  };
+  const centsToInput = (c) => (c == null ? '' : String(c / 100));
+  const fmtDate = (ts) => new Intl.DateTimeFormat('es-MX', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(ts);
+  const ago = (ts) => {
+    const s = Math.round((Date.now() - ts) / 1000);
+    if (s < 60) return 'ahora';
+    if (s < 3600) return `hace ${Math.floor(s / 60)} min`;
+    if (s < 86400) return `hace ${Math.floor(s / 3600)} h`;
+    return new Intl.DateTimeFormat('es-MX', { day: 'numeric', month: 'short' }).format(ts);
+  };
+  const countdown = (ms) => {
+    if (ms <= 0) return '00:00';
+    const s = Math.ceil(ms / 1000);
+    const d = Math.floor(s / 86400);
+    const h = Math.floor((s % 86400) / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const ss = String(s % 60).padStart(2, '0');
+    if (d) return `${d}d ${h}h ${m}m`;
+    if (h) return `${h}:${String(m).padStart(2, '0')}:${ss}`;
+    return `${String(m).padStart(2, '0')}:${ss}`;
+  };
+  const go = (hash) => { location.hash = hash; };
+
+  const I = {
+    search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
+    bell: '<svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>',
+    chat: '<svg viewBox="0 0 24 24"><path d="M5 5h14a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9l-4 3V6a1 1 0 0 1 1-1z"/></svg>',
+    back: '<svg viewBox="0 0 24 24"><path d="M15 5 8 12l7 7"/></svg>',
+    close: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+    box: '<svg viewBox="0 0 24 24"><path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/></svg>',
+    home: '<svg viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.5V20h-5v-6h-6v6H4z"/></svg>',
+    chev: '<svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg>',
+    trophy: '<svg viewBox="0 0 24 24"><path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8 21h8M9 17h6"/></svg>',
+    gift: '<svg viewBox="0 0 24 24"><rect x="4" y="9" width="16" height="11" rx="1"/><path d="M3 9h18M12 9v11M12 9c-2-4-6-4-6-1.5S10 9 12 9zm0 0c2-4 6-4 6-1.5S14 9 12 9z"/></svg>',
+    bag: '<svg viewBox="0 0 24 24"><path d="M5 8h14l-1 12H6z"/><path d="M9 8a3 3 0 0 1 6 0"/></svg>',
+    share: '<svg viewBox="0 0 24 24"><path d="M12 15V4M8 8l4-4 4 4"/><path d="M5 13v6h14v-6"/></svg>',
+    cam: '<svg viewBox="0 0 24 24"><rect x="3" y="7" width="13" height="10" rx="2"/><path d="m16 11 5-3v8l-5-3"/></svg>',
+    gavel: '<svg viewBox="0 0 24 24"><path d="m14 4 6 6M11 7l6 6M12.5 5.5l-6 6 6 6M9.5 14.5 4 20"/></svg>',
+    sound: '<svg viewBox="0 0 24 24"><path d="M4 10h4l5-4v12l-5-4H4z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></svg>',
+    mute: '<svg viewBox="0 0 24 24"><path d="M4 10h4l5-4v12l-5-4H4z"/><path d="m17 10 4 4M21 10l-4 4"/></svg>',
+    list: '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>',
+    wallet: '<svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M16 12h2M3 9h18"/></svg>',
+    gear: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg>',
+    cal: '<svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>',
+    plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
+    photo: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 8"/></svg>',
+    live: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8 8a6 6 0 0 0 0 8M16 8a6 6 0 0 1 0 8M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/></svg>',
+  };
+
+  const CAT_STYLE = {
+    'Pokémon': ['#ffcb05', '#e3350d', '⚡'], 'Deportes': ['#1fa2ff', '#12d8fa', '⚽'], 'Yu-Gi-Oh!': ['#8e2de2', '#4a00e0', '🃏'],
+    'One Piece': ['#f12711', '#f5af19', '🏴‍☠️'], 'Magic': ['#614385', '#516395', '🪄'], 'Lorcana': ['#5b86e5', '#36d1dc', '✨'],
+    'Funko': ['#ff512f', '#dd2476', '🧸'], 'Sneakers': ['#232526', '#5f6e7a', '👟'], 'Cómics': ['#f7971e', '#ffd200', '💥'],
+    'Videojuegos': ['#00b09b', '#96c93d', '🎮'], 'Monedas': ['#b8860b', '#f0d17a', '🪙'], 'Otros': ['#434343', '#7a7a8c', '📦'],
+  };
+  const catStyle = (c) => CAT_STYLE[c] || CAT_STYLE.Otros;
+  const STATUS = {
+    pending_payment: ['Por pagar', 'warn'], paid: ['Pagado · por enviar', 'acc'], shipped: ['En camino', 'acc'],
+    delivered: ['Entregado', 'ok'], cancelled: ['Cancelado', 'bad'],
+  };
+  const SOURCE = { auction: 'Subasta', buy_now: 'Compra', giveaway: 'Sorteo' };
+
+  const state = { me: null, config: { commissionRate: 0.05, categories: Object.keys(CAT_STYLE), conditions: ['Nuevo'] } };
+
+  // ───────────────────────── API ─────────────────────────
+  async function api(method, path, body) {
+    const opts = { method, credentials: 'same-origin', headers: {} };
+    if (method !== 'GET') {
+      opts.headers['Content-Type'] = 'application/json';
+      opts.body = JSON.stringify(body || {});
+    }
+    const res = await fetch(path, opts);
+    let data = null;
+    try { data = await res.json(); } catch { /* sin cuerpo */ }
+    if (!res.ok) {
+      const e = new Error((data && data.error) || `Error ${res.status}`);
+      e.status = res.status;
+      if (res.status === 401 && state.me) { state.me = null; updateBadges(); }
+      throw e;
+    }
+    return data;
+  }
+
+  function toast(msg, kind = '', ms = 3200) {
+    const el = document.createElement('div');
+    el.className = `toast ${kind}`;
+    el.textContent = msg;
+    $('#toasts').append(el);
+    setTimeout(() => el.remove(), ms);
+    return el;
+  }
+  const fail = (e) => toast(e.message || String(e), 'err');
+
+  /** Hoja inferior (modal). Devuelve { el, close }. */
+  function sheet(html, { onClose } = {}) {
+    const bg = document.createElement('div');
+    bg.className = 'sheet-bg';
+    bg.innerHTML = `<div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>${html}</div>`;
+    const close = () => { bg.remove(); onClose && onClose(); };
+    bg.addEventListener('click', (e) => { if (e.target === bg) close(); });
+    $('#sheet-root').append(bg);
+    const first = $('input, select, textarea', bg);
+    if (first && matchMedia('(pointer: fine)').matches) first.focus();
+    return { el: $('.sheet', bg), close };
+  }
+  const closeSheets = () => { $('#sheet-root').innerHTML = ''; };
+
+  function confirmSheet(title, body, okLabel = 'Confirmar', kind = 'primary') {
+    return new Promise((resolve) => {
+      let done = false;
+      const s = sheet(`<h3>${esc(title)}</h3><p class="muted">${esc(body)}</p>
+        <div class="btns"><button class="btn ghost" data-x>Cancelar</button><button class="btn ${kind}" data-ok>${esc(okLabel)}</button></div>`,
+      { onClose: () => { if (!done) resolve(false); } });
+      $('[data-x]', s.el).onclick = () => s.close();
+      $('[data-ok]', s.el).onclick = () => { done = true; s.close(); resolve(true); };
+    });
+  }
+
+  const avatar = (u, size = '') => {
+    if (!u) return '';
+    const inner = u.avatar ? `<img src="${esc(u.avatar)}" alt="">` : esc((u.displayName || u.username || '?')[0]);
+    return `<span class="av ${size}" style="background:${esc(u.avatarColor || '#7c5cff')}">${inner}</span>`;
+  };
+  const poster = (title, category) => {
+    const [a, b, e] = catStyle(category);
+    return `<div class="poster" style="background:linear-gradient(160deg,${a},${b})"><div style="font-size:38px;margin-bottom:8px">${e}</div>${esc(title)}</div>`;
+  };
+  const thumb = (img) => (img ? `<img src="${esc(img)}" alt="" loading="lazy">` : I.photo);
+
+  /** Selector de imagen: redimensiona en el navegador y sube al servidor. */
+  function pickImage(max = 1280) {
+    return new Promise((resolve) => {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = 'image/*';
+      input.onchange = async () => {
+        const file = input.files[0];
+        if (!file) return resolve(null);
+        try {
+          const dataUrl = await new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = ko; r.readAsDataURL(file); });
+          const img = await new Promise((ok, ko) => { const i = new Image(); i.onload = () => ok(i); i.onerror = ko; i.src = dataUrl; });
+          const scale = Math.min(1, max / Math.max(img.width, img.height));
+          const c = document.createElement('canvas');
+          c.width = Math.round(img.width * scale);
+          c.height = Math.round(img.height * scale);
+          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+          const t = toast('Subiendo imagen…');
+          const { url } = await api('POST', '/api/uploads', { dataUrl: c.toDataURL('image/jpeg', 0.86) });
+          t.remove();
+          resolve(url);
+        } catch (e) { fail(e); resolve(null); }
+      };
+      input.click();
+    });
+  }
+
+  // ───────────────────────── Tiempo real (WebSocket) ─────────────────────────
+  const rt = { ws: null, cid: null, show: null, listeners: new Set(), retry: 0 };
+  function rtConnect() {
+    const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+    rt.ws = ws;
+    ws.onopen = () => {
+      rt.retry = 0;
+      if (rt.show) ws.send(JSON.stringify({ type: 'join', showId: rt.show }));
+    };
+    ws.onmessage = (ev) => {
+      let msg;
+      try { msg = JSON.parse(ev.data); } catch { return; }
+      if (msg.type === 'hello') {
+        rt.cid = msg.cid;
+        rt.listeners.forEach((fn) => fn({ type: '_open' }));
+        return;
+      }
+      onGlobal(msg);
+      rt.listeners.forEach((fn) => fn(msg));
+    };
+    ws.onclose = () => {
+      if (rt.ws !== ws) return;
+      setTimeout(rtConnect, Math.min(8000, 800 * 2 ** rt.retry++));
+    };
+  }
+  function rtReconnect() {
+    const old = rt.ws;
+    rt.ws = null;
+    if (old) old.close();
+    rtConnect();
+  }
+  const rtSend = (msg) => { if (rt.ws && rt.ws.readyState === 1) rt.ws.send(JSON.stringify(msg)); };
+  const rtOn = (fn) => { rt.listeners.add(fn); return () => rt.listeners.delete(fn); };
+  const rtJoin = (id) => { rt.show = id; rtSend({ type: 'join', showId: id }); };
+  const rtLeave = () => { rt.show = null; rtSend({ type: 'leave' }); };
+
+  function onGlobal(msg) {
+    if (!state.me) return;
+    if (msg.type === 'notification') {
+      state.me.counts.notifications++;
+      const onShow = rt.show && msg.notification.link === `#/show/${rt.show}`;
+      if (!onShow) {
+        const t = toast(msg.notification.body, 'ok', 4500);
+        if (msg.notification.link) { t.style.cursor = 'pointer'; t.onclick = () => go(msg.notification.link); }
+      }
+      if (/pedido|Ganaste|pagó|Vendiste|compró/i.test(msg.notification.body)) refreshMe();
+      updateBadges();
+    } else if (msg.type === 'dm') {
+      if (location.hash !== `#/mensajes/${msg.from.id}`) {
+        state.me.counts.messages++;
+        updateBadges();
+        toast(`💬 @${msg.from.username}: ${msg.message.body}`);
+      }
+    } else if (msg.type === 'outbid' && rt.show !== msg.showId) {
+      const t = toast(`⚠️ Te superaron en "${msg.title}" (${money(msg.amount)})`, 'err', 5000);
+      t.style.cursor = 'pointer';
+      t.onclick = () => go(`#/show/${msg.showId}`);
+    }
+  }
+
+  async function refreshMe() {
+    try { state.me = await api('GET', '/api/me'); } catch { state.me = null; }
+    updateBadges();
+    return state.me;
+  }
+
+  function updateBadges() {
+    const c = (state.me && state.me.counts) || {};
+    $$('[data-count]').forEach((el) => {
+      const n = c[el.dataset.count] || 0;
+      el.textContent = n ? (n > 99 ? '99+' : n) : '';
+    });
+    const banner = $('#pay-banner');
+    const hideOn = ['#/pedidos'];
+    if (c.toPay && !hideOn.includes(location.hash)) {
+      banner.hidden = false;
+      banner.innerHTML = `<span class="n">${c.toPay}</span><div class="grow"><b>Tienes ${c.toPay} pedido${c.toPay > 1 ? 's' : ''} por pagar</b><small>Envío combinado por transmisión</small></div>${I.chev}`;
+      banner.onclick = () => go('#/pedidos');
+    } else banner.hidden = true;
+  }
+
+  function requireLogin() {
+    if (state.me) return true;
+    go(`#/entrar?next=${encodeURIComponent(location.hash || '#/')}`);
+    return false;
+  }
+
+  // ───────────────────────── Componentes ─────────────────────────
+  function showCard(s) {
+    const live = s.status === 'live';
+    const badge = live
+      ? `<span class="badge">EN VIVO · ${s.viewers}</span>`
+      : `<span class="badge sched">${esc(fmtDate(s.scheduledAt))}</span>`;
+    const g = s.giveaway
+      ? `<div class="giveaway-strip">${I.trophy}<span>Sorteo: ${esc(s.giveaway.title)}${s.giveaway.more > 0 ? ` +${s.giveaway.more} más` : ''}</span></div>` : '';
+    return `<a class="show-card" href="#/show/${s.id}">
+      <div class="seller-line">${avatar(s.seller)}<span>${esc(s.seller.username)}</span></div>
+      <div class="cover">${s.cover ? `<img src="${esc(s.cover)}" alt="" loading="lazy">` : poster(s.title, s.category)}${badge}${g}</div>
+      <div class="show-title">${esc(s.title)}</div>
+      <div class="meta">${I.box}<span>${esc(s.shippingNote || 'Envío nacional')} · ${money(s.shippingCost)}</span></div>
+      ${s.pickupLocation ? `<div class="meta">${I.home}<span>Pickup en ${esc(s.pickupLocation)}</span></div>` : ''}
+      <div class="meta">${I.chev}<span>${esc(s.category)}</span></div>
+    </a>`;
+  }
+
+  const productCard = (l) => `<a class="pcard" href="#/p/${l.id}">
+      <div class="img">${thumb(l.image)}</div>
+      <div class="b"><div class="t">${esc(l.title)}</div><div class="p">${money(l.price)}</div>
+      <div class="small muted">${esc(l.condition)}${l.quantity > 1 ? ` · ${l.quantity} disp.` : ''}</div></div></a>`;
+
+  const empty = (text, icon = I.box) => `<div class="empty">${icon}<div>${esc(text)}</div></div>`;
+  const pageHead = (title, right = '') => `<div class="pagehead"><button class="icon-btn" data-back aria-label="Atrás">${I.back}</button><h1>${esc(title)}</h1>${right}</div>`;
+  function bindBack(root = view) {
+    $$('[data-back]', root).forEach((b) => { b.onclick = () => (history.length > 1 ? history.back() : go('#/')); });
+  }
+
+  // ───────────────────────── Páginas ─────────────────────────
+  let homeTab = 'live';
+  async function pageHome() {
+    const cats = state.config.categories;
+    const tabs = [['live', 'En vivo'], ['following', 'Siguiendo'], ['scheduled', 'Próximamente'], ...cats.map((c) => [`cat:${c}`, c])];
+    view.innerHTML = `<div class="topbar">
+        <div class="top-row">
+          <form class="search" id="sf">${I.search}<input name="q" placeholder="Buscar en Remate" enterkeyhint="search" autocomplete="off"></form>
+          <a class="icon-btn" href="#/notificaciones" aria-label="Notificaciones">${I.bell}<i class="dot" data-count="notifications"></i></a>
+          <a class="icon-btn" href="#/mensajes" aria-label="Mensajes">${I.chat}<i class="dot" data-count="messages"></i></a>
+        </div>
+        <div class="tabs" id="tabs">${tabs.map(([k, l]) => `<button data-k="${esc(k)}" class="${k === homeTab ? 'on' : ''}">${esc(l)}</button>`).join('')}</div>
+      </div>
+      <div id="feed"><div class="spinner"></div></div>`;
+    updateBadges();
+    $('#sf').onsubmit = (e) => { e.preventDefault(); const q = e.target.q.value.trim(); if (q) go(`#/buscar?q=${encodeURIComponent(q)}`); };
+    const onTab = $('#tabs .on');
+    if (onTab) onTab.scrollIntoView({ inline: 'center', block: 'nearest' });
+    $$('#tabs button').forEach((b) => { b.onclick = () => { homeTab = b.dataset.k; $$('#tabs button').forEach((x) => x.classList.toggle('on', x === b)); load(); }; });
+
+    let alive = true;
+    async function load() {
+      const feed = $('#feed');
+      try {
+        let html = '';
+        if (homeTab === 'following') {
+          if (!state.me) { feed.innerHTML = `<div class="section">${empty('Inicia sesión para ver a las tiendas que sigues')}<a class="btn primary block" href="#/entrar">Entrar</a></div>`; return; }
+          const shows = await api('GET', '/api/shows?status=active&following=1');
+          html = shows.length ? `<div class="grid">${shows.map(showCard).join('')}</div>` : `<div class="section">${empty('Las tiendas que sigues no tienen transmisiones activas')}</div>`;
+        } else if (homeTab === 'scheduled') {
+          const shows = await api('GET', '/api/shows?status=scheduled');
+          html = shows.length ? `<div class="grid">${shows.map(showCard).join('')}</div>` : `<div class="section">${empty('No hay transmisiones programadas', I.cal)}</div>`;
+        } else {
+          const cat = homeTab.startsWith('cat:') ? homeTab.slice(4) : '';
+          const qs = cat ? `&category=${encodeURIComponent(cat)}` : '';
+          const [live, soon] = await Promise.all([api('GET', `/api/shows?status=live${qs}`), api('GET', `/api/shows?status=scheduled${qs}`)]);
+          html = live.length ? `<div class="grid">${live.map(showCard).join('')}</div>`
+            : `<div class="section">${empty('No hay nadie en vivo ahora mismo', I.live)}<a class="btn primary block" href="#/tienda/evento">🔴 Transmite tú</a></div>`;
+          if (soon.length) html += `<div class="section"><h2>Próximamente <a href="#" data-k="scheduled">Ver todo</a></h2></div><div class="hscroll">${soon.slice(0, 10).map(showCard).join('')}</div>`;
+          if (cat) {
+            const items = await api('GET', `/api/listings?category=${encodeURIComponent(cat)}`);
+            if (items.length) html += `<div class="section"><h2>Comprar ahora</h2></div><div class="pgrid">${items.slice(0, 20).map(productCard).join('')}</div>`;
+          }
+        }
+        if (!alive) return;
+        feed.innerHTML = html;
+        $$('[data-k="scheduled"]', feed).forEach((a) => { a.onclick = (e) => { e.preventDefault(); $('#tabs [data-k="scheduled"]').click(); }; });
+      } catch (e) { if (alive) feed.innerHTML = `<div class="section">${empty(e.message)}</div>`; }
+    }
+    load();
+    const t = setInterval(() => { if (homeTab === 'live' || homeTab.startsWith('cat:')) load(); }, 15000);
+    return () => { alive = false; clearInterval(t); };
+  }
+
+  async function pageExplore() {
+    const cats = state.config.categories;
+    const live = await api('GET', '/api/shows?status=live');
+    const counts = {};
+    live.forEach((s) => { counts[s.category] = (counts[s.category] || 0) + 1; });
+    view.innerHTML = `<div class="topbar"><div class="top-row"><form class="search" id="sf">${I.search}<input name="q" placeholder="Buscar tiendas, shows, artículos" enterkeyhint="search"></form></div><div style="height:12px"></div></div>
+      <div class="section"><h2>Categorías</h2></div>
+      <div class="cat-grid">${cats.map((c) => {
+        const [a, b, e] = catStyle(c);
+        return `<a class="cat" href="#/c/${encodeURIComponent(c)}" style="background:linear-gradient(135deg,${a},${b})"><span class="e">${e}</span><span>${esc(c)}<br><small>${counts[c] ? `${counts[c]} en vivo` : 'Ver artículos'}</small></span></a>`;
+      }).join('')}</div>`;
+    $('#sf').onsubmit = (e) => { e.preventDefault(); const q = e.target.q.value.trim(); if (q) go(`#/buscar?q=${encodeURIComponent(q)}`); };
+  }
+
+  async function pageCategory({ params }) {
+    const cat = params[0];
+    const [shows, items] = await Promise.all([
+      api('GET', `/api/shows?status=active&category=${encodeURIComponent(cat)}`),
+      api('GET', `/api/listings?category=${encodeURIComponent(cat)}`),
+    ]);
+    view.innerHTML = `${pageHead(cat)}
+      <div class="section"><h2>Transmisiones</h2></div>
+      ${shows.length ? `<div class="grid">${shows.map(showCard).join('')}</div>` : `<div class="section">${empty('Sin transmisiones en esta categoría', I.live)}</div>`}
+      <div class="section"><h2>Comprar ahora</h2></div>
+      ${items.length ? `<div class="pgrid">${items.map(productCard).join('')}</div>` : `<div class="section">${empty('Sin artículos todavía')}</div>`}`;
+    bindBack();
+  }
+
+  async function pageSearch({ query }) {
+    const q = query.get('q') || '';
+    view.innerHTML = `<div class="pagehead"><button class="icon-btn" data-back>${I.back}</button><form class="search" id="sf">${I.search}<input name="q" value="${esc(q)}" placeholder="Buscar" enterkeyhint="search"></form></div><div id="res"><div class="spinner"></div></div>`;
+    bindBack();
+    $('#sf').onsubmit = (e) => { e.preventDefault(); go(`#/buscar?q=${encodeURIComponent(e.target.q.value.trim())}`); };
+    const r = await api('GET', `/api/search?q=${encodeURIComponent(q)}`);
+    $('#res').innerHTML = `
+      ${r.users.length ? `<div class="section"><h2>Tiendas</h2><div class="list">${r.users.map((u) => `<a class="item" href="#/u/${esc(u.username)}">${avatar(u, 'md')}<div class="grow"><div class="t">${esc(u.displayName)}</div><div class="small muted">@${esc(u.username)}</div></div>${I.chev}</a>`).join('')}</div></div>` : ''}
+      ${r.shows.length ? `<div class="section"><h2>Transmisiones</h2></div><div class="grid">${r.shows.map(showCard).join('')}</div>` : ''}
+      ${r.listings.length ? `<div class="section"><h2>Artículos</h2></div><div class="pgrid">${r.listings.map(productCard).join('')}</div>` : ''}
+      ${!r.users.length && !r.shows.length && !r.listings.length ? `<div class="section">${empty(`Sin resultados para "${q}"`, I.search)}</div>` : ''}`;
+  }
+
+  // ─────────── Transmisión en vivo ───────────
+  async function pageShow({ params }) {
+    const showId = Number(params[0]);
+    let data = await api('GET', `/api/shows/${showId}`);
+    document.body.classList.add('immersive');
+    const isOwner = data.isOwner;
+    let show = data.show;
+    let auction = data.auction;
+    let giveaways = data.giveaways;
+    let listings = data.listings;
+    let offset = auction ? auction.serverNow - Date.now() : 0;
+    const timers = [];
+    const offs = [];
+
+    view.innerHTML = `<div class="stage">
+      ${show.cover ? `<img class="stage-cover" src="${esc(show.cover)}" alt="">` : `<div class="stage-cover">${poster(show.title, show.category)}</div>`}
+      <video id="vid" playsinline autoplay muted hidden></video>
+      <div class="stage-shade"></div>
+      <div class="stage-top">
+        <button class="icon-btn" data-back aria-label="Salir" style="background:rgba(0,0,0,.4);border-radius:50%">${I.back}</button>
+        <div class="host">
+          <a href="#/u/${esc(show.seller.username)}">${avatar(show.seller)}</a>
+          <a href="#/u/${esc(show.seller.username)}" style="min-width:0"><div class="n">${esc(show.seller.username)}</div>
+            <div class="r">${data.sellerStats.rating ? `★ ${data.sellerStats.rating} · ` : ''}${data.sellerStats.sales} ventas</div></a>
+          ${isOwner ? '' : `<button class="follow-btn ${data.isFollowing ? 'on' : ''}" id="follow">${data.isFollowing ? 'Siguiendo' : 'Seguir'}</button>`}
+        </div>
+        <div class="grow"></div>
+        <div class="viewers" id="viewers"></div>
+      </div>
+      <div class="stage-title">${esc(show.title)}</div>
+      <div id="sched"></div>
+      <div class="stage-bottom">
+        <div class="chat-row"><div class="chat" id="chat"></div>
+        <div class="stage-side">
+        <button class="side-btn" id="b-shop"><span class="c">${I.bag}</span>Tienda</button>
+        <button class="side-btn" id="b-sold"><span class="c">${I.list}</span>Vendidos</button>
+        <button class="side-btn" id="b-share"><span class="c">${I.share}</span>Compartir</button>
+        <button class="side-btn" id="b-sound" hidden><span class="c">${I.mute}</span>Sonido</button>
+      </div></div>
+        <div id="gws" class="stack" style="gap:8px"></div>
+        <div id="auc"></div>
+        ${isOwner ? '<div class="host-tools" id="tools"></div>' : ''}
+        <form class="chatbar" id="chatf"><input name="body" maxlength="300" placeholder="Di algo…" autocomplete="off" enterkeyhint="send"><button class="btn primary" aria-label="Enviar">Enviar</button></form>
+      </div>
+    </div>`;
+    bindBack();
+    const vid = $('#vid');
+
+    // Chat
+    const chatEl = $('#chat');
+    const addChat = (m) => {
+      const div = document.createElement('div');
+      div.className = `m ${m.kind === 'system' ? 'sys' : ''}`;
+      div.innerHTML = m.user ? `${avatar(m.user, 'sm')}<div><b>${esc(m.user.username)}</b>${esc(m.body)}</div>` : `<div>${esc(m.body)}</div>`;
+      chatEl.append(div);
+      while (chatEl.children.length > 120) chatEl.firstChild.remove();
+      chatEl.scrollTop = chatEl.scrollHeight;
+    };
+    data.chat.forEach(addChat);
+    $('#chatf').onsubmit = async (e) => {
+      e.preventDefault();
+      if (!requireLogin()) return;
+      const input = e.target.body;
+      const body = input.value.trim();
+      if (!body) return;
+      input.value = '';
+      try { await api('POST', `/api/shows/${showId}/chat`, { body }); } catch (err) { fail(err); input.value = body; }
+    };
+
+    // Seguir
+    const fb = $('#follow');
+    if (fb) fb.onclick = async () => {
+      if (!requireLogin()) return;
+      const on = !fb.classList.contains('on');
+      try {
+        await api(on ? 'POST' : 'DELETE', `/api/users/${show.seller.id}/follow`);
+        fb.classList.toggle('on', on);
+        fb.textContent = on ? 'Siguiendo' : 'Seguir';
+      } catch (e) { fail(e); }
+    };
+
+    $('#b-share').onclick = async () => {
+      const url = `${location.origin}/#/show/${showId}`;
+      try {
+        if (navigator.share) await navigator.share({ title: show.title, url });
+        else { await navigator.clipboard.writeText(url); toast('Enlace copiado'); }
+      } catch { /* cancelado */ }
+    };
+    $('#b-shop').onclick = () => openShop();
+    $('#b-sold').onclick = async () => {
+      const d = await api('GET', `/api/shows/${showId}`);
+      sheet(`<h3>Vendidos en este show</h3>${d.sold.length ? `<div class="list">${d.sold.map((o) => `<div class="item"><div class="grow"><div class="t">${esc(o.title)}</div><div class="small muted">@${esc(o.username)} · ${SOURCE[o.source]}</div></div><b>${o.source === 'giveaway' ? 'Gratis' : money(o.price)}</b></div>`).join('')}</div>` : empty('Aún no hay ventas')}`);
+    };
+
+    function setViewers(n) {
+      $('#viewers').innerHTML = show.status === 'live' ? `<i class="live-dot"></i>EN VIVO · ${n}` : show.status === 'scheduled' ? 'PRÓXIMAMENTE' : 'FINALIZADO';
+    }
+    setViewers(show.viewers);
+
+    // Panel de show programado / terminado
+    function renderSched() {
+      const el = $('#sched');
+      if (show.status === 'live') { el.innerHTML = ''; return; }
+      if (show.status === 'ended') {
+        el.innerHTML = `<div class="sched-panel"><h2>Esta transmisión terminó</h2><p class="muted">Sigue a @${esc(show.seller.username)} para no perderte la próxima.</p><a class="btn light" href="#/u/${esc(show.seller.username)}">Ver tienda</a></div>`;
+        return;
+      }
+      el.innerHTML = `<div class="sched-panel"><div class="muted">Empieza</div><div class="count" id="cd"></div><div class="muted" style="margin-bottom:16px">${esc(fmtDate(show.scheduledAt))}</div>
+        ${isOwner ? '<button class="btn live" id="go-live">🔴 Iniciar transmisión</button>'
+          : `<button class="btn ${data.reminded ? 'ghost' : 'light'}" id="remind">${data.reminded ? '✓ Te avisaremos' : '🔔 Recordarme'}</button>`}
+        ${show.description ? `<p class="muted small" style="margin-top:16px">${esc(show.description)}</p>` : ''}</div>`;
+      const tick = () => { const cd = $('#cd'); if (cd) cd.textContent = show.scheduledAt > Date.now() ? countdown(show.scheduledAt - Date.now()) : 'En breve'; };
+      tick();
+      const r = $('#remind');
+      if (r) r.onclick = async () => {
+        if (!requireLogin()) return;
+        try { const x = await api('POST', `/api/shows/${showId}/remind`, { on: !data.reminded }); data.reminded = x.reminded; renderSched(); } catch (e) { fail(e); }
+      };
+      const g = $('#go-live');
+      if (g) g.onclick = async () => { try { show = await api('POST', `/api/shows/${showId}/start`); afterStatus(); } catch (e) { fail(e); } };
+    }
+    timers.push(setInterval(() => { const cd = $('#cd'); if (cd && show.status === 'scheduled') cd.textContent = show.scheduledAt > Date.now() ? countdown(show.scheduledAt - Date.now()) : 'En breve'; }, 1000));
+
+    function afterStatus() {
+      $('.stage').classList.toggle('idle', show.status !== 'live');
+      setViewers(show.viewers || 0);
+      renderSched();
+      renderTools();
+      $('#chatf').hidden = show.status !== 'live';
+      if (show.status === 'ended') stopCamera();
+    }
+
+    // Subasta
+    function renderAuction(flash) {
+      const el = $('#auc');
+      if (!auction || (auction.status !== 'running' && Date.now() + offset - auction.endsAt > 12000)) { el.innerHTML = ''; return; }
+      const running = auction.status === 'running';
+      const me = state.me;
+      const leading = me && auction.leader && auction.leader.id === me.id;
+      let action = '';
+      if (running && !isOwner) {
+        action = leading
+          ? '<div class="bidrow"><button class="btn block" disabled>✓ Vas ganando</button></div>'
+          : `<div class="bidrow"><button class="btn ghost" id="bid-custom" style="flex:0 0 auto">Otro monto</button><button class="btn primary block" id="bid">Pujar ${money(auction.minNext)}</button></div>`;
+      } else if (running && isOwner) {
+        action = `<div class="bidrow"><button class="btn ghost block" id="end-auc">Cerrar ahora</button></div>`;
+      }
+      const result = !running
+        ? `<div class="result">${auction.status === 'sold' ? `🏆 Vendido a @${esc(auction.leader.username)} por ${money(auction.currentBid)}` : 'Sin pujas — no vendido'}</div>` : '';
+      el.innerHTML = `<div class="auction ${flash ? 'flash' : ''}">
+        <div class="hd"><div class="thumb">${thumb(auction.image)}</div>
+          <div class="grow"><div class="ellipsis" style="font-weight:700">${esc(auction.title)}</div>
+            <div class="row"><span class="price">${money(auction.currentBid ?? auction.startBid)}</span>
+            <span class="lead ${leading ? 'me' : ''}">${auction.leader ? (leading ? (running ? 'Vas ganando' : '¡Ganaste!') : `@${esc(auction.leader.username)}`) : 'Puja inicial'} · ${auction.bidCount} puja${auction.bidCount === 1 ? '' : 's'}</span></div>
+          </div>
+          ${running ? '<div class="timer" id="atimer"></div>' : ''}
+        </div>
+        ${auction.suddenDeath && running ? '<div class="small" style="color:var(--gold);margin-top:6px">⚡ Muerte súbita: el tiempo no se extiende</div>' : ''}
+        ${action}${result}</div>`;
+      updateTimer();
+      const b = $('#bid');
+      if (b) b.onclick = () => placeBid(auction.minNext);
+      const bc = $('#bid-custom');
+      if (bc) bc.onclick = () => {
+        const s = sheet(`<h3>Puja personalizada</h3><p class="muted small">Mínimo ${money(auction.minNext)}</p>
+          <form class="stack" id="cb"><div class="money-in"><input class="in" name="a" inputmode="decimal" value="${esc(centsToInput(auction.minNext))}"></div><button class="btn primary block">Pujar</button></form>`);
+        $('#cb', s.el).onsubmit = (e) => { e.preventDefault(); s.close(); placeBid(toCents(e.target.a.value)); };
+      };
+      const ea = $('#end-auc');
+      if (ea) ea.onclick = async () => { try { await api('POST', `/api/auctions/${auction.id}/finish`); } catch (e) { fail(e); } };
+    }
+    function updateTimer() {
+      const t = $('#atimer');
+      if (!t || !auction) return;
+      const left = auction.endsAt - (Date.now() + offset);
+      t.textContent = left > 0 ? countdown(left).replace(/^00:/, '0:') : '0:00';
+      t.classList.toggle('hot', left < 5500);
+    }
+    timers.push(setInterval(() => {
+      updateTimer();
+      if (auction && auction.status !== 'running' && $('#auc').innerHTML && Date.now() + offset - auction.endsAt > 12000) renderAuction();
+    }, 200));
+    async function placeBid(amount) {
+      if (!requireLogin()) return;
+      if (!Number.isFinite(amount)) return toast('Monto inválido', 'err');
+      try {
+        const a = await api('POST', `/api/auctions/${auction.id}/bid`, { amount });
+        if (navigator.vibrate) navigator.vibrate(30);
+        if (a.id === auction.id) { auction = a; offset = a.serverNow - Date.now(); renderAuction(true); }
+      } catch (e) { fail(e); }
+    }
+
+    // Sorteos
+    function renderGiveaways() {
+      const el = $('#gws');
+      el.innerHTML = giveaways.map((g) => {
+        let btn;
+        if (g.status === 'drawn') btn = `<b style="color:var(--gold)">🎉 @${esc(g.winner.username)}</b>`;
+        else if (isOwner) btn = `<button class="btn gold sm" data-draw="${g.id}">Sortear (${g.entries})</button>`;
+        else if (g.entered) btn = `<span class="pill ok">Participando · ${g.entries}</span>`;
+        else btn = `<button class="btn gold sm" data-enter="${g.id}">Participar · ${g.entries}</button>`;
+        return `<div class="giveaway-bar">${I.trophy}<div class="grow ellipsis"><span class="small muted">Sorteo</span><div class="ellipsis" style="font-weight:700">${esc(g.title)}</div></div>${btn}</div>`;
+      }).join('');
+      $$('[data-enter]', el).forEach((b) => { b.onclick = async () => {
+        if (!requireLogin()) return;
+        try {
+          const g = await api('POST', `/api/giveaways/${b.dataset.enter}/enter`);
+          upsertGiveaway(g);
+          if (fb) { fb.classList.add('on'); fb.textContent = 'Siguiendo'; }
+          toast('¡Estás participando! 🍀');
+        } catch (e) { fail(e); }
+      }; });
+      $$('[data-draw]', el).forEach((b) => { b.onclick = async () => {
+        b.disabled = true;
+        try { upsertGiveaway(await api('POST', `/api/giveaways/${b.dataset.draw}/draw`)); } catch (e) { fail(e); b.disabled = false; }
+      }; });
+    }
+    function upsertGiveaway(g) {
+      const i = giveaways.findIndex((x) => x.id === g.id);
+      if (i >= 0) {
+        const prevEntered = giveaways[i].entered;
+        giveaways[i] = { ...giveaways[i], ...g, entered: g.entered === undefined ? prevEntered : g.entered };
+      } else giveaways.push(g);
+      if (g.status !== 'open') setTimeout(() => { giveaways = giveaways.filter((x) => x.id !== g.id); renderGiveaways(); }, 8000);
+      renderGiveaways();
+    }
+
+    // Tienda dentro del show
+    async function openShop() {
+      const d = await api('GET', `/api/shows/${showId}`);
+      listings = d.listings;
+      const items = listings.filter((l) => l.allowBuyNow && l.status === 'available');
+      const s = sheet(`<h3>Tienda de @${esc(show.seller.username)}</h3>
+        ${items.length ? `<div class="list">${items.map((l) => `<div class="item"><div class="thumb">${thumb(l.image)}</div><div class="grow"><div class="t ellipsis">${esc(l.title)}</div><div class="small muted">${esc(l.condition)} · ${l.quantity} disp.</div><b>${money(l.price)}</b></div>
+          ${isOwner ? '' : `<button class="btn primary sm" data-buy="${l.id}">Comprar</button>`}</div>`).join('')}</div>` : empty('Sin artículos de compra directa')}`);
+      $$('[data-buy]', s.el).forEach((b) => { b.onclick = () => { s.close(); buyFlow(items.find((l) => l.id === Number(b.dataset.buy)), showId); }; });
+    }
+
+    // Herramientas del vendedor
+    function renderTools() {
+      const el = $('#tools');
+      if (!el) return;
+      if (show.status === 'scheduled') { el.innerHTML = `<a class="btn ghost" href="#/tienda/evento/${showId}">Editar evento</a>`; return; }
+      if (show.status === 'ended') { el.innerHTML = '<a class="btn ghost" href="#/tienda/ventas">Ver ventas</a>'; return; }
+      el.innerHTML = `
+        <button class="btn ${localStream ? 'live' : 'light'}" id="t-cam">${I.cam}${localStream ? 'Detener' : 'Cámara'}</button>
+        <button class="btn primary" id="t-auc">${I.gavel}Subastar</button>
+        <button class="btn gold" id="t-gw">${I.gift}Sorteo</button>
+        <button class="btn ghost" id="t-end">Terminar</button>`;
+      $('#t-cam').onclick = () => (localStream ? stopCamera() : startCamera());
+      $('#t-auc').onclick = auctionSheet;
+      $('#t-gw').onclick = giveawaySheet;
+      $('#t-end').onclick = async () => {
+        if (!(await confirmSheet('¿Terminar transmisión?', 'Se cerrará la subasta en curso y los sorteos abiertos se cancelarán.', 'Terminar', 'live'))) return;
+        try { show = await api('POST', `/api/shows/${showId}/end`); afterStatus(); } catch (e) { fail(e); }
+      };
+    }
+
+    async function auctionSheet() {
+      if (auction && auction.status === 'running') return toast('Ya hay una subasta en curso', 'err');
+      const d = await api('GET', `/api/shows/${showId}`);
+      listings = d.listings.filter((l) => l.status === 'available');
+      let mode = listings.length ? 'inv' : 'quick';
+      let dur = 30;
+      const s = sheet(`<h3>Nueva subasta</h3>
+        <div class="seg" id="mode"><button data-m="inv">Inventario (${listings.length})</button><button data-m="quick">Subasta rápida</button></div>
+        <form class="stack" id="af" style="margin-top:14px">
+          <div id="inv" class="list" style="max-height:34dvh;overflow:auto">${listings.map((l, i) => `<label class="item" style="cursor:pointer"><input type="radio" class="check" name="lid" value="${l.id}" ${i === 0 ? 'checked' : ''}><div class="thumb">${thumb(l.image)}</div><div class="grow"><div class="t ellipsis">${esc(l.title)}</div><div class="small muted">Inicia en ${money(l.startBid)} · ${l.quantity} disp.</div></div></label>`).join('') || empty('Sin inventario disponible')}</div>
+          <div id="quick" class="stack"><label class="f">¿Qué subastas?<input class="in" name="title" maxlength="90" placeholder="Ej. Sobre Prismatic Evolutions"></label></div>
+          <div class="two"><label class="f">Puja inicial<div class="money-in"><input class="in" name="start" inputmode="decimal" placeholder="1"></div></label>
+          <label class="f">Duración<div class="seg" id="dur">${[15, 30, 60, 90].map((x) => `<button type="button" data-d="${x}">${x}s</button>`).join('')}</div></label></div>
+          <label class="switch"><span><b>Muerte súbita</b><br><span class="small muted">Las pujas al final no extienden el tiempo</span></span><input type="checkbox" name="sd"></label>
+          <button class="btn primary block">${I.gavel}Iniciar subasta</button>
+        </form>`);
+      const setMode = (m) => {
+        mode = m;
+        $$('#mode button', s.el).forEach((b) => b.classList.toggle('on', b.dataset.m === m));
+        $('#inv', s.el).hidden = m !== 'inv';
+        $('#quick', s.el).hidden = m !== 'quick';
+        syncStart();
+      };
+      const syncStart = () => {
+        const r = $('input[name=lid]:checked', s.el);
+        const l = r && listings.find((x) => x.id === Number(r.value));
+        if (mode === 'inv' && l) s.el.querySelector('[name=start]').value = centsToInput(l.startBid);
+      };
+      const setDur = (d) => { dur = d; $$('#dur button', s.el).forEach((b) => b.classList.toggle('on', Number(b.dataset.d) === d)); };
+      $$('#mode button', s.el).forEach((b) => { b.onclick = () => setMode(b.dataset.m); });
+      $$('#dur button', s.el).forEach((b) => { b.onclick = () => setDur(Number(b.dataset.d)); });
+      $$('input[name=lid]', s.el).forEach((r) => { r.onchange = syncStart; });
+      setMode(mode);
+      setDur(30);
+      $('#af', s.el).onsubmit = async (e) => {
+        e.preventDefault();
+        const f = e.target;
+        const startBid = toCents(f.start.value || '1');
+        try {
+          let listingId;
+          if (mode === 'quick') {
+            const l = await api('POST', '/api/listings', { title: f.title.value, category: show.category, price: startBid, startBid, allowBuyNow: false, quantity: 1 });
+            listingId = l.id;
+          } else {
+            const r = $('input[name=lid]:checked', s.el);
+            if (!r) return toast('Elige un artículo', 'err');
+            listingId = Number(r.value);
+          }
+          const a = await api('POST', `/api/shows/${showId}/auctions`, { listingId, startBid, duration: dur, suddenDeath: f.sd.checked });
+          auction = a; offset = a.serverNow - Date.now(); renderAuction(true);
+          s.close();
+        } catch (err) { fail(err); }
+      };
+    }
+
+    async function giveawaySheet() {
+      const d = await api('GET', `/api/shows/${showId}`);
+      const avail = d.listings.filter((l) => l.status === 'available');
+      const s = sheet(`<h3>Nuevo sorteo</h3><form class="stack" id="gf">
+        <label class="f">Premio<input class="in" name="title" maxlength="80" placeholder="Ej. Sobre misterioso"></label>
+        <label class="f">Descontar del inventario (opcional)<select class="in" name="lid"><option value="">— Ninguno —</option>${avail.map((l) => `<option value="${l.id}">${esc(l.title)}</option>`).join('')}</select></label>
+        <p class="small muted">Para participar, los espectadores siguen tu tienda. El ganador recibe un pedido de $0 (solo paga envío, combinado con sus compras del show).</p>
+        <button class="btn gold block">${I.gift}Lanzar sorteo</button></form>`);
+      $('#gf', s.el).onsubmit = async (e) => {
+        e.preventDefault();
+        const lid = e.target.lid.value;
+        const title = e.target.title.value.trim() || (lid ? avail.find((l) => String(l.id) === lid).title : '');
+        try { upsertGiveaway(await api('POST', `/api/shows/${showId}/giveaways`, { title, listingId: lid ? Number(lid) : undefined })); s.close(); } catch (err) { fail(err); }
+      };
+    }
+
+    // ── Video en vivo (WebRTC, malla anfitrión → espectadores) ──
+    const ICE = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] };
+    const peers = new Map();
+    let localStream = null;
+    let hostCid = null;
+    const showVideo = (on) => { vid.hidden = !on; $('#b-sound').hidden = !on || isOwner; };
+    async function startCamera() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return toast('Tu navegador no permite usar la cámara (requiere HTTPS)', 'err');
+      try {
+        localStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 720 }, height: { ideal: 1280 } }, audio: true });
+      } catch (e) { return toast(`No se pudo abrir la cámara: ${e.message}`, 'err'); }
+      vid.srcObject = localStream;
+      vid.muted = true;
+      showVideo(true);
+      rtSend({ type: 'rtc', broadcast: true, signal: { kind: 'host-ready' } });
+      renderTools();
+    }
+    function stopCamera() {
+      if (!localStream) return;
+      localStream.getTracks().forEach((t) => t.stop());
+      localStream = null;
+      peers.forEach((pc) => pc.close());
+      peers.clear();
+      vid.srcObject = null;
+      showVideo(false);
+      rtSend({ type: 'rtc', broadcast: true, signal: { kind: 'host-stop' } });
+      renderTools();
+    }
+    async function hostOffer(cid) {
+      if (peers.has(cid)) peers.get(cid).close();
+      const pc = new RTCPeerConnection(ICE);
+      peers.set(cid, pc);
+      localStream.getTracks().forEach((t) => pc.addTrack(t, localStream));
+      pc.onicecandidate = (e) => { if (e.candidate) rtSend({ type: 'rtc', to: cid, signal: { kind: 'ice', candidate: e.candidate } }); };
+      await pc.setLocalDescription(await pc.createOffer());
+      rtSend({ type: 'rtc', to: cid, signal: { kind: 'offer', sdp: pc.localDescription } });
+    }
+    async function viewerAnswer(from, sdp) {
+      if (peers.has('host')) peers.get('host').close();
+      const pc = new RTCPeerConnection(ICE);
+      peers.set('host', pc);
+      hostCid = from;
+      pc.ontrack = (e) => { vid.srcObject = e.streams[0]; showVideo(true); vid.play().catch(() => {}); };
+      pc.onicecandidate = (e) => { if (e.candidate) rtSend({ type: 'rtc', to: from, signal: { kind: 'ice', candidate: e.candidate } }); };
+      pc.onconnectionstatechange = () => { if (['failed', 'closed'].includes(pc.connectionState)) showVideo(false); };
+      await pc.setRemoteDescription(sdp);
+      await pc.setLocalDescription(await pc.createAnswer());
+      rtSend({ type: 'rtc', to: from, signal: { kind: 'answer', sdp: pc.localDescription } });
+    }
+    async function onRtc(msg) {
+      const s = msg.signal || {};
+      try {
+        if (isOwner) {
+          if (s.kind === 'want' && localStream) await hostOffer(msg.from);
+          else if (s.kind === 'answer' && peers.has(msg.from)) await peers.get(msg.from).setRemoteDescription(s.sdp);
+          else if (s.kind === 'ice' && peers.has(msg.from)) await peers.get(msg.from).addIceCandidate(s.candidate);
+        } else if (msg.fromHost) {
+          if (s.kind === 'host-ready') rtSend({ type: 'rtc', signal: { kind: 'want' } });
+          else if (s.kind === 'offer') await viewerAnswer(msg.from, s.sdp);
+          else if (s.kind === 'ice' && peers.has('host')) await peers.get('host').addIceCandidate(s.candidate);
+          else if (s.kind === 'host-stop') { if (peers.has('host')) peers.get('host').close(); peers.delete('host'); vid.srcObject = null; showVideo(false); }
+        }
+      } catch (e) { console.warn('WebRTC', e); }
+    }
+    $('#b-sound').onclick = () => {
+      vid.muted = !vid.muted;
+      $('#b-sound .c').innerHTML = vid.muted ? I.mute : I.sound;
+      vid.play().catch(() => {});
+    };
+
+    // Eventos en tiempo real
+    offs.push(rtOn((msg) => {
+      switch (msg.type) {
+        case '_open':
+          if (!isOwner && show.status === 'live') rtSend({ type: 'rtc', signal: { kind: 'want' } });
+          if (isOwner && localStream) rtSend({ type: 'rtc', broadcast: true, signal: { kind: 'host-ready' } });
+          break;
+        case 'viewers': if (msg.showId === showId) { show.viewers = msg.count; setViewers(msg.count); } break;
+        case 'chat': addChat(msg.message); break;
+        case 'auction': {
+          const changedLeader = !auction || auction.id !== msg.auction.id || (auction.leader && auction.leader.id) !== (msg.auction.leader && msg.auction.leader.id);
+          auction = msg.auction;
+          offset = auction.serverNow - Date.now();
+          renderAuction(changedLeader);
+          if (auction.status === 'sold' && state.me && auction.leader.id === state.me.id) {
+            const t = document.createElement('div');
+            t.className = 'toast-bid';
+            t.textContent = '🏆 ¡Ganaste! Revisa tus pedidos';
+            $('.stage').append(t);
+            setTimeout(() => t.remove(), 2600);
+            refreshMe();
+          }
+          break;
+        }
+        case 'outbid':
+          if (msg.showId === showId) {
+            const t = document.createElement('div');
+            t.className = 'toast-bid';
+            t.textContent = `Te superaron · ${money(msg.amount)}`;
+            $('.stage').append(t);
+            setTimeout(() => t.remove(), 2600);
+            if (navigator.vibrate) navigator.vibrate([40, 40, 40]);
+          }
+          break;
+        case 'giveaway': upsertGiveaway(msg.giveaway); break;
+        case 'show': show = { ...show, ...msg.show }; afterStatus(); break;
+        case 'rtc': onRtc(msg); break;
+        case 'rtc-peer-left':
+          if (isOwner && peers.has(msg.cid)) { peers.get(msg.cid).close(); peers.delete(msg.cid); }
+          if (!isOwner && msg.cid === hostCid) { showVideo(false); }
+          break;
+        default:
+      }
+    }));
+    rtJoin(showId);
+    if (!isOwner && show.status === 'live') rtSend({ type: 'rtc', signal: { kind: 'want' } });
+
+    renderAuction();
+    renderGiveaways();
+    afterStatus();
+
+    return () => {
+      timers.forEach(clearInterval);
+      offs.forEach((f) => f());
+      if (localStream) stopCamera();
+      peers.forEach((pc) => pc.close());
+      rtLeave();
+      document.body.classList.remove('immersive');
+    };
+  }
+
+  /** Flujo de compra directa (con cantidad). */
+  function buyFlow(l, showId) {
+    if (!requireLogin()) return;
+    const s = sheet(`<h3>Comprar ahora</h3>
+      <div class="item"><div class="thumb">${thumb(l.image)}</div><div class="grow"><div class="t">${esc(l.title)}</div><div class="small muted">${esc(l.condition)}</div><b>${money(l.price)}</b></div></div>
+      <form class="stack" id="bf" style="margin-top:14px">
+        ${l.quantity > 1 ? `<label class="f">Cantidad<input class="in" type="number" name="q" min="1" max="${l.quantity}" value="1"></label>` : '<input type="hidden" name="q" value="1">'}
+        <p class="small muted">Se agrega a tus pedidos por pagar. Puedes juntar varias compras del mismo show y pagar un solo envío.</p>
+        <button class="btn primary block">Confirmar compra</button></form>`);
+    $('#bf', s.el).onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        await api('POST', `/api/listings/${l.id}/buy`, { quantity: Number(e.target.q.value), showId });
+        s.close();
+        await refreshMe();
+        const t = toast('🛒 ¡Listo! Toca aquí para pagar', 'ok', 5000);
+        t.style.cursor = 'pointer';
+        t.onclick = () => go('#/pedidos');
+      } catch (err) { fail(err); }
+    };
+  }
+
+  async function pageListing({ params }) {
+    const d = await api('GET', `/api/listings/${params[0]}`);
+    const l = d.listing;
+    const mine = state.me && state.me.id === d.seller.id;
+    view.innerHTML = `${pageHead('Artículo')}
+      <div class="section"><div class="photo-pick" style="cursor:default;aspect-ratio:1">${l.image ? `<img src="${esc(l.image)}" alt="">` : I.photo}</div>
+      <h2 style="margin:16px 0 4px;display:block">${esc(l.title)}</h2>
+      <div style="font-size:26px;font-weight:900">${money(l.price)}</div>
+      <div class="row small muted" style="margin:6px 0 14px"><span class="pill">${esc(l.condition)}</span><span>${esc(l.category)}</span><span>· ${l.quantity} disponible${l.quantity === 1 ? '' : 's'}</span></div>
+      ${d.liveShow ? `<a class="item" href="#/show/${d.liveShow.id}" style="border:1px solid var(--live)"><span class="pill live">EN VIVO</span><div class="grow ellipsis">${esc(d.liveShow.title)}</div>${I.chev}</a>` : ''}
+      ${l.description ? `<p style="white-space:pre-wrap">${esc(l.description)}</p>` : ''}
+      <a class="item" href="#/u/${esc(d.seller.username)}" style="margin:14px 0">${avatar(d.seller, 'md')}<div class="grow"><div class="t">${esc(d.seller.displayName)}</div><div class="small muted">@${esc(d.seller.username)} · ${d.sellerStats.rating ? `★ ${d.sellerStats.rating} · ` : ''}${d.sellerStats.sales} ventas</div></div>${I.chev}</a>
+      <div class="meta">${I.box}<span>Envío nacional ${money(d.shippingCost)}</span></div>
+      ${d.pickupLocation ? `<div class="meta">${I.home}<span>Entrega en persona: ${esc(d.pickupLocation)}</span></div>` : ''}
+      <div style="height:16px"></div>
+      ${mine ? `<a class="btn ghost block" href="#/tienda/publicar/${l.id}">Editar publicación</a>`
+        : l.status === 'available' && l.allowBuyNow ? '<button class="btn primary block" id="buy">Comprar ahora</button>' : '<button class="btn block" disabled>No disponible</button>'}
+      </div>`;
+    bindBack();
+    const b = $('#buy');
+    if (b) b.onclick = () => buyFlow(l, d.liveShow && d.liveShow.id);
+  }
+
+  async function pageProfile({ params }) {
+    const d = await api('GET', `/api/users/${encodeURIComponent(params[0])}`);
+    const u = d.user;
+    const mine = state.me && state.me.id === u.id;
+    view.innerHTML = `${pageHead(`@${u.username}`)}
+      <div class="store-head">${avatar(u, 'lg')}<h2>${esc(u.displayName)}</h2><div class="muted">@${esc(u.username)}</div>
+        ${u.bio ? `<p>${esc(u.bio)}</p>` : ''}
+        <div class="profile-stats"><div><b>${d.stats.followers}</b><span class="small muted">Seguidores</span></div><div><b>${d.stats.sales}</b><span class="small muted">Ventas</span></div><div><b>${d.stats.rating ? `★ ${d.stats.rating}` : '—'}</b><span class="small muted">${d.stats.reviews} reseñas</span></div></div>
+        ${d.pickupLocation ? `<div class="meta" style="justify-content:center">${I.home}<span>Entrega en ${esc(d.pickupLocation)}</span></div>` : ''}
+        <div class="btns" style="margin-top:12px">${mine ? '<a class="btn ghost" href="#/cuenta">Editar perfil</a><a class="btn primary" href="#/tienda">Mi tienda</a>'
+          : `<button class="btn ${d.isFollowing ? 'ghost' : 'primary'}" id="fol">${d.isFollowing ? 'Siguiendo' : 'Seguir'}</button><a class="btn ghost" href="#/mensajes/${u.id}">Mensaje</a>`}</div>
+      </div>
+      <div class="section"><h2>Transmisiones</h2></div>
+      ${d.shows.length ? `<div class="grid">${d.shows.map(showCard).join('')}</div>` : `<div class="section">${empty('Sin transmisiones próximas', I.cal)}</div>`}
+      <div class="section"><h2>Tienda</h2></div>
+      ${d.listings.length ? `<div class="pgrid">${d.listings.map(productCard).join('')}</div>` : `<div class="section">${empty('Sin artículos a la venta')}</div>`}
+      ${d.reviews.length ? `<div class="section"><h2>Reseñas</h2><div class="list">${d.reviews.map((r) => `<div class="item"><div class="grow"><div class="stars">${'★'.repeat(r.rating)}${'☆'.repeat(5 - r.rating)}</div>${r.comment ? `<div>${esc(r.comment)}</div>` : ''}<div class="small muted">@${esc(r.username)} · ${ago(r.createdAt)}</div></div></div>`).join('')}</div></div>` : ''}`;
+    bindBack();
+    const f = $('#fol');
+    if (f) f.onclick = async () => {
+      if (!requireLogin()) return;
+      const on = f.textContent !== 'Siguiendo';
+      try { await api(on ? 'POST' : 'DELETE', `/api/users/${u.id}/follow`); f.textContent = on ? 'Siguiendo' : 'Seguir'; f.className = `btn ${on ? 'ghost' : 'primary'}`; } catch (e) { fail(e); }
+    };
+  }
+
+  // ─────────── Pedidos (comprador) ───────────
+  let ordersTab = 'pay';
+  async function pageOrders() {
+    if (!requireLogin()) return;
+    const orders = await api('GET', '/api/orders');
+    const groups = {
+      pay: orders.filter((o) => o.status === 'pending_payment'),
+      active: orders.filter((o) => ['paid', 'shipped'].includes(o.status)),
+      done: orders.filter((o) => o.status === 'delivered'),
+      cancelled: orders.filter((o) => o.status === 'cancelled'),
+    };
+    const labels = { pay: 'Por pagar', active: 'En proceso', done: 'Entregados', cancelled: 'Cancelados' };
+    view.innerHTML = `<div class="pagehead"><h1 style="padding-left:6px">Mis pedidos</h1></div>
+      <div class="chips">${Object.keys(labels).map((k) => `<button class="chip ${k === ordersTab ? 'on' : ''}" data-t="${k}">${labels[k]}${groups[k].length ? ` · ${groups[k].length}` : ''}</button>`).join('')}</div>
+      <div class="section" id="ol"></div>`;
+    $$('.chips .chip').forEach((b) => { b.onclick = () => { ordersTab = b.dataset.t; pageOrders(); }; });
+    const list = groups[ordersTab];
+    const el = $('#ol');
+    if (!list.length) { el.innerHTML = empty(ordersTab === 'pay' ? 'No tienes pagos pendientes' : 'Nada por aquí'); return; }
+    if (ordersTab === 'pay') {
+      // Agrupar por vendedor + transmisión para el envío combinado
+      const byGroup = new Map();
+      list.forEach((o) => { const k = `${o.seller.id}:${o.showId || 'o' + o.id}`; if (!byGroup.has(k)) byGroup.set(k, []); byGroup.get(k).push(o); });
+      el.innerHTML = `<div class="stack">${[...byGroup.values()].map((g) => `<div class="group">
+          <div class="group-h">${avatar(g[0].seller, 'sm')}<span class="grow ellipsis">@${esc(g[0].seller.username)}${g[0].showTitle ? ` · ${esc(g[0].showTitle)}` : ''}</span></div>
+          ${g.map((o) => orderRow(o, true)).join('')}</div>`).join('')}</div>
+        <div style="height:12px"></div><button class="btn primary block" id="paysel">Pagar seleccionados</button>`;
+      const sync = () => {
+        const sel = list.filter((o) => $(`[data-sel="${o.id}"]`).checked);
+        const sub = sel.reduce((t, o) => t + o.subtotal, 0);
+        $('#paysel').textContent = sel.length ? `Pagar ${sel.length} · ${money(sub)} + envío` : 'Selecciona pedidos';
+        $('#paysel').disabled = !sel.length;
+      };
+      $$('[data-sel]').forEach((c) => { c.onchange = sync; });
+      sync();
+      $('#paysel').onclick = () => checkout(list.filter((o) => $(`[data-sel="${o.id}"]`).checked));
+    } else {
+      el.innerHTML = `<div class="stack">${list.map((o) => orderRow(o)).join('')}</div>`;
+    }
+    bindOrderActions(el, pageOrders);
+  }
+
+  function orderRow(o, selectable = false) {
+    const [label, kind] = STATUS[o.status];
+    const me = state.me;
+    const asBuyer = me && o.buyer.id === me.id;
+    const other = asBuyer ? o.seller : o.buyer;
+    const actions = [];
+    if (asBuyer) {
+      if (o.status === 'pending_payment') actions.push(`<button class="btn ghost sm" data-act="cancel" data-id="${o.id}">Cancelar</button>`);
+      if (o.status === 'shipped' || (o.status === 'paid' && o.fulfillment === 'pickup')) actions.push(`<button class="btn primary sm" data-act="deliver" data-id="${o.id}">Ya lo recibí</button>`);
+      if (o.status === 'delivered' && !o.review) actions.push(`<button class="btn gold sm" data-act="review" data-id="${o.id}">Calificar</button>`);
+    }
+    actions.push(`<a class="btn ghost sm" href="#/mensajes/${other.id}">Mensaje</a>`);
+    const shipLine = o.status === 'pending_payment'
+      ? (o.shippingCovered ? 'Envío ya cubierto en este show' : `Envío ${money(o.shippingRate)} (combinado por show)`)
+      : o.fulfillment === 'pickup' ? `Entrega en persona: ${o.pickupLocation}` : `Envío ${money(o.shippingCost)}`;
+    return `<div class="order"><div class="top">
+        ${selectable ? `<input type="checkbox" class="check" data-sel="${o.id}" checked style="margin-top:20px">` : ''}
+        <div class="thumb" style="width:60px;height:60px;border-radius:10px;overflow:hidden;background:var(--card-2);flex-shrink:0;display:grid;place-items:center">${thumb(o.image)}</div>
+        <div class="grow"><div class="t" style="font-weight:600">${esc(o.title)}${o.quantity > 1 ? ` ×${o.quantity}` : ''}</div>
+          <div class="small muted">#${o.id} · ${SOURCE[o.source]} · ${asBuyer ? '@' + esc(o.seller.username) : 'Comprador @' + esc(o.buyer.username)} · ${ago(o.createdAt)}</div>
+          <div class="small muted">${esc(shipLine)}</div>
+          ${o.tracking ? `<div class="small">📦 ${esc(o.carrier)} · <b>${esc(o.tracking)}</b></div>` : ''}
+          ${o.review ? `<div class="stars small">${'★'.repeat(o.review.rating)}</div>` : ''}
+        </div>
+        <div style="text-align:right"><b>${o.source === 'giveaway' ? 'Gratis' : money(o.subtotal)}</b><br><span class="pill ${kind}">${label}</span></div>
+      </div><div class="actions">${actions.join('')}</div></div>`;
+  }
+
+  function bindOrderActions(root, reload) {
+    $$('[data-act]', root).forEach((b) => {
+      b.onclick = async () => {
+        const id = b.dataset.id;
+        try {
+          if (b.dataset.act === 'cancel') {
+            if (!(await confirmSheet('¿Cancelar pedido?', 'El artículo regresa al inventario del vendedor.', 'Cancelar pedido', 'live'))) return;
+            await api('POST', `/api/orders/${id}/cancel`);
+          } else if (b.dataset.act === 'deliver') {
+            if (!(await confirmSheet('¿Confirmas que lo recibiste?', 'Esto libera el pago al vendedor.', 'Sí, lo recibí'))) return;
+            await api('POST', `/api/orders/${id}/deliver`);
+            toast('¡Gracias! Califica tu compra ⭐', 'ok');
+          } else if (b.dataset.act === 'review') {
+            return reviewSheet(id, reload);
+          }
+          await refreshMe();
+          reload();
+        } catch (e) { fail(e); }
+      };
+    });
+  }
+
+  function reviewSheet(id, reload) {
+    let rating = 5;
+    const s = sheet(`<h3>Califica tu compra</h3><form class="stack" id="rf"><div class="star-pick">${[1, 2, 3, 4, 5].map((n) => `<button type="button" data-n="${n}">★</button>`).join('')}</div>
+      <textarea class="in" name="c" maxlength="400" placeholder="¿Cómo fue tu experiencia? (opcional)"></textarea><button class="btn primary block">Enviar reseña</button></form>`);
+    const paint = () => $$('.star-pick button', s.el).forEach((b) => b.classList.toggle('on', Number(b.dataset.n) <= rating));
+    $$('.star-pick button', s.el).forEach((b) => { b.onclick = () => { rating = Number(b.dataset.n); paint(); }; });
+    paint();
+    $('#rf', s.el).onsubmit = async (e) => {
+      e.preventDefault();
+      try { await api('POST', `/api/orders/${id}/review`, { rating, comment: e.target.c.value }); s.close(); toast('¡Gracias por tu reseña!', 'ok'); reload(); } catch (err) { fail(err); }
+    };
+  }
+
+  function addressFields(a = {}) {
+    a = a || {};
+    return `<label class="f">Nombre de quien recibe<input class="in" name="name" value="${esc(a.name)}" autocomplete="name"></label>
+      <label class="f">Calle y número<input class="in" name="street" value="${esc(a.street)}" autocomplete="street-address"></label>
+      <div class="two"><label class="f">Colonia<input class="in" name="neighborhood" value="${esc(a.neighborhood)}"></label><label class="f">C.P.<input class="in" name="zip" value="${esc(a.zip)}" inputmode="numeric" autocomplete="postal-code"></label></div>
+      <div class="two"><label class="f">Ciudad<input class="in" name="city" value="${esc(a.city)}" autocomplete="address-level2"></label><label class="f">Estado<input class="in" name="state" value="${esc(a.state)}" autocomplete="address-level1"></label></div>
+      <label class="f">Teléfono<input class="in" name="phone" value="${esc(a.phone)}" inputmode="tel" autocomplete="tel"></label>`;
+  }
+  const readAddress = (f) => ({ name: f.name.value, street: f.street.value, neighborhood: f.neighborhood.value, zip: f.zip.value, city: f.city.value, state: f.state.value, phone: f.phone.value });
+
+  function checkout(sel) {
+    const pickupOk = sel.every((o) => o.pickupLocation);
+    let mode = 'ship';
+    const subtotal = sel.reduce((t, o) => t + o.subtotal, 0);
+    const shipEstimate = () => {
+      if (mode === 'pickup') return 0;
+      const seen = new Set();
+      let t = 0;
+      sel.forEach((o) => { const k = `${o.seller.id}:${o.showId || 'o' + o.id}`; if (!seen.has(k) && !o.shippingCovered) { seen.add(k); t += o.shippingRate; } else seen.add(k); });
+      return t;
+    };
+    const s = sheet(`<h3>Pagar ${sel.length} pedido${sel.length > 1 ? 's' : ''}</h3>
+      <div class="seg" id="fm"><button data-m="ship">Envío a domicilio</button>${pickupOk ? '<button data-m="pickup">Entrega en persona</button>' : ''}</div>
+      <form class="stack" id="pf" style="margin-top:14px">
+        <div id="addr" class="stack">${addressFields(state.me.address)}</div>
+        <div id="pick" class="small muted" hidden>Recoge en: ${esc([...new Set(sel.map((o) => o.pickupLocation))].join(' / '))}</div>
+        <div class="stat"><div class="row"><span class="grow muted">Artículos</span><b>${money(subtotal)}</b></div>
+          <div class="row"><span class="grow muted">Envío (combinado)</span><b id="shp"></b></div>
+          <div class="row" style="margin-top:8px;font-size:18px"><span class="grow">Total</span><b id="tot"></b></div></div>
+        <p class="small muted">🔒 Pago de demostración: no se realiza ningún cargo real. Configura un proveedor de pagos para producción.</p>
+        <button class="btn primary block" id="payb">Pagar</button>
+      </form>`);
+    const paint = () => {
+      $$('#fm button', s.el).forEach((b) => b.classList.toggle('on', b.dataset.m === mode));
+      $('#addr', s.el).hidden = mode !== 'ship';
+      $('#pick', s.el).hidden = mode !== 'pickup';
+      const sh = shipEstimate();
+      $('#shp', s.el).textContent = sh ? money(sh) : 'Gratis';
+      $('#tot', s.el).textContent = money(subtotal + sh);
+      $('#payb', s.el).textContent = `Pagar ${money(subtotal + sh)}`;
+    };
+    $$('#fm button', s.el).forEach((b) => { b.onclick = () => { mode = b.dataset.m; paint(); }; });
+    paint();
+    $('#pf', s.el).onsubmit = async (e) => {
+      e.preventDefault();
+      const btn = $('#payb', s.el);
+      btn.disabled = true;
+      try {
+        const r = await api('POST', '/api/orders/pay', { orderIds: sel.map((o) => o.id), fulfillment: mode, address: mode === 'ship' ? readAddress(e.target) : undefined });
+        s.close();
+        toast(`✅ Pago aprobado · ${money(r.total)} · Ref. ${r.paymentRef}`, 'ok', 5000);
+        await refreshMe();
+        ordersTab = 'active';
+        pageOrders();
+      } catch (err) { fail(err); btn.disabled = false; }
+    };
+  }
+
+  // ─────────── Mi tienda (vendedor) ───────────
+  async function pageShop() {
+    if (!requireLogin()) return;
+    const d = await api('GET', '/api/seller/dashboard');
+    const rate = (d.commissionRate * 100).toLocaleString('es-MX', { maximumFractionDigits: 1 });
+    view.innerHTML = `<div class="pagehead"><h1 style="padding-left:6px">Mi tienda</h1>
+        <button class="icon-btn" id="share" aria-label="Compartir">${I.share}</button><a class="icon-btn" href="#/cuenta" aria-label="Ajustes">${I.gear}</a></div>
+      <div class="store-head">${avatar(d.user, 'lg')}<h2>${esc(d.user.username)}</h2><a class="muted" href="#/u/${esc(d.user.username)}">Ver perfil ›</a></div>
+      <div class="kpis">
+        <a class="kpi" href="#/tienda/ventas">${I.box}<div class="l">Mis ventas ›</div><div class="v">${d.toShip}</div><div class="s">Por preparar</div></a>
+        <a class="kpi" href="#/tienda/listados">${I.list}<div class="l">Listados ›</div><div class="v">${d.listings}</div><div class="s">Disponibles</div></a>
+        <a class="kpi" href="#/tienda/ganancias">${I.wallet}<div class="l">Ganancias ›</div><div class="v">${money(d.earnings.available)}</div><div class="s">Saldo disponible</div></a>
+      </div>
+      <div class="section" style="padding-top:0"><h2>Próximamente <a href="#/tienda/evento">+ Programar</a></h2>
+        ${d.upcoming.length ? `<div class="list">${d.upcoming.map((s) => `<div class="item"><div class="thumb">${s.cover ? `<img src="${esc(s.cover)}" alt="">` : catStyle(s.category)[2]}</div>
+          <div class="grow"><div class="t ellipsis">${esc(s.title)}</div><div class="small muted">${s.status === 'live' ? '<span class="pill live">EN VIVO</span>' : esc(fmtDate(s.scheduledAt))}</div></div>
+          ${s.status === 'live' ? `<a class="btn live sm" href="#/show/${s.id}">Entrar</a>` : `<a class="btn ghost sm" href="#/tienda/evento/${s.id}">Editar</a><a class="btn primary sm" href="#/show/${s.id}">Abrir</a>`}</div>`).join('')}</div>`
+          : `<div class="empty">${I.cal}<div>No tienes eventos próximos</div></div>`}
+      </div>
+      <div class="commission"><div><b style="font-size:17px;color:var(--text)">Comisión de venta</b><div class="small muted">Sin mensualidades · no se cobra sobre el envío</div></div><b>${rate}%</b></div>
+      <div class="section" style="padding-top:0"><div class="btns"><a class="btn primary" href="#/tienda/evento">${I.cal}Programa un evento</a><a class="btn ghost" href="#/tienda/publicar">${I.plus}Nueva publicación</a></div>
+        <div style="height:10px"></div><button class="btn live block" id="golive">🔴 Transmitir ahora</button></div>
+      ${d.awaitingPayment ? `<div class="section"><a class="item" href="#/tienda/ventas"><span class="pill warn">${d.awaitingPayment}</span><div class="grow">Pedidos esperando pago del comprador</div>${I.chev}</a></div>` : ''}
+      <div class="section"><h2>Historial de transmisiones</h2>
+        ${d.pastShows.length ? `<div class="list">${d.pastShows.map((s) => `<a class="item" href="#/show/${s.id}"><div class="grow"><div class="t ellipsis">${esc(s.title)}</div><div class="small muted">${esc(fmtDate(s.endedAt || s.scheduledAt))} · ${s.sold} vendidos</div></div><b>${money(s.revenue)}</b></a>`).join('')}</div>` : empty('Aún no has transmitido', I.live)}
+      </div>`;
+    $('#share').onclick = async () => {
+      const url = `${location.origin}/#/u/${d.user.username}`;
+      try { if (navigator.share) await navigator.share({ title: d.user.displayName, url }); else { await navigator.clipboard.writeText(url); toast('Enlace de tu tienda copiado'); } } catch { /* cancelado */ }
+    };
+    $('#golive').onclick = () => quickLive();
+  }
+
+  function quickLive() {
+    const cats = state.config.categories;
+    const s = sheet(`<h3>Transmitir ahora</h3><form class="stack" id="ql">
+      <label class="f">Título<input class="in" name="title" maxlength="80" placeholder="Ej. Abriendo sobres + subastas desde $1"></label>
+      <label class="f">Categoría<select class="in" name="category">${cats.map((c) => `<option>${esc(c)}</option>`).join('')}</select></label>
+      <button class="btn live block">🔴 Empezar</button></form>`);
+    $('#ql', s.el).onsubmit = async (e) => {
+      e.preventDefault();
+      try { const show = await api('POST', '/api/shows', { title: e.target.title.value, category: e.target.category.value, goLive: true }); s.close(); go(`#/show/${show.id}`); } catch (err) { fail(err); }
+    };
+  }
+
+  let salesTab = 'paid';
+  async function pageSales() {
+    if (!requireLogin()) return;
+    const labels = { paid: 'Por preparar', pending_payment: 'Esperando pago', shipped: 'Enviados', delivered: 'Entregados', cancelled: 'Cancelados' };
+    view.innerHTML = `${pageHead('Mis ventas')}<div class="chips">${Object.entries(labels).map(([k, l]) => `<button class="chip ${k === salesTab ? 'on' : ''}" data-t="${k}">${l}</button>`).join('')}</div><div class="section" id="sl"><div class="spinner"></div></div>`;
+    bindBack();
+    $$('.chips .chip').forEach((b) => { b.onclick = () => { salesTab = b.dataset.t; pageSales(); }; });
+    const orders = await api('GET', `/api/seller/orders?status=${salesTab}`);
+    const el = $('#sl');
+    if (!orders.length) { el.innerHTML = empty(salesTab === 'paid' ? '¡Todo enviado! No hay pedidos por preparar' : 'Nada por aquí'); return; }
+    if (salesTab === 'paid') {
+      // Paquetes: mismo comprador + misma transmisión + mismo método
+      const packs = new Map();
+      orders.forEach((o) => { const k = `${o.buyer.id}:${o.showId || 'o' + o.id}:${o.fulfillment}`; if (!packs.has(k)) packs.set(k, []); packs.get(k).push(o); });
+      el.innerHTML = `<p class="small muted" style="margin-top:0">Agrupados por paquete: mismo comprador y misma transmisión.</p><div class="stack">${[...packs.values()].map((g, i) => {
+        const a = g[0].address;
+        return `<div class="group"><div class="group-h">${avatar(g[0].buyer, 'sm')}<span class="grow">@${esc(g[0].buyer.username)} · ${g.length} artículo${g.length > 1 ? 's' : ''}</span><span class="pill ${g[0].fulfillment === 'pickup' ? 'warn' : 'acc'}">${g[0].fulfillment === 'pickup' ? 'En persona' : 'Envío'}</span></div>
+          ${g.map((o) => `<div class="row small"><span class="grow ellipsis">#${o.id} ${esc(o.title)}${o.quantity > 1 ? ` ×${o.quantity}` : ''}</span><b>${o.source === 'giveaway' ? 'Sorteo' : money(o.subtotal)}</b><button class="btn ghost sm" data-cancel="${o.id}">Reembolsar</button></div>`).join('')}
+          ${a ? `<div class="addr"><b style="color:var(--text)">${esc(a.name)}</b><br>${esc(a.street)}${a.neighborhood ? `, ${esc(a.neighborhood)}` : ''}<br>${esc(a.city)}, ${esc(a.state)} · C.P. ${esc(a.zip)}<br>Tel. ${esc(a.phone)}</div>` : ''}
+          ${g[0].fulfillment === 'pickup' ? `<button class="btn primary block" data-pickup="${i}">Marcar entregado en persona</button>` : `<button class="btn primary block" data-ship="${i}">${I.box}Marcar enviado</button>`}
+        </div>`;
+      }).join('')}</div>`;
+      const packList = [...packs.values()];
+      $$('[data-ship]', el).forEach((b) => { b.onclick = () => shipSheet(packList[Number(b.dataset.ship)]); });
+      $$('[data-pickup]', el).forEach((b) => { b.onclick = async () => {
+        try { for (const o of packList[Number(b.dataset.pickup)]) await api('POST', `/api/orders/${o.id}/deliver`); toast('Entregado ✅', 'ok'); refreshMe(); pageSales(); } catch (e) { fail(e); }
+      }; });
+      $$('[data-cancel]', el).forEach((b) => { b.onclick = async () => {
+        if (!(await confirmSheet('¿Reembolsar pedido?', 'Se cancela el pedido, se reembolsa al comprador y el artículo regresa a tu inventario.', 'Reembolsar', 'live'))) return;
+        try { await api('POST', `/api/orders/${b.dataset.cancel}/cancel`); refreshMe(); pageSales(); } catch (e) { fail(e); }
+      }; });
+    } else {
+      el.innerHTML = `<div class="stack">${orders.map((o) => `${orderRow(o)}${o.status === 'pending_payment' ? '' : `<div class="small muted" style="margin:-4px 4px 4px">Neto para ti: <b>${money(o.sellerNet)}</b> (comisión ${money(o.commission)})</div>`}`).join('')}</div>`;
+      bindOrderActions(el, pageSales);
+    }
+  }
+
+  function shipSheet(pack) {
+    const s = sheet(`<h3>Datos de envío</h3><form class="stack" id="sf">
+      <label class="f">Paquetería<select class="in" name="carrier">${['Estafeta', 'DHL', 'FedEx', 'Correos de México', 'Paquetexpress', 'J&T', '99 Minutos', 'Otra'].map((c) => `<option>${c}</option>`).join('')}</select></label>
+      <label class="f">Número de guía<input class="in" name="tracking" maxlength="60" required></label>
+      <p class="small muted">Se aplicará a ${pack.length} pedido${pack.length > 1 ? 's' : ''} del paquete y se notificará al comprador.</p>
+      <button class="btn primary block">Confirmar envío</button></form>`);
+    $('#sf', s.el).onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        for (const o of pack) await api('POST', `/api/orders/${o.id}/ship`, { carrier: e.target.carrier.value, tracking: e.target.tracking.value });
+        s.close(); toast('📦 Enviado', 'ok'); refreshMe(); pageSales();
+      } catch (err) { fail(err); }
+    };
+  }
+
+  let listingsTab = 'available';
+  async function pageMyListings() {
+    if (!requireLogin()) return;
+    const labels = { available: 'Disponibles', in_auction: 'En subasta', sold: 'Agotados', archived: 'Archivados' };
+    const items = await api('GET', `/api/listings?mine=1&status=${listingsTab}`);
+    view.innerHTML = `${pageHead('Listados', `<a class="btn primary sm" href="#/tienda/publicar">${I.plus}Nueva</a>`)}
+      <div class="chips">${Object.entries(labels).map(([k, l]) => `<button class="chip ${k === listingsTab ? 'on' : ''}" data-t="${k}">${l}</button>`).join('')}</div>
+      <div class="section">${items.length ? `<div class="list">${items.map((l) => `<div class="item"><a class="thumb" href="#/p/${l.id}">${thumb(l.image)}</a>
+        <div class="grow"><div class="t ellipsis">${esc(l.title)}</div><div class="small muted">${l.allowBuyNow ? money(l.price) : 'Solo subasta'} · inicia ${money(l.startBid)} · ${l.quantity} disp.</div></div>
+        ${l.status !== 'in_auction' ? `<a class="btn ghost sm" href="#/tienda/publicar/${l.id}">Editar</a>` : '<span class="pill live">EN SUBASTA</span>'}
+        ${l.status === 'available' ? `<button class="btn ghost sm" data-arch="${l.id}" aria-label="Archivar">${I.close}</button>` : ''}</div>`).join('')}</div>`
+        : empty('Sin publicaciones en esta lista', I.list)}</div>`;
+    bindBack();
+    $$('.chips .chip').forEach((b) => { b.onclick = () => { listingsTab = b.dataset.t; pageMyListings(); }; });
+    $$('[data-arch]').forEach((b) => { b.onclick = async () => {
+      if (!(await confirmSheet('¿Archivar publicación?', 'Dejará de mostrarse en tu tienda.', 'Archivar'))) return;
+      try { await api('DELETE', `/api/listings/${b.dataset.arch}`); pageMyListings(); } catch (e) { fail(e); }
+    }; });
+  }
+
+  async function pageListingForm({ params }) {
+    if (!requireLogin()) return;
+    const id = params[0];
+    const l = id ? (await api('GET', `/api/listings/${id}`)).listing : null;
+    let image = l ? l.image : null;
+    const { categories, conditions } = state.config;
+    view.innerHTML = `${pageHead(l ? 'Editar publicación' : 'Nueva publicación')}
+      <form class="section stack" id="lf">
+        <div class="photo-pick" id="pic">${image ? `<img src="${esc(image)}" alt="">` : `<div class="center">${I.photo}<div>Agregar foto</div></div>`}</div>
+        <label class="f">Título<input class="in" name="title" maxlength="90" value="${esc(l && l.title)}" placeholder="Ej. Charizard ex 199/165 PSA 10"></label>
+        <label class="f">Descripción<textarea class="in" name="description" maxlength="2000" placeholder="Estado, edición, detalles…">${esc(l && l.description)}</textarea></label>
+        <div class="two"><label class="f">Categoría<select class="in" name="category">${categories.map((c) => `<option ${l && l.category === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
+        <label class="f">Condición<select class="in" name="condition">${conditions.map((c) => `<option ${l && l.condition === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label></div>
+        <div class="two"><label class="f">Precio comprar ahora<div class="money-in"><input class="in" name="price" inputmode="decimal" value="${esc(l ? centsToInput(l.price) : '')}" placeholder="0"></div></label>
+        <label class="f">Puja inicial (en vivo)<div class="money-in"><input class="in" name="startBid" inputmode="decimal" value="${esc(l ? centsToInput(l.startBid) : '')}" placeholder="1"></div></label></div>
+        <label class="f">Cantidad<input class="in" type="number" name="quantity" min="${l ? 0 : 1}" max="10000" value="${l ? l.quantity : 1}"></label>
+        <label class="switch"><span><b>Permitir comprar ahora</b><br><span class="small muted">Si lo desactivas, solo se vende por subasta en vivo</span></span><input type="checkbox" name="allowBuyNow" ${!l || l.allowBuyNow ? 'checked' : ''}></label>
+        <div class="small muted" id="fee"></div>
+        <button class="btn primary block">${l ? 'Guardar cambios' : 'Publicar'}</button>
+      </form>`;
+    bindBack();
+    const f = $('#lf');
+    const fee = () => {
+      const p = toCents(f.price.value);
+      $('#fee').textContent = Number.isFinite(p) && p > 0 ? `Recibes ${money(p - Math.round(p * state.config.commissionRate))} por pieza (comisión ${money(Math.round(p * state.config.commissionRate))}) + el envío que cobres.` : '';
+    };
+    f.price.oninput = fee;
+    fee();
+    $('#pic').onclick = async () => { const url = await pickImage(); if (url) { image = url; $('#pic').innerHTML = `<img src="${esc(url)}" alt="">`; } };
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const price = toCents(f.price.value);
+      const startBid = f.startBid.value ? toCents(f.startBid.value) : Math.max(100, Math.round(price * 0.1) || 100);
+      const body = { title: f.title.value, description: f.description.value, category: f.category.value, condition: f.condition.value,
+        price: Number.isFinite(price) && price > 0 ? price : startBid, startBid, quantity: Number(f.quantity.value), allowBuyNow: f.allowBuyNow.checked, image };
+      try {
+        await api(l ? 'PATCH' : 'POST', l ? `/api/listings/${l.id}` : '/api/listings', body);
+        toast(l ? 'Cambios guardados' : '¡Publicado!', 'ok');
+        go('#/tienda/listados');
+      } catch (err) { fail(err); }
+    };
+  }
+
+  async function pageShowForm({ params }) {
+    if (!requireLogin()) return;
+    const id = params[0];
+    const s = id ? (await api('GET', `/api/shows/${id}`)).show : null;
+    const me = state.me;
+    let cover = s ? s.cover : null;
+    const when = new Date(s ? s.scheduledAt : Date.now() + 60 * 60 * 1000);
+    when.setSeconds(0, 0);
+    const local = new Date(when.getTime() - when.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    view.innerHTML = `${pageHead(s ? 'Editar evento' : 'Programa un evento')}
+      <form class="section stack" id="sf">
+        <div class="two" style="grid-template-columns:120px 1fr;align-items:start">
+          <div class="photo-pick tall" id="pic">${cover ? `<img src="${esc(cover)}" alt="">` : `<div class="center small">${I.photo}<div>Portada</div></div>`}</div>
+          <div class="stack"><label class="f">Título<input class="in" name="title" maxlength="80" value="${esc(s && s.title)}" placeholder="Ej. Sorteo + subastas desde $1"></label>
+          <label class="f">Categoría<select class="in" name="category">${state.config.categories.map((c) => `<option ${s && s.category === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label></div>
+        </div>
+        <label class="f">Fecha y hora<input class="in" type="datetime-local" name="when" value="${local}"></label>
+        <label class="f">Descripción<textarea class="in" name="description" maxlength="600" placeholder="¿Qué vas a vender? ¿Habrá sorteos?">${esc(s && s.description)}</textarea></label>
+        <div class="two"><label class="f">Costo de envío<div class="money-in"><input class="in" name="ship" inputmode="decimal" value="${esc(centsToInput(s ? s.shippingCost : me.shippingCost))}"></div></label>
+        <label class="f">Nota de envío<input class="in" name="note" maxlength="60" value="${esc(s ? s.shippingNote : 'Envío nacional')}"></label></div>
+        <label class="f">Entrega en persona (opcional)<input class="in" name="pickup" maxlength="120" value="${esc(s ? s.pickupLocation : me.pickupLocation)}" placeholder="Ej. Ciudad de México, Metro Insurgentes"></label>
+        <p class="small muted">El envío se cobra una sola vez por comprador en cada transmisión, sin importar cuántos artículos gane.</p>
+        <button class="btn primary block" name="sched">${s ? 'Guardar cambios' : 'Programar'}</button>
+        ${s ? '' : '<button type="button" class="btn live block" id="now">🔴 Transmitir ahora</button>'}
+      </form>`;
+    bindBack();
+    const f = $('#sf');
+    $('#pic').onclick = async () => { const url = await pickImage(1080); if (url) { cover = url; $('#pic').innerHTML = `<img src="${esc(url)}" alt="">`; } };
+    const body = (goLive) => ({ title: f.title.value, category: f.category.value, description: f.description.value, cover,
+      scheduledAt: goLive ? Date.now() : new Date(f.when.value).getTime(), shippingCost: toCents(f.ship.value || '0'), shippingNote: f.note.value, pickupLocation: f.pickup.value, goLive });
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        const r = s ? await api('PATCH', `/api/shows/${s.id}`, body(false)) : await api('POST', '/api/shows', body(false));
+        toast(s ? 'Evento actualizado' : '📅 Evento programado. Avisamos a tus seguidores.', 'ok');
+        go(s ? `#/show/${r.id}` : '#/tienda');
+      } catch (err) { fail(err); }
+    };
+    const now = $('#now');
+    if (now) now.onclick = async () => {
+      try { const r = await api('POST', '/api/shows', body(true)); go(`#/show/${r.id}`); } catch (err) { fail(err); }
+    };
+  }
+
+  async function pageEarnings() {
+    if (!requireLogin()) return;
+    const e = await api('GET', '/api/seller/earnings');
+    view.innerHTML = `${pageHead('Ganancias')}
+      <div class="section"><div class="statgrid">
+        <div class="stat hero"><div class="muted">Saldo disponible</div><div class="v">${money(e.available)}</div><div class="small muted">Listo para retirar</div></div>
+        <div class="stat"><div class="small muted">Por liberar</div><div class="v">${money(e.pending)}</div><div class="small muted">Pedidos pagados en tránsito</div></div>
+        <div class="stat"><div class="small muted">Ventas brutas</div><div class="v">${money(e.gross)}</div></div>
+        <div class="stat"><div class="small muted">Comisión (${(e.commissionRate * 100).toLocaleString('es-MX', { maximumFractionDigits: 1 })}%)</div><div class="v">${money(e.commission)}</div></div>
+        <div class="stat"><div class="small muted">Retirado</div><div class="v">${money(e.withdrawn)}</div></div>
+      </div>
+      <p class="small muted">El saldo se libera cuando el comprador confirma que recibió su pedido, o automáticamente 7 días después de marcarlo como enviado. Las entregas en persona se liberan al marcarlas como entregadas.</p>
+      <h2>Retirar a tu cuenta</h2>
+      <form class="stack" id="wf"><label class="f">Monto<div class="money-in"><input class="in" name="amount" inputmode="decimal" value="${esc(centsToInput(e.available))}"></div></label>
+        <label class="f">Cuenta CLABE (18 dígitos)<input class="in" name="account" inputmode="numeric" maxlength="22" placeholder="000000000000000000"></label>
+        <button class="btn primary block" ${e.available < 100 ? 'disabled' : ''}>Solicitar retiro</button></form>
+      <h2>Historial de retiros</h2>
+      ${e.withdrawals.length ? `<div class="list">${e.withdrawals.map((w) => `<div class="item"><div class="grow"><b>${money(w.amount)}</b><div class="small muted">${esc(w.account)} · ${ago(w.createdAt)}</div></div><span class="pill ${w.status === 'paid' ? 'ok' : 'warn'}">${w.status === 'paid' ? 'Pagado' : 'En proceso'}</span></div>`).join('')}</div>` : empty('Sin retiros todavía', I.wallet)}
+      </div>`;
+    bindBack();
+    $('#wf').onsubmit = async (ev) => {
+      ev.preventDefault();
+      try { await api('POST', '/api/seller/withdraw', { amount: toCents(ev.target.amount.value), account: ev.target.account.value }); toast('Retiro solicitado ✅', 'ok'); pageEarnings(); } catch (err) { fail(err); }
+    };
+  }
+
+  // ─────────── Notificaciones y mensajes ───────────
+  async function pageNotifications() {
+    if (!requireLogin()) return;
+    const list = await api('GET', '/api/notifications');
+    view.innerHTML = `${pageHead('Notificaciones')}${list.length ? list.map((n) => `<a class="notif ${n.isRead ? '' : 'unread'}" href="${esc(n.link || '#/')}">${n.isRead ? '<span style="width:8px"></span>' : '<i class="d"></i>'}<div class="grow"><div>${esc(n.body)}</div><div class="small muted">${ago(n.createdAt)}</div></div></a>`).join('') : `<div class="section">${empty('Sin notificaciones', I.bell)}</div>`}`;
+    bindBack();
+    if (list.some((n) => !n.isRead)) { await api('POST', '/api/notifications/read'); state.me.counts.notifications = 0; updateBadges(); }
+  }
+
+  async function pageInbox() {
+    if (!requireLogin()) return;
+    const list = await api('GET', '/api/messages');
+    view.innerHTML = `${pageHead('Mensajes')}${list.length ? list.map((c) => `<a class="conv" href="#/mensajes/${c.user.id}">${avatar(c.user, 'md')}<div class="grow"><div class="row"><b class="grow ellipsis">${esc(c.user.username)}</b><span class="small muted">${ago(c.last.createdAt)}</span></div><div class="small ${c.unread ? '' : 'muted'} ellipsis">${c.last.mine ? 'Tú: ' : ''}${esc(c.last.body)}</div></div>${c.unread ? `<span class="pill live">${c.unread}</span>` : ''}</a>`).join('') : `<div class="section">${empty('Aún no tienes conversaciones', I.chat)}</div>`}`;
+    bindBack();
+  }
+
+  async function pageThread({ params }) {
+    if (!requireLogin()) return;
+    const otherId = Number(params[0]);
+    const t = await api('GET', `/api/messages/${otherId}`);
+    await refreshMe();
+    document.body.classList.add('immersive');
+    view.innerHTML = `${pageHead(`@${t.user.username}`, `<a class="icon-btn" href="#/u/${esc(t.user.username)}">${avatar(t.user)}</a>`)}<div class="bubbles" id="bb"></div>
+      <form class="composer" id="cf"><input class="in" name="body" maxlength="1000" placeholder="Escribe un mensaje…" autocomplete="off"><button class="btn primary">Enviar</button></form>`;
+    bindBack();
+    const bb = $('#bb');
+    const add = (m) => { const d = document.createElement('div'); d.className = `bubble ${m.mine ? 'mine' : ''}`; d.textContent = m.body; bb.append(d); window.scrollTo(0, document.body.scrollHeight); };
+    t.messages.forEach(add);
+    if (!t.messages.length) bb.innerHTML = `<p class="center muted small">Escribe a @${esc(t.user.username)} sobre un pedido, envío o artículo.</p>`;
+    $('#cf').onsubmit = async (e) => {
+      e.preventDefault();
+      const body = e.target.body.value.trim();
+      if (!body) return;
+      e.target.body.value = '';
+      try { add(await api('POST', `/api/messages/${otherId}`, { body })); } catch (err) { fail(err); e.target.body.value = body; }
+    };
+    const off = rtOn((m) => { if (m.type === 'dm' && m.from.id === otherId) { add(m.message); api('GET', `/api/messages/${otherId}`).catch(() => {}); } });
+    return () => { off(); document.body.classList.remove('immersive'); };
+  }
+
+  // ─────────── Cuenta ───────────
+  async function pageAuth({ query }) {
+    if (state.me) { go(query.get('next') || '#/'); return; }
+    let mode = 'login';
+    view.innerHTML = `<div class="hero-auth"><img src="/icon.svg" alt=""><h1>Remate Live</h1><p class="muted">Subastas en vivo, sorteos y la comisión más baja para vendedores.</p></div>
+      <div class="section"><div class="seg" id="am"><button data-m="login">Entrar</button><button data-m="register">Crear cuenta</button></div>
+      <form class="stack" id="af" style="margin-top:16px">
+        <label class="f">Usuario<input class="in" name="username" autocomplete="username" autocapitalize="none" maxlength="24" required></label>
+        <label class="f" id="dn">Nombre visible<input class="in" name="displayName" maxlength="40"></label>
+        <label class="f">Contraseña<input class="in" type="password" name="password" autocomplete="current-password" minlength="8" required></label>
+        <div class="err" id="ae"></div>
+        <button class="btn primary block" id="ab"></button></form></div>`;
+    const paint = () => {
+      $$('#am button').forEach((b) => b.classList.toggle('on', b.dataset.m === mode));
+      $('#dn').hidden = mode !== 'register';
+      $('#ab').textContent = mode === 'login' ? 'Entrar' : 'Crear cuenta';
+      $('#af').password.autocomplete = mode === 'login' ? 'current-password' : 'new-password';
+    };
+    $$('#am button').forEach((b) => { b.onclick = () => { mode = b.dataset.m; paint(); }; });
+    paint();
+    $('#af').onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      $('#ae').textContent = '';
+      try {
+        await api('POST', `/api/auth/${mode}`, { username: f.username.value, password: f.password.value, displayName: f.displayName.value });
+        await refreshMe();
+        rtReconnect();
+        toast(`¡Hola, ${state.me.displayName}!`, 'ok');
+        go(query.get('next') || '#/');
+      } catch (err) { $('#ae').textContent = err.message; }
+    };
+  }
+
+  async function pageAccount() {
+    if (!requireLogin()) return;
+    const me = await refreshMe();
+    let av = me.avatar;
+    view.innerHTML = `<div class="pagehead"><h1 style="padding-left:6px">Cuenta</h1><a class="btn ghost sm" href="#/u/${esc(me.username)}">Ver perfil</a></div>
+      <form class="section stack" id="pf">
+        <div class="row"><button type="button" id="avb" style="background:none;border:0;padding:0;cursor:pointer">${avatar({ ...me, avatar: av }, 'lg')}</button>
+          <div class="grow"><b>@${esc(me.username)}</b><div class="small muted">Toca tu foto para cambiarla</div></div></div>
+        <label class="f">Nombre visible<input class="in" name="displayName" maxlength="40" value="${esc(me.displayName)}"></label>
+        <label class="f">Bio<textarea class="in" name="bio" maxlength="300" placeholder="Cuéntale a tus compradores qué vendes">${esc(me.bio)}</textarea></label>
+        <h2 style="margin:8px 0 0">Dirección de envío</h2>
+        ${addressFields(me.address)}
+        <h2 style="margin:8px 0 0">Como vendedor</h2>
+        <div class="two"><label class="f">Envío por defecto<div class="money-in"><input class="in" name="ship" inputmode="decimal" value="${esc(centsToInput(me.shippingCost))}"></div></label>
+        <label class="f">Entrega en persona<input class="in" name="pickup" maxlength="120" value="${esc(me.pickupLocation)}" placeholder="Opcional"></label></div>
+        <button class="btn primary block">Guardar</button>
+      </form>
+      <div class="section"><div class="list">
+        <a class="item" href="#/notificaciones">${I.bell}<span class="grow">Notificaciones</span>${I.chev}</a>
+        <a class="item" href="#/mensajes">${I.chat}<span class="grow">Mensajes</span>${I.chev}</a>
+        <button class="item" id="lo" style="border:0;cursor:pointer;color:#ff8090;text-align:left">${I.close}<span class="grow">Cerrar sesión</span></button>
+      </div></div>`;
+    $('#avb').onclick = async () => { const url = await pickImage(512); if (url) { av = url; $('#avb').innerHTML = avatar({ ...me, avatar: av }, 'lg'); } };
+    $('#pf').onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const addr = readAddress(f);
+      const hasAddr = Object.values(addr).some((v) => v.trim());
+      try {
+        state.me = await api('PATCH', '/api/me', { displayName: f.displayName.value, bio: f.bio.value, avatar: av, shippingCost: toCents(f.ship.value || '0'), pickupLocation: f.pickup.value, address: hasAddr ? addr : null });
+        toast('Guardado ✅', 'ok');
+      } catch (err) { fail(err); }
+    };
+    $('#lo').onclick = async () => {
+      await api('POST', '/api/auth/logout');
+      state.me = null;
+      updateBadges();
+      rtReconnect();
+      go('#/');
+    };
+  }
+
+  // ───────────────────────── Router ─────────────────────────
+  const ROUTES = [
+    [/^\/$/, pageHome, 'home'],
+    [/^\/explorar$/, pageExplore, 'explore'],
+    [/^\/c\/(.+)$/, pageCategory, 'explore'],
+    [/^\/buscar$/, pageSearch, 'explore'],
+    [/^\/show\/(\d+)$/, pageShow, ''],
+    [/^\/p\/(\d+)$/, pageListing, ''],
+    [/^\/u\/([^/]+)$/, pageProfile, ''],
+    [/^\/pedidos$/, pageOrders, 'orders'],
+    [/^\/tienda$/, pageShop, 'shop'],
+    [/^\/tienda\/ventas$/, pageSales, 'shop'],
+    [/^\/tienda\/listados$/, pageMyListings, 'shop'],
+    [/^\/tienda\/publicar(?:\/(\d+))?$/, pageListingForm, 'shop'],
+    [/^\/tienda\/evento(?:\/(\d+))?$/, pageShowForm, 'shop'],
+    [/^\/tienda\/ganancias$/, pageEarnings, 'shop'],
+    [/^\/notificaciones$/, pageNotifications, ''],
+    [/^\/mensajes$/, pageInbox, ''],
+    [/^\/mensajes\/(\d+)$/, pageThread, ''],
+    [/^\/entrar$/, pageAuth, 'account'],
+    [/^\/cuenta$/, pageAccount, 'account'],
+  ];
+  let cleanup = null;
+  let navId = 0;
+  async function router() {
+    const id = ++navId;
+    if (cleanup) { try { cleanup(); } catch (e) { console.error(e); } cleanup = null; }
+    closeSheets();
+    document.body.classList.remove('immersive');
+    const raw = (location.hash || '#/').slice(1);
+    const [path, qs] = raw.split('?');
+    const match = ROUTES.find(([re]) => re.test(path));
+    const [re, page, tab] = match || ROUTES[0];
+    const m = re.exec(match ? path : '/');
+    $$('#tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tab));
+    view.innerHTML = '<div class="spinner"></div>';
+    window.scrollTo(0, 0);
+    updateBadges();
+    try {
+      const params = m.slice(1).map((x) => (x === undefined ? undefined : decodeURIComponent(x)));
+      const c = await page({ params, query: new URLSearchParams(qs || '') });
+      if (id !== navId) { if (typeof c === 'function') c(); return; }
+      cleanup = typeof c === 'function' ? c : null;
+    } catch (e) {
+      if (id !== navId) return;
+      console.error(e);
+      view.innerHTML = `${pageHead('Ups')}<div class="section">${empty(e.message || 'Algo salió mal')}<a class="btn primary block" href="#/">Ir al inicio</a></div>`;
+      bindBack();
+    }
+  }
+
+  async function boot() {
+    try { state.config = await api('GET', '/api/config'); } catch { /* usa valores por defecto */ }
+    await refreshMe();
+    rtConnect();
+    window.addEventListener('hashchange', router);
+    router();
+    setInterval(() => { if (state.me) refreshMe(); }, 60000);
+  }
+  boot();
+})();

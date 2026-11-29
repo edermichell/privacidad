@@ -1,0 +1,238 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const { DatabaseSync } = require('node:sqlite');
+
+const SCHEMA = `
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY,
+  username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  display_name TEXT NOT NULL,
+  password_hash TEXT NOT NULL,
+  avatar TEXT,
+  avatar_color TEXT NOT NULL DEFAULT '#7c5cff',
+  bio TEXT NOT NULL DEFAULT '',
+  address TEXT,                       -- JSON con la dirección de envío por defecto
+  shipping_cost INTEGER NOT NULL DEFAULT 9900, -- centavos, envío nacional por defecto del vendedor
+  pickup_location TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS follows (
+  follower_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  seller_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (follower_id, seller_id)
+);
+
+CREATE TABLE IF NOT EXISTS shows (
+  id INTEGER PRIMARY KEY,
+  seller_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL,
+  cover TEXT,
+  status TEXT NOT NULL DEFAULT 'scheduled', -- scheduled | live | ended
+  scheduled_at INTEGER NOT NULL,
+  started_at INTEGER,
+  ended_at INTEGER,
+  shipping_cost INTEGER NOT NULL DEFAULT 9900,
+  shipping_note TEXT NOT NULL DEFAULT 'Envío nacional',
+  pickup_location TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS shows_status ON shows(status, scheduled_at);
+
+CREATE TABLE IF NOT EXISTS show_reminders (
+  show_id INTEGER NOT NULL REFERENCES shows(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  PRIMARY KEY (show_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS listings (
+  id INTEGER PRIMARY KEY,
+  seller_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL,
+  condition TEXT NOT NULL DEFAULT 'Nuevo',
+  image TEXT,
+  price INTEGER NOT NULL,             -- precio de "Comprar ahora" (centavos)
+  start_bid INTEGER NOT NULL,         -- puja inicial sugerida para subasta
+  allow_buy_now INTEGER NOT NULL DEFAULT 1,
+  quantity INTEGER NOT NULL DEFAULT 1,
+  status TEXT NOT NULL DEFAULT 'available', -- available | in_auction | sold | archived
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS listings_seller ON listings(seller_id, status);
+
+CREATE TABLE IF NOT EXISTS auctions (
+  id INTEGER PRIMARY KEY,
+  show_id INTEGER NOT NULL REFERENCES shows(id) ON DELETE CASCADE,
+  listing_id INTEGER NOT NULL REFERENCES listings(id),
+  seller_id INTEGER NOT NULL REFERENCES users(id),
+  start_bid INTEGER NOT NULL,
+  current_bid INTEGER,
+  leader_id INTEGER REFERENCES users(id),
+  bid_count INTEGER NOT NULL DEFAULT 0,
+  sudden_death INTEGER NOT NULL DEFAULT 0,
+  duration INTEGER NOT NULL,
+  ends_at INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'running', -- running | sold | unsold
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS auctions_show ON auctions(show_id, status);
+
+CREATE TABLE IF NOT EXISTS bids (
+  id INTEGER PRIMARY KEY,
+  auction_id INTEGER NOT NULL REFERENCES auctions(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  amount INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS giveaways (
+  id INTEGER PRIMARY KEY,
+  show_id INTEGER NOT NULL REFERENCES shows(id) ON DELETE CASCADE,
+  seller_id INTEGER NOT NULL REFERENCES users(id),
+  title TEXT NOT NULL,
+  listing_id INTEGER REFERENCES listings(id),
+  status TEXT NOT NULL DEFAULT 'open', -- open | drawn | cancelled
+  winner_id INTEGER REFERENCES users(id),
+  created_at INTEGER NOT NULL,
+  drawn_at INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS giveaway_entries (
+  giveaway_id INTEGER NOT NULL REFERENCES giveaways(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  PRIMARY KEY (giveaway_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS orders (
+  id INTEGER PRIMARY KEY,
+  buyer_id INTEGER NOT NULL REFERENCES users(id),
+  seller_id INTEGER NOT NULL REFERENCES users(id),
+  show_id INTEGER REFERENCES shows(id),
+  listing_id INTEGER REFERENCES listings(id),
+  title TEXT NOT NULL,
+  image TEXT,
+  source TEXT NOT NULL,                -- auction | buy_now | giveaway
+  price INTEGER NOT NULL,
+  quantity INTEGER NOT NULL DEFAULT 1,
+  shipping_cost INTEGER NOT NULL DEFAULT 0,
+  commission INTEGER NOT NULL,
+  seller_net INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending_payment', -- pending_payment | paid | shipped | delivered | cancelled
+  fulfillment TEXT,                    -- ship | pickup
+  address TEXT,
+  carrier TEXT,
+  tracking TEXT,
+  payment_ref TEXT,
+  created_at INTEGER NOT NULL,
+  paid_at INTEGER,
+  shipped_at INTEGER,
+  delivered_at INTEGER,
+  cancelled_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS orders_buyer ON orders(buyer_id, status);
+CREATE INDEX IF NOT EXISTS orders_seller ON orders(seller_id, status);
+
+CREATE TABLE IF NOT EXISTS reviews (
+  order_id INTEGER PRIMARY KEY REFERENCES orders(id),
+  seller_id INTEGER NOT NULL REFERENCES users(id),
+  buyer_id INTEGER NOT NULL REFERENCES users(id),
+  rating INTEGER NOT NULL,
+  comment TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS withdrawals (
+  id INTEGER PRIMARY KEY,
+  seller_id INTEGER NOT NULL REFERENCES users(id),
+  amount INTEGER NOT NULL,
+  account TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'requested', -- requested | paid
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS chat_messages (
+  id INTEGER PRIMARY KEY,
+  show_id INTEGER NOT NULL REFERENCES shows(id) ON DELETE CASCADE,
+  user_id INTEGER REFERENCES users(id),
+  kind TEXT NOT NULL DEFAULT 'chat',   -- chat | system
+  body TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS chat_show ON chat_messages(show_id, id);
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  body TEXT NOT NULL,
+  link TEXT NOT NULL DEFAULT '',
+  is_read INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS notifications_user ON notifications(user_id, id);
+
+CREATE TABLE IF NOT EXISTS messages (
+  id INTEGER PRIMARY KEY,
+  from_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  to_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  body TEXT NOT NULL,
+  is_read INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS messages_pair ON messages(from_id, to_id, id);
+`;
+
+function open(file) {
+  if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
+  const raw = new DatabaseSync(file);
+  raw.exec(SCHEMA);
+  const cache = new Map();
+  const stmt = (sql) => {
+    let s = cache.get(sql);
+    if (!s) { s = raw.prepare(sql); cache.set(sql, s); }
+    return s;
+  };
+  const clean = (params) => params.map((p) => (p === undefined ? null : typeof p === 'boolean' ? Number(p) : p));
+  let depth = 0;
+  const db = {
+    raw,
+    get: (sql, ...p) => stmt(sql).get(...clean(p)),
+    all: (sql, ...p) => stmt(sql).all(...clean(p)),
+    run: (sql, ...p) => stmt(sql).run(...clean(p)),
+    insert: (sql, ...p) => Number(stmt(sql).run(...clean(p)).lastInsertRowid),
+    /** Ejecuta fn dentro de una transacción (anidable). */
+    tx(fn) {
+      if (depth > 0) return fn();
+      depth++;
+      raw.exec('BEGIN IMMEDIATE');
+      try {
+        const out = fn();
+        raw.exec('COMMIT');
+        return out;
+      } catch (e) {
+        raw.exec('ROLLBACK');
+        throw e;
+      } finally {
+        depth--;
+      }
+    },
+    close: () => raw.close(),
+  };
+  return db;
+}
+
+module.exports = { open };
