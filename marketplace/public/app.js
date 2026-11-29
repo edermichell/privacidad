@@ -1167,6 +1167,11 @@
       <div style="height:16px"></div>
       ${mine ? `<a class="btn ghost block" href="#/tienda/publicar/${l.id}">Editar publicación</a>`
         : l.status === 'available' && l.allowBuyNow ? '<button class="btn primary block" id="buy">Comprar ahora</button>' : '<button class="btn block" disabled>No disponible</button>'}
+      ${mine ? '' : `<div class="trust">
+        <div><span class="ic">🔒</span><b>Pago seguro</b>Con Stripe; nunca vemos tu tarjeta</div>
+        <div><span class="ic">🛡️</span><b>Compra protegida</b>El vendedor cobra cuando recibes</div>
+        <div><span class="ic">💬</span><b>Soporte real</b>Reporta un problema y pausamos el pago</div>
+      </div>`}
       </div>`;
     bindBack();
     const b = $('#buy');
@@ -1481,12 +1486,17 @@
         ${t.canStaff && t.order && t.order.hold ? `<div class="notice warn" style="margin-top:12px">Pedido #${t.order.id} retenido. <div class="btns" style="margin-top:8px"><button class="btn ghost sm" data-resolve="release">Liberar al vendedor</button><button class="btn live sm" data-resolve="refund">Reembolsar al comprador</button></div></div>` : ''}
         <div class="thread">${t.messages.map((m) => `<div class="msg ${m.isStaff ? 'staff' : ''} ${m.mine ? 'mine' : ''}"><div class="small"><b>${esc(m.author)}</b> · ${ago(m.createdAt)}</div><div class="body">${esc(m.body)}</div></div>`).join('')}</div>
         ${t.status === 'closed' ? `<div class="notice">Solicitud cerrada${t.resolution ? `: ${esc(t.resolution)}` : ''}.</div>`
-          : `<form class="stack" id="rf"><textarea class="in" name="body" maxlength="4000" placeholder="${t.canStaff && t.user.id !== state.me.id ? 'Responder como soporte…' : 'Escribe tu respuesta…'}" required></textarea>
+          : `<form class="stack" id="rf">${t.canStaff && t.user.id !== state.me.id ? `<div class="canned">${CANNED.map(([l], i) => `<button type="button" class="chip" data-canned="${i}">${esc(l)}</button>`).join('')}</div>` : ''}<textarea class="in" name="body" maxlength="4000" placeholder="${t.canStaff && t.user.id !== state.me.id ? 'Responder como soporte…' : 'Escribe tu respuesta…'}" required></textarea>
             <div class="btns"><button type="button" class="btn ghost" id="closet">${t.canStaff && t.user.id !== state.me.id ? 'Cerrar como resuelta' : 'Ya se resolvió'}</button><button class="btn primary">Enviar</button></div></form>`}
       </div>`;
     bindBack();
     const reload = () => pageTicket({ params });
     const f = $('#rf');
+    $$('[data-canned]').forEach((b) => { b.onclick = () => {
+      const ta = f.body;
+      ta.value = CANNED[Number(b.dataset.canned)][1].replace('{u}', t.user.username);
+      ta.focus();
+    }; });
     if (f) f.onsubmit = async (e) => { e.preventDefault(); try { await api('POST', `/api/support/tickets/${t.id}/reply`, { body: e.target.body.value }); reload(); } catch (err) { fail(err); } };
     const c = $('#closet');
     if (c) c.onclick = async () => { try { await api('POST', `/api/support/tickets/${t.id}/close`, {}); toast('Solicitud cerrada', 'ok'); reload(); } catch (err) { fail(err); } };
@@ -2318,7 +2328,22 @@
   }
 
   // ─────────── Administración ───────────
-  const ADMIN_TABS = [['resumen', 'Resumen'], ['soporte', 'Soporte'], ['retenidos', 'Retenidos'], ['usuarios', 'Usuarios'], ['reportes', 'Reportes'], ['bitacora', 'Bitácora']];
+  const ADMIN_TABS = [['resumen', 'Resumen'], ['seguridad', 'Seguridad'], ['soporte', 'Soporte'], ['retenidos', 'Retenidos'], ['usuarios', 'Usuarios'], ['reportes', 'Reportes'], ['bitacora', 'Bitácora']];
+  const SECURITY_ACTIONS = {
+    payout_bank_changed: ['🏦', 'Cambió su cuenta de depósito'], password_changed: ['🔑', 'Cambió su contraseña'],
+    '2fa_disabled': ['⚠️', 'Desactivó la verificación en dos pasos'], recovery_code_used: ['🆘', 'Usó un código de respaldo'],
+    payment_risk: ['🚨', 'Pago con riesgo de fraude'], payment_review: ['🧾', 'Pago con monto que no cuadra'],
+    stripe_account_linked: ['🔗', 'Vinculó una cuenta de Stripe'], account_unlocked: ['🔓', 'Desbloqueó una cuenta'], suspend: ['⛔', 'Suspendió una cuenta'],
+  };
+  // Respuestas rápidas de soporte: {u} se reemplaza por el usuario.
+  const CANNED = [
+    ['👋 Saludo', 'Hola @{u}, gracias por escribirnos. Ya estamos revisando tu caso y te respondemos en breve.'],
+    ['📦 Pedido retenido', 'Hola @{u}, pausamos el depósito al vendedor mientras revisamos tu pedido; tu dinero está protegido. ¿Nos compartes fotos del paquete y del artículo?'],
+    ['🚚 Rastreo', 'Hola @{u}, el vendedor ya registró la guía de envío. Puedes seguirla desde el detalle de tu pedido con el botón "Rastrear".'],
+    ['💸 Reembolso', 'Hola @{u}, ya procesamos tu reembolso. Según tu banco, se refleja en 5 a 10 días hábiles en el mismo método de pago.'],
+    ['🔐 Cuenta', 'Hola @{u}, por seguridad te recomendamos cambiar tu contraseña y activar la verificación en dos pasos en Mi cuenta → Seguridad.'],
+    ['✅ Cierre', 'Hola @{u}, damos por resuelto tu caso. Si necesitas algo más, abre una nueva solicitud. ¡Gracias por comprar en Remate Live!'],
+  ];
 
   function salesChart(days) {
     const max = Math.max(1, ...days.map((d) => d.amount));
@@ -2340,7 +2365,7 @@
     if (!requireLogin()) return;
     const tab = (query && query.get('tab')) || 'resumen';
     const o = await api('GET', '/api/admin/overview');
-    const badge = { soporte: o.openTickets, retenidos: o.heldOrders, reportes: o.openReports };
+    const badge = { soporte: o.openTickets, retenidos: o.heldOrders, reportes: o.openReports, seguridad: (o.lockedAccounts || 0) + (o.riskyPayments || 0) };
     view.innerHTML = `${pageHead('Administración')}
       <div class="chips">${ADMIN_TABS.map(([k, l]) => `<a class="chip ${k === tab ? 'on' : ''}" href="#/admin?tab=${k}">${l}${badge[k] ? ` · ${badge[k]}` : ''}</a>`).join('')}</div>
       <div class="section" id="adm"><div class="spinner"></div></div>`;
@@ -2359,9 +2384,30 @@
         </div>
         <div style="height:12px"></div>${salesChart(o.salesByDay)}
         ${o.paymentsInReview.length || o.disputed.length ? `<h2>⚠️ Pagos que requieren atención</h2><div class="list">${[...o.paymentsInReview.map((p) => ({ ...p, k: 'En revisión' })), ...o.disputed.map((p) => ({ ...p, k: 'Disputa' }))].map((p) => `<div class="item"><div class="grow"><b>Pago #${p.id} · ${money(p.amount)}</b><div class="small muted">${esc(p.paymentIntent || 'sin referencia')}</div></div><span class="pill bad">${p.k}</span></div>`).join('')}</div><p class="small muted">Resuélvelos en el panel de Stripe (reembolso o respuesta a la disputa).</p>` : '<p class="small muted">✅ Sin pagos en revisión ni disputas.</p>'}`;
+    } else if (tab === 'seguridad') {
+      const sec = await api('GET', '/api/admin/security');
+      const tf = sec.twoFactor;
+      el.innerHTML = `<div class="statgrid">
+          <div class="stat ${sec.failedLogins24h > 20 ? 'alert' : ''}"><div class="small muted">Intentos fallidos (24 h)</div><div class="v">${sec.failedLogins24h}</div><div class="small muted">contraseña y 2FA</div></div>
+          <div class="stat ${sec.lockedAccounts.length ? 'alert' : ''}"><div class="small muted">Cuentas bloqueadas</div><div class="v">${sec.lockedAccounts.length}</div><div class="small muted">solo para equipos desconocidos</div></div>
+          <div class="stat ${sec.riskyPayments.length ? 'alert' : ''}"><div class="small muted">Pagos riesgosos</div><div class="v">${sec.riskyPayments.length}</div><div class="small muted">según Stripe Radar</div></div>
+          <div class="stat"><div class="small muted">Vendedores con 2FA</div><div class="v">${tf.sellersPct}%</div><div class="meter"><i style="width:${Math.min(100, tf.sellersPct)}%"></i></div></div>
+        </div>
+        ${tf.adminsWithout.length ? `<div class="notice warn" style="margin-top:12px">🛡️ Administradores sin verificación en dos pasos: ${tf.adminsWithout.map((u) => `<b>@${esc(u)}</b>`).join(', ')}. Actívala en Mi cuenta → Seguridad: una cuenta de admin robada puede reembolsar y suspender.</div>` : '<p class="small muted" style="margin-top:12px">✅ Todos los administradores usan verificación en dos pasos.</p>'}
+        <h2>🔒 Cuentas bloqueadas</h2>
+        ${sec.lockedAccounts.length ? `<div class="list">${sec.lockedAccounts.map((u) => `<div class="item"><div class="grow"><a href="#/u/${esc(u.username)}"><b>@${esc(u.username)}</b></a><div class="small muted">${u.failedLogins} intentos fallidos · hasta ${esc(new Date(u.lockedUntil).toLocaleString('es-MX', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' }))}</div></div><button class="btn ghost sm" data-unlock="${u.id}">Desbloquear</button></div>`).join('')}</div>` : '<p class="small muted">Ninguna.</p>'}
+        <h2>🌐 IPs con más intentos fallidos (24 h)</h2>
+        ${sec.suspiciousIps.length ? `<div class="list">${sec.suspiciousIps.map((r) => `<div class="item"><div class="grow"><b class="mono">${esc(r.ip)}</b><div class="small muted">${r.attempts} intentos contra ${r.accounts} cuenta${r.accounts === 1 ? '' : 's'} · último ${ago(r.last)}</div></div>${r.accounts >= 3 || r.attempts >= 20 ? '<span class="pill bad">sospechosa</span>' : ''}</div>`).join('')}</div>` : '<p class="small muted">Sin intentos fallidos en las últimas 24 horas.</p>'}
+        <h2>🚨 Pagos con riesgo de fraude</h2>
+        ${sec.riskyPayments.length ? `<div class="list">${sec.riskyPayments.map((p) => `<div class="item"><div class="grow"><b>Pago #${p.id} · ${money(p.amount)}</b><div class="small muted">@${esc(p.buyer || '?')} · ${ago(p.createdAt)}${p.score != null ? ` · puntaje ${p.score}/100` : ''}</div></div><span class="pill bad">${p.level === 'highest' ? 'Muy alto' : 'Elevado'}</span></div>`).join('')}</div><p class="small muted">Sus pedidos quedan retenidos: revísalos en la pestaña <a href="#/admin?tab=retenidos">Retenidos</a> y, si es fraude, reembolsa.</p>` : '<p class="small muted">✅ Ningún pago marcado como riesgoso.</p>'}
+        <h2>📜 Cambios sensibles recientes</h2>
+        ${sec.sensitive.length ? `<div class="list">${sec.sensitive.map((a) => { const [ic, label] = SECURITY_ACTIONS[a.action] || ['•', a.action]; return `<div class="item small"><span class="sec-ic">${ic}</span><div class="grow"><b>${esc(label)}</b> ${a.username ? `@${esc(a.username)}` : ''}<div class="muted ellipsis">${esc(a.detail || '')}${a.ip ? ` · ${esc(a.ip)}` : ''}</div></div><span class="muted">${ago(a.createdAt)}</span></div>`; }).join('')}</div>` : '<p class="small muted">Sin cambios sensibles.</p>'}`;
+      $$('[data-unlock]', el).forEach((b) => { b.onclick = async () => { try { await api('POST', `/api/admin/users/${b.dataset.unlock}/unlock`); toast('Cuenta desbloqueada 🔓', 'ok'); reload(); } catch (e) { fail(e); } }; });
     } else if (tab === 'soporte') {
       const list = await api('GET', '/api/admin/tickets');
-      el.innerHTML = list.length ? `<div class="list">${list.map((t) => `<a class="item" href="#/soporte/${t.id}"><div class="grow"><div class="t ellipsis">${esc(t.subject)}</div><div class="small muted">#${t.id} · @${esc(t.user.username)} · ${esc(t.categoryLabel)}${t.order ? ` · pedido #${t.order.id}${t.order.hold ? ' (retenido)' : ''}` : ''} · ${ago(t.updatedAt)}</div></div><span class="pill ${TICKET_STATUS[t.status][1]}">${TICKET_STATUS[t.status][0]}</span></a>`).join('')}</div>` : empty('Sin solicitudes de soporte', I.help);
+      const waiting = list.filter((t) => t.status === 'open');
+      el.innerHTML = list.length ? `${waiting.length ? `<p class="small muted" style="margin-top:0">${waiting.length} esperando respuesta · ${waiting.filter((t) => t.priority === 'alta').length} urgentes. Las urgentes (pagos, pedidos retenidos o +24 h) van primero.</p>` : ''}
+        <div class="list">${list.map((t) => `<a class="item ${t.priority === 'alta' ? 'urgent' : ''}" href="#/soporte/${t.id}"><div class="grow"><div class="t ellipsis">${t.priority === 'alta' ? '<span class="pill bad">Urgente</span> ' : ''}${esc(t.subject)}</div><div class="small muted">#${t.id} · @${esc(t.user.username)} · ${esc(t.categoryLabel)}${t.order ? ` · pedido #${t.order.id}${t.order.hold ? ' (retenido)' : ''}` : ''} · ${t.status === 'open' ? `esperando ${ago(t.updatedAt).replace(/^hace /, '')}` : ago(t.updatedAt)}</div></div><span class="pill ${TICKET_STATUS[t.status][1]}">${TICKET_STATUS[t.status][0]}</span></a>`).join('')}</div>` : empty('Sin solicitudes de soporte', I.help);
     } else if (tab === 'retenidos') {
       const list = await api('GET', '/api/admin/held');
       el.innerHTML = list.length ? `<div class="stack">${list.map((x) => `<div class="order"><div class="top"><div class="grow"><a class="t" href="#/pedido/${x.id}"><b>#${x.id} ${esc(x.title)}</b></a>

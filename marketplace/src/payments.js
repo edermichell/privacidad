@@ -120,6 +120,15 @@ function createStripeProvider({
       }
     },
 
+    /** Evaluación antifraude de Stripe Radar del cargo de un pago: { level, score } o null. */
+    async chargeRisk(paymentIntent) {
+      const pi = await stripe.paymentIntents.retrieve(paymentIntent, { expand: ['latest_charge'] });
+      const ch = pi.latest_charge && typeof pi.latest_charge === 'object' ? pi.latest_charge : null;
+      const out = ch && ch.outcome;
+      if (!out) return null;
+      return { level: out.risk_level || null, score: Number.isInteger(out.risk_score) ? out.risk_score : null };
+    },
+
     async chargeForIntent(paymentIntent) {
       const pi = await stripe.paymentIntents.retrieve(paymentIntent);
       return typeof pi.latest_charge === 'object' && pi.latest_charge ? pi.latest_charge.id : pi.latest_charge;

@@ -4,11 +4,27 @@
 const crypto = require('node:crypto');
 const { WebSocketServer } = require('ws');
 
-function createHub({ resolveUser, showSeller }) {
+// Límites contra abuso: conexiones por IP y mensajes por segundo por conexión.
+const MAX_CONNS_PER_IP = 20;
+const MAX_MSGS_PER_SEC = 25;
+const HEARTBEAT_MS = 30_000;
+
+function createHub({ resolveUser, showSeller, maxConnsPerIp = MAX_CONNS_PER_IP, maxMsgsPerSec = MAX_MSGS_PER_SEC }) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
-  const conns = new Map(); // cid -> { ws, cid, userId, showId }
+  const conns = new Map(); // cid -> { ws, cid, userId, showId, ip }
   const rooms = new Map(); // showId -> Set<cid>
+  const perIp = new Map(); // ip -> número de conexiones abiertas
   let onViewers = () => {};
+
+  // Latido: cierra conexiones muertas (pestañas cerradas sin aviso, redes caídas).
+  const heartbeat = setInterval(() => {
+    for (const c of conns.values()) {
+      if (!c.alive) { c.ws.terminate(); continue; }
+      c.alive = false;
+      try { c.ws.ping(); } catch { /* ya cerrada */ }
+    }
+  }, HEARTBEAT_MS);
+  if (heartbeat.unref) heartbeat.unref();
 
   const send = (c, msg) => {
     if (c.ws.readyState === 1) c.ws.send(JSON.stringify(msg));
@@ -105,13 +121,33 @@ function createHub({ resolveUser, showSeller }) {
     }
   }
 
-  function handleUpgrade(req, socket, head) {
+  function handleUpgrade(req, socket, head, ip = 'unknown') {
+    if ((perIp.get(ip) || 0) >= maxConnsPerIp) {
+      socket.write('HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    perIp.set(ip, (perIp.get(ip) || 0) + 1);
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      const n = (perIp.get(ip) || 1) - 1;
+      if (n > 0) perIp.set(ip, n); else perIp.delete(ip);
+    };
+    socket.once('close', release);
     wss.handleUpgrade(req, socket, head, (ws) => {
       const user = resolveUser(req);
-      const c = { ws, cid: crypto.randomBytes(8).toString('hex'), userId: user ? user.id : null, showId: null };
+      const c = { ws, cid: crypto.randomBytes(8).toString('hex'), userId: user ? user.id : null, showId: null, ip, alive: true, win: 0, count: 0 };
       conns.set(c.cid, c);
       send(c, { type: 'hello', cid: c.cid, userId: c.userId });
+      ws.on('pong', () => { c.alive = true; });
       ws.on('message', (data) => {
+        // Límite de mensajes: quien inunda el canal se desconecta (código 1008 = violación de política).
+        const t = Date.now();
+        if (t - c.win >= 1000) { c.win = t; c.count = 0; }
+        if (++c.count > maxMsgsPerSec) { ws.close(1008, 'Demasiados mensajes'); return; }
+        c.alive = true;
         let msg;
         try { msg = JSON.parse(String(data)); } catch { return; }
         handle(c, msg);
@@ -119,6 +155,7 @@ function createHub({ resolveUser, showSeller }) {
       ws.on('close', () => {
         leave(c);
         conns.delete(c.cid);
+        release();
       });
       ws.on('error', () => {});
     });
@@ -130,7 +167,7 @@ function createHub({ resolveUser, showSeller }) {
     toUser,
     viewers,
     onViewersChange(fn) { onViewers = fn; },
-    close() { for (const c of conns.values()) c.ws.terminate(); wss.close(); },
+    close() { clearInterval(heartbeat); for (const c of conns.values()) c.ws.terminate(); wss.close(); },
   };
 }
 

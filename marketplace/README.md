@@ -67,7 +67,7 @@ Remate Live puede usar la misma cuenta que otra app (por ejemplo, una suscripci�
 
 ## Seguridad
 
-- **Cuentas:** contraseñas con scrypt; se rechazan contraseñas comunes o que contienen el usuario; **bloqueo progresivo** tras 5 intentos fallidos (15 min, 30, 60… hasta 24 h); respuesta en tiempo constante para no revelar qué usuarios existen; cambio de contraseña cierra las demás sesiones; lista de sesiones activas.
+- **Cuentas:** contraseñas con scrypt; se rechazan contraseñas comunes o que contienen el usuario; **bloqueo progresivo** tras 5 intentos fallidos (15 min, 30, 60… hasta 24 h) que **solo frena a equipos desconocidos**: el dueño sigue entrando desde las IPs donde ya inició sesión, así nadie puede dejarlo fuera a propósito; los códigos 2FA fallidos también cuentan; respuesta en tiempo constante para no revelar qué usuarios existen; cambio de contraseña cierra las demás sesiones; lista de sesiones activas.
 - **Verificación en dos pasos (TOTP):** compatible con Google/Microsoft Authenticator y Authy, con 8 códigos de respaldo de un solo uso y protección contra repetición. Se exige al iniciar sesión y para transferir saldo, abrir el panel de Stripe, cambiar la contraseña, desactivarla o eliminar la cuenta.
 - **Aviso de acceso nuevo:** notificación cuando alguien inicia sesión desde una IP que la cuenta no había usado, con atajo para cerrar todas las sesiones.
 - **Privacidad (LFPDPPP):** "Descargar mis datos" (JSON) y "Eliminar mi cuenta" (anonimiza y conserva los pedidos por obligaciones fiscales). Páginas de Términos y Aviso de privacidad en `#/legal/…` — **revísalas con un abogado** antes de depender de ellas.
@@ -77,11 +77,14 @@ Remate Live puede usar la misma cuenta que otra app (por ejemplo, una suscripci�
 - **Cabeceras:** Content-Security-Policy estricta (sin scripts externos ni en línea), `X-Frame-Options: DENY`, HSTS, `Permissions-Policy`, `nosniff`, COOP/CORP.
 - **Límites de tasa** por IP y por usuario (login, pagos, pujas, subidas, mensajes, acciones sensibles) con `Retry-After`.
 - **Imágenes:** se verifica el tipo real por *magic bytes* (no el declarado), máximo 4 MB, nombre aleatorio, y se **elimina el EXIF de los JPEG** (incluida la ubicación GPS de la casa del vendedor).
-- **Pagos:** firma de webhooks verificada, eventos idempotentes, verificación de monto y moneda, redirección solo a dominios de Stripe.
+- **Pagos:** firma de webhooks verificada, eventos idempotentes, verificación de monto y moneda, redirección solo a dominios de Stripe. **Antifraude:** si Stripe Radar marca un cargo con riesgo elevado, sus pedidos se retienen (no se deposita al vendedor) hasta que un administrador los revise. **Cuentas nuevas** sin compras pagadas pueden comprometer como máximo $5,000 MXN entre pujas y pedidos sin pagar (evita pujas "trol").
 - **Compradores morosos:** pedidos sin pagar a las 48 h bloquean nuevas pujas/compras; a las 72 h se cancelan, se repone el inventario y se suma una falta; con 3 faltas la cuenta no puede comprar.
 - **Moderación:** el vendedor puede bloquear usuarios de sus shows (chat, pujas, compras, sorteos); cualquiera puede reportar usuarios y transmisiones; los administradores revisan reportes y suspenden cuentas (se cierran sus sesiones y sus shows en vivo).
 - **Bitácora de auditoría** de inicios de sesión, intentos fallidos, cambios de contraseña, reembolsos, transferencias, disputas y acciones de administración.
+- **Canal en vivo (WebSocket):** máximo 20 conexiones por IP, corte automático a quien envía más de 25 mensajes por segundo y limpieza de conexiones muertas.
+- **Centro de seguridad** (Administración → Seguridad): cuentas bloqueadas con botón para desbloquear, IPs con más intentos fallidos, pagos riesgosos, administradores sin 2FA y cambios sensibles recientes (cuenta de depósito, contraseña, 2FA).
 - **Configuración segura:** en producción el servidor no arranca sin HTTPS, sin Stripe o sin el secreto del webhook.
+- **Pruebas de intrusión:** `npm run pentest` levanta una copia temporal de la app y ejecuta 39 ataques (fuerza bruta, bloqueo malicioso, 2FA, CSRF, IDOR, inyección SQL, archivos maliciosos, carreras de compra, manipulación de montos, inundación de WebSocket…). Nunca toca tu servidor real ni tu base de datos.
 
 Los administradores se nombran desde el servidor (nunca desde la app): `npm run admin -- <usuario>`.
 

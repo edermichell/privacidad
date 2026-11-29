@@ -241,6 +241,8 @@ function createApp({
   route('POST', '/api/admin/users/:id/strikes/reset', ({ user, params }) => market.adminResetStrikes(user.id, params.id));
   route('GET', '/api/admin/tickets', ({ user, query }) => market.adminTickets(user.id, query.get('status') || undefined));
   route('GET', '/api/admin/held', ({ user }) => market.adminHeldOrders(user.id));
+  route('GET', '/api/admin/security', ({ user }) => market.adminSecurity(user.id));
+  route('POST', '/api/admin/users/:id/unlock', ({ user, params }) => market.adminUnlock(user.id, params.id));
   route('POST', '/api/admin/orders/:id/resolve', ({ user, params, body }) => market.adminResolveOrder(user.id, params.id, body), { rate: 'sensitive' });
   route('GET', '/api/admin/audit', ({ user, query }) => market.adminAudit(user.id, query.get('limit')));
 
@@ -389,7 +391,7 @@ function createApp({
     try { pathname = new URL(req.url, 'http://localhost').pathname; } catch { /* inválida */ }
     // Evita el secuestro de WebSocket entre sitios: la cookie viaja sola, así que se exige nuestro origen.
     if (pathname !== '/ws' || !req.headers.origin || !isSameOrigin(req, allowedOrigins)) return socket.destroy();
-    hub.handleUpgrade(req, socket, head);
+    hub.handleUpgrade(req, socket, head, ipOf(req));
   });
 
   server.on('close', () => {

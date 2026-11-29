@@ -341,6 +341,13 @@ const MIGRATIONS = [
   );
   CREATE INDEX flash_show ON flash_sales(show_id, status);
   `,
+  `
+  -- Antifraude: evaluación de riesgo de Stripe Radar e índice para reconocer IPs de confianza
+  ALTER TABLE payments ADD COLUMN risk_level TEXT;   -- normal | elevated | highest | not_assessed
+  ALTER TABLE payments ADD COLUMN risk_score INTEGER;
+  CREATE INDEX IF NOT EXISTS audit_user_action_ip ON audit_log(user_id, action, ip);
+  CREATE INDEX IF NOT EXISTS audit_action_time ON audit_log(action, created_at);
+  `,
 ];
 
 function migrate(raw) {

@@ -47,6 +47,7 @@ class AppError extends Error {
 }
 const fail = (status, message, code) => { throw new AppError(status, message, code); };
 const str = (v, max, field, { required = true, min = 1 } = {}) => {
+  if (v != null && typeof v === 'object') fail(400, `${field}: formato inválido`);
   const s = typeof v === 'string' ? v.trim() : v == null ? '' : String(v).trim();
   if (required && s.length < min) fail(400, `${field}: obligatorio`);
   if (s.length > max) fail(400, `${field}: máximo ${max} caracteres`);
@@ -85,6 +86,7 @@ function createMarket({
   unpaidCancelMs = 72 * HOUR, //      y tras este, se cancela automáticamente con una falta (strike)
   maxStrikes = 3,
   newSellerHoldMs = NEW_SELLER_HOLD_MS,
+  newBuyerLimit = 500000, //              tope (centavos) de compras/pujas sin pagar para cuentas sin compras pagadas
   referralZeroFee = true, //               0 % de comisión con compradores referidos por el vendedor // retención para vendedores con menos de 3 ventas depositadas
 }) {
   const timers = new Map();
@@ -301,28 +303,28 @@ function createMarket({
 
   const DUMMY_HASH = hashPassword('remate-live-dummy-password');
   function login({ username, password }, meta = {}) {
+    if (username != null && typeof username === 'object') fail(400, 'Usuario inválido');
     const u = db.get('SELECT * FROM users WHERE username = ?', String(username || '').trim().slice(0, 40));
-    if (u && u.locked_until && u.locked_until > now()) {
+    // El bloqueo solo frena a IPs desconocidas: así un atacante no puede dejar fuera al dueño
+    // de la cuenta, que sigue entrando desde las IPs donde ya inició sesión antes.
+    if (u && u.locked_until && u.locked_until > now() && !knownLoginIp(u.id, meta.ip)) {
       audit(u.id, 'login_locked', '', meta.ip);
       fail(429, `Demasiados intentos fallidos. Intenta de nuevo en ${Math.ceil((u.locked_until - now()) / 60000)} min.`);
     }
     // Siempre se ejecuta scrypt (aunque el usuario no exista) para no revelar qué cuentas existen por tiempo de respuesta.
     const valid = verifyPassword(String(password || '').slice(0, 200), u ? u.password_hash : DUMMY_HASH);
     if (!u || !valid) {
-      if (u) {
-        const n = u.failed_logins + 1;
-        const lockMin = n >= 5 ? Math.min(24 * 60, 15 * 2 ** (n - 5)) : 0; // 15 min, 30, 60… hasta 24 h
-        db.run('UPDATE users SET failed_logins = ?, locked_until = ? WHERE id = ?', n, lockMin ? now() + lockMin * 60000 : null, u.id);
-        audit(u.id, 'login_failed', `intento ${n}`, meta.ip);
-      }
+      if (u) registerFailure(u, 'login_failed', meta);
       fail(401, 'Usuario o contraseña incorrectos');
     }
     if (u.suspended_at) fail(403, 'Esta cuenta está suspendida. Contacta a soporte.');
     if (u.deleted_at) fail(401, 'Usuario o contraseña incorrectos');
-    db.run('UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = ?', u.id);
     if (u.totp_enabled) {
+      // Los intentos fallidos NO se reinician hasta pasar también el 2FA: si no, quien robó la
+      // contraseña podría probar códigos sin fin pidiendo tickets nuevos.
       // Contraseña correcta: falta el segundo paso. Se entrega un ticket temporal, no una sesión.
       const ticket = crypto.randomBytes(24).toString('base64url');
+      for (const [k, v] of loginTickets) if (v.exp < now()) loginTickets.delete(k);
       loginTickets.set(sha256(ticket), { userId: u.id, exp: now() + 5 * 60000, attempts: 0, meta });
       audit(u.id, 'login_password_ok', 'pendiente 2FA', meta.ip);
       return { twoFactor: true, ticket };
@@ -331,7 +333,20 @@ function createMarket({
   }
 
   const loginTickets = new Map();
+  const knownLoginIp = (userId, ip) => !!(ip && db.get("SELECT 1 FROM audit_log WHERE user_id = ? AND action IN ('login', 'register') AND ip = ? LIMIT 1", userId, ip));
+  /** Cuenta un intento fallido (contraseña o 2FA) y bloquea de forma progresiva: 15 min, 30, 60… hasta 24 h. */
+  function registerFailure(u, action, meta = {}) {
+    const n = (db.get('SELECT failed_logins n FROM users WHERE id = ?', u.id).n || 0) + 1;
+    const lockMin = n >= 5 ? Math.min(24 * 60, 15 * 2 ** (n - 5)) : 0;
+    db.run('UPDATE users SET failed_logins = ?, locked_until = ? WHERE id = ?', n, lockMin ? now() + lockMin * 60000 : null, u.id);
+    audit(u.id, action, `intento ${n}`, meta.ip);
+    if (n === 5) {
+      notify(u.id, '⚠️ Detectamos varios intentos fallidos de entrar a tu cuenta. La bloqueamos temporalmente para equipos desconocidos; tú puedes seguir entrando desde tus dispositivos de siempre. Si no fuiste tú, activa la verificación en dos pasos.', '#/cuenta?seguridad=1');
+      notifyAdmins(`🔐 Cuenta @${u.username} bloqueada por intentos fallidos (última IP ${meta.ip || '?'}).`, '#/admin?tab=seguridad');
+    }
+  }
   function finishLogin(u, meta = {}) {
+    db.run('UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = ?', u.id);
     // Aviso si es la primera vez que se inicia sesión desde esta IP (y no es la primera sesión de la cuenta).
     const hasHistory = db.get("SELECT 1 FROM audit_log WHERE user_id = ? AND action = 'login' LIMIT 1", u.id);
     const knownIp = meta.ip && db.get("SELECT 1 FROM audit_log WHERE user_id = ? AND action = 'login' AND ip = ? LIMIT 1", u.id, meta.ip);
@@ -373,9 +388,13 @@ function createMarket({
     const t = loginTickets.get(key);
     if (!t || t.exp < now()) { loginTickets.delete(key); fail(401, 'La verificación expiró. Inicia sesión de nuevo.'); }
     const u = mustUser(t.userId);
+    if (u.locked_until && u.locked_until > now() && !knownLoginIp(u.id, meta.ip)) {
+      loginTickets.delete(key);
+      fail(429, 'Demasiados intentos fallidos. Intenta más tarde.');
+    }
     if (!checkSecondFactor(u, code)) {
       t.attempts++;
-      audit(u.id, '2fa_failed', `intento ${t.attempts}`, meta.ip);
+      registerFailure(u, '2fa_failed', meta);
       if (t.attempts >= 5) { loginTickets.delete(key); fail(429, 'Demasiados códigos incorrectos. Inicia sesión de nuevo.'); }
       fail(401, 'Código incorrecto');
     }
@@ -547,6 +566,23 @@ function createMarket({
         : 'Configura tus depósitos con Stripe antes de vender (Mi tienda → Ganancias).');
     }
     return u;
+  }
+
+  /**
+   * Antifraude para cuentas nuevas: hasta completar su primera compra pagada, lo que un comprador
+   * debe (pedidos sin pagar + subastas que va ganando + esta operación) no puede pasar del tope.
+   * Evita pujas "trol" de cuentas recién creadas que nunca pagan.
+   */
+  function assertBuyerLimit(userId, amount, { exceptAuction = null } = {}) {
+    if (!newBuyerLimit) return;
+    if (db.get('SELECT 1 FROM orders WHERE buyer_id = ? AND paid_at IS NOT NULL LIMIT 1', userId)) return;
+    const pending = db.get("SELECT COALESCE(SUM(price * quantity), 0) n FROM orders WHERE buyer_id = ? AND status = 'pending_payment'", userId).n;
+    const leading = db.get(
+      "SELECT COALESCE(SUM(current_bid), 0) n FROM auctions WHERE leader_id = ? AND status = 'running' AND id != ?", userId, exceptAuction || 0,
+    ).n;
+    if (pending + leading + amount > newBuyerLimit) {
+      fail(403, `Como cuenta nueva puedes comprometer hasta $${(newBuyerLimit / 100).toLocaleString('es-MX')} MXN entre pujas y pedidos sin pagar. Paga tus pedidos pendientes o completa tu primera compra para quitar el límite.`, 'buyer_limit');
+    }
   }
 
   /** Compradores con pedidos vencidos sin pagar o con faltas no pueden pujar ni comprar. */
@@ -898,6 +934,7 @@ function createMarket({
       const min = minNextBid(a);
       const value = amount === undefined || amount === null ? min : cents(amount, 'Puja');
       if (value < min) fail(400, `La puja mínima es $${(min / 100).toFixed(2)}`);
+      assertBuyerLimit(userId, value, { exceptAuction: a.id });
       db.insert('INSERT INTO bids (auction_id, user_id, amount, created_at) VALUES (?, ?, ?, ?)', a.id, userId, value, now());
       let endsAt = a.ends_at;
       if (!a.sudden_death && endsAt - now() < antiSnipeMs) endsAt = now() + antiSnipeMs; // anti-francotirador
@@ -1024,6 +1061,7 @@ function createMarket({
       if (f.seller_id === userId) fail(400, 'No puedes comprar tu propia oferta');
       assertCanBuy(userId);
       assertNotBanned(f.seller_id, userId);
+      assertBuyerLimit(userId, f.price);
       const l = db.get('SELECT * FROM listings WHERE id = ?', f.listing_id);
       if (!l || l.quantity < 1) fail(400, 'Se agotó la oferta');
       const left = l.quantity - 1;
@@ -1164,6 +1202,16 @@ function createMarket({
        allow_buy_now = ?, quantity = ?, status = ? WHERE id = ?`,
       v.title, v.description, v.category, v.condition, v.image, v.images, v.price, v.startBid, v.allowBuyNow, v.quantity, status, l.id,
     );
+    // Bajó de precio: aviso a quienes lo guardaron en favoritos (máx. una vez por día por artículo).
+    if (status === 'available' && v.allowBuyNow && v.price < l.price) {
+      const pct = Math.round((1 - v.price / l.price) * 100);
+      const recent = db.get("SELECT 1 FROM notifications WHERE link = ? AND body LIKE '📉%' AND created_at > ? LIMIT 1", `#/p/${l.id}`, now() - DAY);
+      if (pct >= 1 && !recent) {
+        for (const f of db.all('SELECT user_id FROM favorites WHERE listing_id = ? AND user_id != ? LIMIT 500', l.id, sellerId)) {
+          notify(f.user_id, `📉 "${v.title}" bajó ${pct}%: ahora $${(v.price / 100).toLocaleString('es-MX', { minimumFractionDigits: 2 })}. ¡Corre antes de que se agote!`, `#/p/${l.id}`);
+        }
+      }
+    }
     return listingOut(db.get('SELECT * FROM listings WHERE id = ?', l.id));
   }
 
@@ -1231,6 +1279,7 @@ function createMarket({
       if (l.status !== 'available' || !l.allow_buy_now) fail(400, 'No está disponible para compra directa');
       const qty = intIn(quantity, 1, 100, 'Cantidad');
       if (qty > l.quantity) fail(400, `Solo quedan ${l.quantity}`);
+      assertBuyerLimit(userId, l.price * qty);
       let sid = null;
       if (showId) {
         const s = db.get("SELECT id FROM shows WHERE id = ? AND seller_id = ? AND status = 'live'", Number(showId), l.seller_id);
@@ -1446,12 +1495,33 @@ function createMarket({
       notify(res.review.buyer_id, 'Tu pago está en revisión. Te contactaremos si es necesario.', '#/pedidos');
       return null;
     }
+    if (payments.chargeRisk && res.p.provider === 'stripe') {
+      assessRisk(res.p.id).catch((e) => console.error('No se pudo evaluar el riesgo del pago', res.p.id, e && e.message));
+    }
     const buyer = userById(res.p.buyer_id);
     const bySeller = new Map();
     for (const o of res.paid) bySeller.set(o.seller_id, (bySeller.get(o.seller_id) || 0) + 1);
     for (const [sid, n] of bySeller) notify(sid, `💳 @${buyer.username} pagó ${n} pedido(s). ¡Prepáralos!`, '#/tienda/ventas');
     if (res.p.provider !== 'simulated' && res.p.provider !== 'free') notify(buyer.id, `✅ Pago confirmado: ${res.paid.length} pedido(s).`, '#/pedidos');
     return paymentOut(mustPayment(res.p.id));
+  }
+
+  /**
+   * Antifraude: consulta la evaluación de Stripe Radar del cargo. Si el riesgo es elevado, los
+   * pedidos quedan retenidos (no se deposita al vendedor) hasta que administración los revise.
+   */
+  async function assessRisk(paymentId) {
+    const p = mustPayment(paymentId);
+    if (!p.payment_intent) return null;
+    const r = await payments.chargeRisk(p.payment_intent);
+    if (!r) return null;
+    db.run('UPDATE payments SET risk_level = ?, risk_score = ? WHERE id = ?', r.level || null, r.score ?? null, p.id);
+    if (!['elevated', 'highest'].includes(r.level)) return r;
+    const ids = JSON.parse(p.allocations).map((a) => a.orderId);
+    db.tx(() => ids.forEach((id) => db.run("UPDATE orders SET hold = 1 WHERE id = ? AND status IN ('paid','shipped','delivered') AND transfer_status IS NULL", id)));
+    audit(p.buyer_id, 'payment_risk', `pago #${p.id}: riesgo ${r.level}${r.score != null ? ` (${r.score})` : ''}`);
+    notifyAdmins(`🚨 Pago #${p.id} con riesgo ${r.level === 'highest' ? 'MUY ALTO' : 'elevado'} según Stripe. Sus pedidos quedan retenidos hasta que los revises.`, '#/admin?tab=retenidos');
+    return r;
   }
 
   /** Al volver de Stripe Checkout: confirma el estado real del pago. */
@@ -1867,9 +1937,12 @@ function createMarket({
   // ───────────────────────── Soporte ─────────────────────────
   function ticketOut(t) {
     const o = t.order_id ? db.get('SELECT id, title, status, hold FROM orders WHERE id = ?', t.order_id) : null;
+    // Prioridad alta: dinero de por medio (pagos, pedidos retenidos) o más de 24 h sin respuesta.
+    const urgent = t.status === 'open' && (['pago', 'pedido'].includes(t.category) || (o && o.hold) || now() - t.updated_at > DAY);
     return {
       id: t.id, category: t.category, categoryLabel: TICKET_CATEGORIES[t.category] || t.category, subject: t.subject,
       status: t.status, resolution: t.resolution, createdAt: t.created_at, updatedAt: t.updated_at,
+      priority: urgent ? 'alta' : 'normal',
       user: publicUser(userById(t.user_id)),
       order: o ? { id: o.id, title: o.title, status: o.status, hold: !!o.hold } : null,
     };
@@ -2019,6 +2092,9 @@ function createMarket({
       newUsers7d: n('SELECT COUNT(*) n FROM users WHERE created_at > ?', now() - 7 * DAY),
       openTickets: n("SELECT COUNT(*) n FROM tickets WHERE status = 'open'"),
       heldOrders: n('SELECT COUNT(*) n FROM orders WHERE hold = 1'),
+      lockedAccounts: n('SELECT COUNT(*) n FROM users WHERE locked_until > ?', now()),
+      riskyPayments: n("SELECT COUNT(*) n FROM payments WHERE risk_level IN ('elevated','highest') AND created_at > ?", now() - 30 * DAY),
+      failedLogins24h: n("SELECT COUNT(*) n FROM audit_log WHERE action IN ('login_failed','2fa_failed') AND created_at > ?", now() - DAY),
       lateShipments: n("SELECT COUNT(*) n FROM orders WHERE status = 'paid' AND fulfillment = 'ship' AND paid_at < ?", now() - SHIP_BY_MS),
       salesByDay: (() => {
         const start = new Date(now());
@@ -2061,7 +2137,47 @@ function createMarket({
   function adminTickets(adminId, status) {
     assertAdmin(adminId);
     const where = status && ['open', 'answered', 'closed'].includes(status) ? 'WHERE status = ?' : '';
-    return db.all(`SELECT * FROM tickets ${where} ORDER BY status = 'open' DESC, updated_at DESC LIMIT 200`, ...(where ? [status] : [])).map(ticketOut);
+    const rank = (t) => (t.status === 'open' ? (t.priority === 'alta' ? 0 : 1) : t.status === 'answered' ? 2 : 3);
+    return db.all(`SELECT * FROM tickets ${where} ORDER BY updated_at DESC LIMIT 200`, ...(where ? [status] : [])).map(ticketOut)
+      // Abiertas urgentes primero; dentro de cada grupo, la que lleva más tiempo esperando.
+      .sort((a, b) => rank(a) - rank(b) || (a.status === 'open' ? a.updatedAt - b.updatedAt : b.updatedAt - a.updatedAt));
+  }
+
+  /** Centro de seguridad: cuentas bloqueadas, ataques recientes, pagos riesgosos y cambios sensibles. */
+  function adminSecurity(adminId) {
+    assertAdmin(adminId);
+    const since = now() - DAY;
+    const failures = db.all(
+      "SELECT a.ip, COUNT(*) n, COUNT(DISTINCT a.user_id) users, MAX(a.created_at) last FROM audit_log a WHERE a.action IN ('login_failed','2fa_failed') AND a.created_at > ? GROUP BY a.ip ORDER BY n DESC LIMIT 10", since,
+    );
+    const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
+    const sellers = db.get("SELECT COUNT(*) n, SUM(totp_enabled) f FROM users WHERE deleted_at IS NULL AND id IN (SELECT DISTINCT seller_id FROM listings)");
+    return {
+      failedLogins24h: db.get("SELECT COUNT(*) n FROM audit_log WHERE action IN ('login_failed','2fa_failed') AND created_at > ?", since).n,
+      lockedAccounts: db.all('SELECT id, username, failed_logins, locked_until FROM users WHERE locked_until > ? ORDER BY locked_until DESC LIMIT 50', now())
+        .map((u) => ({ id: u.id, username: u.username, failedLogins: u.failed_logins, lockedUntil: u.locked_until })),
+      suspiciousIps: failures.map((r) => ({ ip: r.ip || '?', attempts: r.n, accounts: r.users, last: r.last })),
+      twoFactor: {
+        adminsWithout: db.all("SELECT username FROM users WHERE role = 'admin' AND totp_enabled = 0 AND deleted_at IS NULL").map((r) => r.username),
+        sellersPct: pct(sellers.f || 0, sellers.n),
+      },
+      riskyPayments: db.all("SELECT id, buyer_id, amount, risk_level, risk_score, created_at FROM payments WHERE risk_level IN ('elevated','highest') ORDER BY id DESC LIMIT 30")
+        .map((p) => ({ id: p.id, buyer: (publicUser(userById(p.buyer_id)) || {}).username, amount: p.amount, level: p.risk_level, score: p.risk_score, createdAt: p.created_at })),
+      sensitive: db.all(
+        `SELECT a.action, a.detail, a.ip, a.created_at, u.username FROM audit_log a LEFT JOIN users u ON u.id = a.user_id
+         WHERE a.action IN ('payout_bank_changed','password_changed','2fa_disabled','recovery_code_used','payment_risk','payment_review','stripe_account_linked','account_unlocked','suspend')
+         ORDER BY a.id DESC LIMIT 40`,
+      ).map((a) => ({ action: a.action, detail: a.detail, ip: a.ip, createdAt: a.created_at, username: a.username })),
+    };
+  }
+
+  function adminUnlock(adminId, userId) {
+    assertAdmin(adminId);
+    const u = mustUser(Number(userId));
+    db.run('UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = ?', u.id);
+    audit(adminId, 'account_unlocked', `@${u.username}`);
+    notify(u.id, '🔓 Soporte desbloqueó tu cuenta. Si no reconoces los intentos fallidos, cambia tu contraseña.', '#/cuenta?seguridad=1');
+    return { ok: true };
   }
 
   function adminHeldOrders(adminId) {
@@ -2240,6 +2356,7 @@ function createMarket({
     return {
       commissionRate, categories: CATEGORIES, conditions: CONDITIONS, currency: 'MXN', antiSnipeSeconds: antiSnipeMs / 1000,
       payments: payments.name, minCharge: payments.minCharge, requireSellerPayouts, unpaidGraceHours: unpaidGraceMs / HOUR,
+      newBuyerLimit,
     };
   }
 
@@ -2263,7 +2380,7 @@ function createMarket({
     changePassword, logoutOthers, listSessions, audit,
     loginTwoFactor, twoFactorSetup, twoFactorEnable, twoFactorDisable, exportData, deleteAccount,
     getOrder, releaseEligible, createTicket, getTicket, listTickets, replyTicket, closeTicket,
-    adminUsers, adminResetStrikes, adminTickets, adminHeldOrders, adminResolveOrder,
+    adminUsers, adminResetStrikes, adminTickets, adminHeldOrders, adminResolveOrder, adminSecurity, adminUnlock,
     banUser, listBans, report, adminOverview, adminReports, resolveReport, suspendUser, adminAudit,
     listNotifications, readNotifications, conversations, thread, sendMessage, search, stop,
     showSeller: (id) => { const s = db.get('SELECT seller_id FROM shows WHERE id = ?', Number(id)); return s ? s.seller_id : null; },

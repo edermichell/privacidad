@@ -12,6 +12,7 @@
     "dev": "node --disable-warning=ExperimentalWarning --watch server.js",
     "seed": "node --disable-warning=ExperimentalWarning scripts/seed.js",
     "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js",
+    "pentest": "node --disable-warning=ExperimentalWarning scripts/pentest.js",
     "admin": "node --disable-warning=ExperimentalWarning scripts/make-admin.js",
     "stripe:setup": "node scripts/stripe-setup.js"
   },
