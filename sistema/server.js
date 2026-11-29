@@ -259,6 +259,8 @@ function limpiar(name, body, previo) {
     if (f.sys) continue;
     let v = body[f.k];
     if (v === undefined) { if (previo) continue; v = null; }
+    // Al crear, los campos sin valor toman su valor por defecto (igual que en el formulario)
+    if (!previo && (v === null || v === '') && f.def !== undefined) v = f.def === '@hoy' ? hoy() : f.def;
     if (v === '' || v === null) v = null;
     else switch (f.type) {
       case 'money': case 'number': v = Number(String(v).replace(/,/g, '.')); if (!Number.isFinite(v)) throw new HttpError(400, `"${f.label}" debe ser un número.`); if (f.type === 'money') v = Math.round(v * 100) / 100; break;
@@ -439,6 +441,7 @@ async function sincronizarUnity(origen = 'automática') {
       return { ok: true, filas: filas.length };
     } catch (e) {
       estado('unity_ultimo_error', `${ahora()} · ${e.message}`);
+      if (ctx.alertar) ctx.alertar('errores', `unity-error:${hoy()}`, `⚠️ Unity Ads no se pudo sincronizar: ${e.message}`);
       if (origen === 'manual') log('integracion_error', `Unity: ${e.message}`, '', 'sistema');
       return { ok: false, error: e.message };
     }
@@ -518,6 +521,7 @@ async function sincronizarPlay(origen = 'automática') {
       const msg = e instanceof gplay.ErrorGoogle ? e.message : 'Error inesperado al leer los informes de Google Play.';
       if (!(e instanceof gplay.ErrorGoogle)) console.error(e);
       estado('play_ultimo_error', `${ahora()} · ${msg}`);
+      if (ctx.alertar) ctx.alertar('errores', `play-error:${hoy()}`, `⚠️ Google Play no se pudo sincronizar: ${msg}`);
       if (origen === 'manual') log('integracion_error', `Google Play: ${msg}`, '', 'sistema');
       return { ok: false, error: msg };
     }
@@ -541,7 +545,7 @@ ctx.vincularMovimiento = (tabla, fila, pagada, datos) => {
     db.prepare(`UPDATE ${tabla} SET movimiento_id = NULL WHERE id = ?`).run(fila.id);
   }
 };
-const MODULOS_EXTRA = ['./mod-respaldo', './mod-laboral', './mod-contable', './mod-portal'].map((m) => require(m)(ctx));
+const MODULOS_EXTRA = ['./mod-alertas', './mod-respaldo', './mod-laboral', './mod-contable', './mod-portal'].map((m) => require(m)(ctx));
 ctx.modulos = MODULOS_EXTRA;
 
 // ───────────────────────── Rutas API ─────────────────────────
@@ -609,6 +613,7 @@ async function api(req, res, url) {
       const bloq = claves.map(registrarFallo).some(Boolean);
       const inactivo = claveOk && u && !u.activo;
       log('acceso_fallido', `Número: ${numero.slice(0, 20)} · usuario: ${usuario}${inactivo ? ' (usuario desactivado)' : ''}${bloq ? ' — BLOQUEADO 15 min' : ''}`, ip, usuario);
+      if (bloq && ctx.alertar) ctx.alertar('seguridad', `bloqueo:${usuario}:${ip}:${new Date().toISOString().slice(0, 13)}`, `🔒 Alguien falló ${MAX_FALLOS} veces la contraseña del usuario «${usuario}» desde la IP ${ip}. El acceso quedó bloqueado 15 minutos. Si no fue usted ni un empleado, cambie la contraseña.`);
       throw new HttpError(401, inactivo ? 'Este usuario está desactivado. Hable con el administrador.' : 'Número de empresa, usuario o contraseña incorrectos.');
     }
     for (const k of claves) db.prepare('DELETE FROM intentos WHERE clave = ?').run(k);

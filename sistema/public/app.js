@@ -1488,11 +1488,12 @@
   VISTAS.configuracion = async (el, [sub = 'empresa']) => {
     S.config = await api('GET', '/api/config');
     const c = S.config;
-    el.innerHTML = tabs(el, 'configuracion', [['empresa', 'Datos de la empresa'], ['nomina', 'Parámetros de nómina'], ...(S.yo.admin ? [['integraciones', '🔌 Integraciones'], ['respaldo', 'Respaldo de datos']] : [])], sub) + '<div id="cf"></div>';
-    if (['respaldo', 'integraciones'].includes(sub) && !S.yo.admin) sub = 'empresa';
+    el.innerHTML = tabs(el, 'configuracion', [['empresa', 'Datos de la empresa'], ['nomina', 'Parámetros de nómina'], ...(S.yo.admin ? [['integraciones', '🔌 Integraciones'], ['alertas', '🔔 Alertas'], ['respaldo', 'Respaldo de datos']] : [])], sub) + '<div id="cf"></div>';
+    if (['respaldo', 'integraciones', 'alertas'].includes(sub) && !S.yo.admin) sub = 'empresa';
     const edCfg = puede('configuracion', 'editar');
     const cf = $('#cf', el);
     if (sub === 'integraciones') return integraciones(cf);
+    if (sub === 'alertas') return vistaAlertas(cf);
     const inp = (k, l, t = 'text', extra = '') => `<label>${esc(l)}<input type="${t}" name="${k}" value="${esc(c[k])}" ${extra}></label>`;
     const guardar = async (form) => {
       const body = {};
@@ -1527,6 +1528,54 @@
 
   // ───────────────────────── Mi cuenta y seguridad ─────────────────────────
   const ETQ_BITACORA = { acceso: '✅ Acceso', acceso_fallido: '⛔ Acceso fallido', instalacion: '🛠️ Instalación', cambio_clave: '🔑 Cambio de clave', cambio_clave_fallido: '⛔ Cambio de clave fallido', restablecer_clave: '🔑 Restablecimiento', integraciones: '🔌 Integraciones', integracion_error: '⚠️ Error de integración', crear: '➕ Crear', editar: '✏️ Editar', eliminar: '🗑️ Eliminar', nomina: '💵 Nómina', configuracion: '⚙️ Configuración', respaldo: '💾 Respaldo', sesiones: '🔒 Sesiones', usuarios: '👤 Usuarios' };
+
+  async function vistaAlertas(el) {
+    const a = await api('GET', '/api/alertas');
+    const t = a.telegram, c = a.correo;
+    el.innerHTML = `<div class="cols-2">
+      <div class="card"><h2>📱 Telegram (recomendado)</h2>
+        <div class="alerta ${t.chat ? 'info' : 'warn'}">${t.chat ? `✅ Enviando a: <b>${esc(t.chat_nombre || t.chat)}</b>` : t.configurado ? 'Bot guardado. Escríbale «hola» al bot en Telegram y pulse «Detectar mi chat».' : 'Sin configurar.'}</div>
+        <form class="grid" id="ft" autocomplete="off">
+          <label><span>Token del bot ${t.configurado ? '<span class="badge ok">guardado</span>' : ''}</span><input name="token" type="password" autocomplete="new-password" placeholder="${t.configurado ? 'Déjelo vacío para conservar el actual' : '123456789:AAH…'}" spellcheck="false"></label>
+          <div class="toolbar"><button class="primary" type="submit">Guardar</button><button type="button" id="t-det" ${t.configurado ? '' : 'disabled'}>🔍 Detectar mi chat</button>${t.configurado ? '<button type="button" class="danger" id="t-borrar">Quitar</button>' : ''}</div>
+        </form>
+        <details><summary class="small"><b>¿Cómo creo el bot? (2 minutos)</b></summary><ol class="small">
+          <li>En Telegram busque <b>@BotFather</b> (tiene la palomita azul) y escríbale <code>/newbot</code>.</li>
+          <li>Póngale un nombre, por ejemplo «Alertas Impulso», y un usuario que termine en <code>bot</code>, por ejemplo <code>impulso_alertas_bot</code>.</li>
+          <li>BotFather le da un <b>token</b> (números, dos puntos y letras). Péguelo aquí y pulse Guardar. <b>No lo comparta</b>: quien lo tenga puede escribir como su bot.</li>
+          <li>Abra su bot nuevo en Telegram, pulse <b>Iniciar</b> y escríbale «hola». Luego pulse <b>Detectar mi chat</b>.</li>
+          <li>Para que lo reciban varias personas: cree un grupo, agregue el bot, escriba algo en el grupo y pulse Detectar.</li></ol></details></div>
+      <div class="card"><h2>✉️ Correo</h2>
+        <form class="form-grid" id="fco" autocomplete="off">
+          <label><span>Servidor SMTP</span><input name="smtp_host" value="${esc(c.host)}" placeholder="smtp.gmail.com" spellcheck="false"></label>
+          <label><span>Puerto</span><select name="smtp_puerto"><option ${c.puerto === '465' ? 'selected' : ''}>465</option><option ${c.puerto === '587' ? 'selected' : ''}>587</option></select></label>
+          <label><span>Usuario (correo que envía)</span><input name="smtp_usuario" value="${esc(c.usuario)}" placeholder="impulsocapitalciudadano@gmail.com" spellcheck="false"></label>
+          <label><span>Contraseña de aplicación ${c.clave_guardada ? '<span class="badge ok">guardada</span>' : ''}</span><input name="smtp_clave" type="password" autocomplete="new-password" placeholder="${c.clave_guardada ? 'Déjelo vacío para conservar la actual' : '16 letras de Google'}"></label>
+          <label class="wide"><span>Enviar a (separe varios con comas)</span><input name="smtp_para" value="${esc(c.para)}" placeholder="gerencia@…, contabilidad@…"></label>
+          <div class="wide toolbar"><button class="primary" type="submit">Guardar</button>${c.clave_guardada ? '<button type="button" class="danger" id="c-borrar">Quitar contraseña</button>' : ''}</div>
+        </form>
+        <p class="small muted">Gmail: active la verificación en 2 pasos de la cuenta y cree una <b>contraseña de aplicación</b> en myaccount.google.com → Seguridad → Contraseñas de aplicaciones. No use su contraseña normal.</p></div>
+    </div>
+    <div class="card"><h2>¿De qué quiere enterarse?</h2>
+      <form id="fr">${a.reglas.map((r) => `<label class="check"><input type="checkbox" name="${r.clave}" ${r.activa ? 'checked' : ''}> ${esc(r.nombre)}</label>`).join('')}
+        <label style="max-width:260px;margin-top:8px"><span>Hora del resumen diario (0–23)</span><input type="number" name="resumen_hora" min="0" max="23" value="${a.resumen_hora}"></label>
+        <div class="toolbar" style="margin-top:12px"><button class="primary" type="submit">Guardar</button><button type="button" id="prueba">🔔 Enviar mensaje de prueba</button></div></form>
+      <p class="small muted">Cada aviso llega una sola vez. Los vencimientos se agrupan en un solo mensaje. El sistema revisa cada 15 minutos mientras esté encendido.</p></div>
+    <div class="card"><h2>Últimos avisos enviados</h2>${a.log.length ? `<div class="tabla-wrap"><table><thead><tr><th>Fecha</th><th>Tipo</th><th>Mensaje</th><th>Estado</th></tr></thead><tbody>${a.log.map((l) => `<tr><td class="small">${esc(fts(Date.parse(l.fecha)))}</td><td>${esc(l.tipo)}</td><td class="small" style="white-space:pre-wrap">${esc(l.texto.slice(0, 300))}</td><td>${l.ok ? '<span class="badge ok">Enviado</span>' : `<span class="badge bad" title="${esc(l.error)}">Falló</span><br><span class="small muted">${esc(l.error)}</span>`}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Todavía no se ha enviado ningún aviso.</p>'}</div>`;
+    const re = () => vistaAlertas(el);
+    const enviar = async (body, msg) => { try { await api('PUT', '/api/alertas', body); toast(msg || 'Guardado'); re(); } catch (e) { fallo(e); } };
+    $('#ft', el).addEventListener('submit', (e) => { e.preventDefault(); const v = e.target.token.value.trim(); if (!v) return toast('Pegue el token del bot', true); enviar({ telegram_token: v }, 'Bot guardado. Ahora escríbale «hola» y pulse Detectar mi chat.'); });
+    $('#t-det', el).addEventListener('click', async () => { try { const ch = await api('POST', '/api/alertas/detectar-chat', {}); toast(`Chat detectado: ${ch.nombre}`); re(); } catch (e) { fallo(e); } });
+    $('#t-borrar', el)?.addEventListener('click', () => enviar({ borrar_telegram: true }, 'Telegram desconectado'));
+    $('#fco', el).addEventListener('submit', (e) => { e.preventDefault(); const f = e.target, b = {}; for (const x of f.elements) if (x.name) b[x.name] = x.value; if (!b.smtp_clave) delete b.smtp_clave; enviar(b, 'Correo guardado'); });
+    $('#c-borrar', el)?.addEventListener('click', () => enviar({ borrar_correo: true }, 'Contraseña de correo quitada'));
+    $('#fr', el).addEventListener('submit', (e) => { e.preventDefault(); const f = e.target, reglas = {}; for (const r of a.reglas) reglas[r.clave] = f[r.clave].checked; enviar({ reglas, resumen_hora: f.resumen_hora.value }); });
+    $('#prueba', el).addEventListener('click', async (e) => {
+      e.target.disabled = true;
+      try { const r = await api('POST', '/api/alertas/prueba', {}); const m = Object.entries(r).map(([k, v]) => `${k === 'telegram' ? 'Telegram' : 'Correo'}: ${v === 'ok' ? '✅ enviado' : '⛔ ' + v}`).join(' · '); toast(m, Object.values(r).some((v) => v !== 'ok')); } catch (err) { fallo(err); }
+      re();
+    });
+  }
 
   async function vistaRespaldos(el) {
     const r = await api('GET', '/api/respaldos');

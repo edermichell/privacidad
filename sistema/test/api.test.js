@@ -28,8 +28,25 @@ const gUrl = `http://127.0.0.1:${google.srv.address().port}`;
 process.env.GOOGLE_TOKEN_URL = gUrl + '/token';
 process.env.GOOGLE_STORAGE_URL = gUrl;
 process.env.GOOGLE_PUBLISHER_URL = gUrl;
+// Telegram y correo de prueba
+const telegramRecibidos = [];
+const telegramFalso = http.createServer((q, r) => {
+  let b = ''; q.on('data', (c) => (b += c)); q.on('end', () => {
+    const ok = q.url.startsWith('/bot123456789:' + 'A'.repeat(35) + '/');
+    r.writeHead(ok ? 200 : 401, { 'Content-Type': 'application/json' });
+    if (!ok) return r.end('{"ok":false}');
+    if (q.url.endsWith('/getUpdates')) return r.end(JSON.stringify({ ok: true, result: [{ message: { chat: { id: 987654, first_name: 'Gerencia' } } }] }));
+    telegramRecibidos.push(JSON.parse(b)); r.end('{"ok":true}');
+  });
+});
+telegramFalso.listen(0);
+process.env.TELEGRAM_API_URL = `http://127.0.0.1:${telegramFalso.address().port}`;
+process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0'; // el correo de prueba usa un certificado temporal
+const { crearCorreoFalso } = require('./correo-falso');
+const correoFalso = crearCorreoFalso({ usuario: 'alertas@empresa.co', clave: 'clave-app-16' });
+correoFalso.srv.listen(0);
 process.env.UNITY_API_URL = `http://127.0.0.1:${unityFalso.address().port}`;
-const { server, arrancar } = require('../server');
+const { server, arrancar, ctx } = require('../server');
 let base, codigo, cookie = '';
 
 async function req(method, url, body, extra = {}) {
@@ -43,7 +60,7 @@ async function req(method, url, body, extra = {}) {
 }
 
 before(async () => { ({ port: base, codigo } = await arrancar(0, '127.0.0.1', true)); base = `http://127.0.0.1:${base}`; });
-after(() => { server.close(); unityFalso.close(); google.srv.close(); fs.rmSync(TMP, { recursive: true, force: true }); });
+after(() => { server.close(); unityFalso.close(); google.srv.close(); telegramFalso.close(); correoFalso.srv.close(); correoFalso.limpiar(); fs.rmSync(TMP, { recursive: true, force: true }); });
 
 test('instalación y acceso', async () => {
   assert.equal((await req('GET', '/api/estado')).data.configurado, false);
@@ -398,6 +415,47 @@ test('portal del empleado: solo sus propios datos', async () => {
   await req('POST', '/api/cambiar-clave', { actual: 'Temporal123x', nueva: 'ExternoClave2026' });
   assert.equal((await req('GET', '/api/portal')).status, 404);
   cookie = admin;
+});
+
+test('alertas por Telegram y correo', async () => {
+  const espera = (ms) => new Promise((x) => setTimeout(x, ms));
+  assert.equal((await req('PUT', '/api/alertas', { telegram_token: 'no-es-token' })).status, 400);
+  assert.equal((await req('PUT', '/api/alertas', { telegram_token: '123456789:' + 'A'.repeat(35) })).status, 200);
+  const ch = await req('POST', '/api/alertas/detectar-chat', {});
+  assert.equal(ch.data.id, '987654');
+  const p1 = await req('POST', '/api/alertas/prueba', {});
+  assert.equal(p1.data.telegram, 'ok');
+  assert.equal(telegramRecibidos.at(-1).chat_id, '987654');
+  // Correo con STARTTLS y contraseña de aplicación
+  await req('PUT', '/api/alertas', { smtp_host: '127.0.0.1', smtp_puerto: String(correoFalso.srv.address().port), smtp_usuario: 'alertas@empresa.co', smtp_clave: 'clave-app-16', smtp_para: 'gerencia@empresa.co, conta@empresa.co' });
+  const p2 = await req('POST', '/api/alertas/prueba', {});
+  assert.equal(p2.data.correo, 'ok', JSON.stringify(p2.data));
+  const msg = correoFalso.recibidos.at(-1);
+  assert.match(msg, /Subject: =\?UTF-8\?B\?/);
+  assert.match(Buffer.from(msg.split('\n\n').slice(1).join('').replace(/\s/g, ''), 'base64').toString(), /Prueba de alertas/);
+  await req('PUT', '/api/alertas', { smtp_clave: 'equivocada' });
+  const p3 = await req('POST', '/api/alertas/prueba', {});
+  assert.match(p3.data.correo, /rechazó el usuario o la contraseña/);
+  await req('PUT', '/api/alertas', { borrar_correo: true });
+  // Las claves no salen del servidor
+  const cfg = JSON.stringify([(await req('GET', '/api/alertas')).data, (await req('GET', '/api/config')).data]);
+  assert.ok(!cfg.includes('AAAAAAAAAA') && !cfg.includes('clave-app-16'));
+  // Aviso de seguridad al bloquear un usuario
+  const n0 = telegramRecibidos.length;
+  for (let i = 0; i < 5; i++) await fetch(base + '/api/login', { method: 'POST', headers: { 'X-ICC': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ numero: '901234567-8', usuario: 'fantasma', clave: 'x' }) });
+  await espera(200);
+  assert.ok(telegramRecibidos.slice(n0).some((m) => /fantasma/.test(m.text) && /bloqueado/.test(m.text)));
+  // Vencimientos agrupados y sin repetir
+  const prov = (await req('POST', '/api/r/terceros', { nombre: 'Proveedor X', tipo: 'Proveedor' })).data;
+  await req('POST', '/api/r/cuentas_pagar', { tercero_id: prov.id, concepto: 'Licencia de motor', categoria: '5160 Software, licencias y assets', fecha: '2026-10-01', vencimiento: '2026-10-15', subtotal: 300000 });
+  const alertas = ctx.modulos.find((m) => m.REGLAS);
+  const n1 = telegramRecibidos.length;
+  alertas.revisar(); await espera(200);
+  const venc = telegramRecibidos.slice(n1).find((m) => /Vencimientos/.test(m.text));
+  assert.ok(venc && /Licencia de motor/.test(venc.text) && /VENCIDA/.test(venc.text));
+  const n2 = telegramRecibidos.length;
+  alertas.revisar(); await espera(200);
+  assert.ok(!telegramRecibidos.slice(n2).some((m) => /Licencia de motor/.test(m.text)), 'no se repite');
 });
 
 test('cambio de contraseña y bloqueo por intentos', async () => {
