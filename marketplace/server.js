@@ -7,7 +7,7 @@ const { open } = require('./src/db');
 const { createMarket, AppError } = require('./src/market');
 const { createHub } = require('./src/realtime');
 const { parseCookies } = require('./src/auth');
-const { createStripeProvider, createSimulatedProvider } = require('./src/payments');
+const { createStripeProvider, createSimulatedProvider, createDisabledProvider } = require('./src/payments');
 const { rateLimiter, securityHeaders, clientIp, isSameOrigin, sniffImage } = require('./src/security');
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -324,6 +324,7 @@ function createApp({
         if (e.retryAfter) res.setHeader('Retry-After', e.retryAfter);
         return sendJson(res, e.status, { error: e.message });
       }
+      if (e && e.status === 503 && !res.headersSent) return sendJson(res, 503, { error: e.message }); // pagos en prelanzamiento
       console.error(e);
       if (!res.headersSent) sendJson(res, 500, { error: 'Error interno' });
     }
@@ -381,9 +382,12 @@ function configFromEnv(env = process.env) {
     });
   } else {
     if (prod && env.ALLOW_SIMULATED_PAYMENTS !== '1') {
-      throw new Error('En producción configura STRIPE_SECRET_KEY (o ALLOW_SIMULATED_PAYMENTS=1 solo para demos)');
+      // Prelanzamiento: la URL pública funciona, pero sin cobrar nada hasta poner las claves de Stripe.
+      console.warn('⚠️  Sin STRIPE_SECRET_KEY: pagos DESACTIVADOS (prelanzamiento). Configura Stripe para cobrar.');
+      payments = createDisabledProvider();
+    } else {
+      payments = createSimulatedProvider({ publicUrl });
     }
-    payments = createSimulatedProvider({ publicUrl });
   }
   return {
     port: Number(env.PORT) || 3000,

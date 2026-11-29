@@ -95,7 +95,10 @@ test('imágenes: se valida el contenido real y se elimina el EXIF (GPS) de los J
 
 test('configuración: producción exige HTTPS, Stripe y secreto de webhook', () => {
   assert.throws(() => configFromEnv({ NODE_ENV: 'production', PUBLIC_URL: 'http://x.mx' }), /https/);
-  assert.throws(() => configFromEnv({ NODE_ENV: 'production', PUBLIC_URL: 'https://x.mx' }), /STRIPE_SECRET_KEY/);
+  // Sin claves de Stripe en producción: prelanzamiento con pagos desactivados (nunca simulados).
+  const pre = configFromEnv({ NODE_ENV: 'production', PUBLIC_URL: 'https://x.mx' });
+  assert.equal(pre.payments.name, 'disabled');
+  assert.equal(pre.requireSellerPayouts, false);
   assert.throws(() => configFromEnv({ NODE_ENV: 'production', PUBLIC_URL: 'https://x.mx', STRIPE_SECRET_KEY: 'sk_live_abc' }), /STRIPE_PUBLISHABLE_KEY/);
   assert.throws(() => configFromEnv({ PUBLIC_URL: 'https://x.mx', STRIPE_SECRET_KEY: 'sk_live_abc', STRIPE_PUBLISHABLE_KEY: 'pk_test_abc' }), /ambas/);
   assert.throws(() => configFromEnv({ NODE_ENV: 'production', PUBLIC_URL: 'https://x.mx', STRIPE_SECRET_KEY: 'sk_live_abc', STRIPE_PUBLISHABLE_KEY: 'pk_live_abc' }), /STRIPE_WEBHOOK_SECRET/);

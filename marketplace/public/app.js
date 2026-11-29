@@ -1118,7 +1118,9 @@
         <div class="stat"><div class="row"><span class="grow muted">Artículos</span><b>${money(subtotal)}</b></div>
           <div class="row"><span class="grow muted">Envío (combinado)</span><b id="shp"></b></div>
           <div class="row" style="margin-top:8px;font-size:18px"><span class="grow">Total</span><b id="tot"></b></div></div>
-        <p class="small muted">${stripe
+        <p class="small muted">${state.config.payments === 'disabled'
+          ? '⏳ Los pagos aún no están activados en Remate Live. Tus pedidos quedan guardados; te avisaremos cuando puedas pagar.'
+          : stripe
           ? '🔒 Pagas aquí mismo con el formulario seguro de Stripe, con tarjeta o en efectivo en OXXO. Remate Live nunca ve ni guarda los datos de tu tarjeta.'
           : '🧪 Modo demostración: no se realiza ningún cargo real.'}</p>
         <button class="btn primary block" id="payb">Pagar</button>
@@ -1134,6 +1136,7 @@
     };
     $$('#fm button', s.el).forEach((b) => { b.onclick = () => { mode = b.dataset.m; paint(); }; });
     paint();
+    if (state.config.payments === 'disabled') { $('#payb', s.el).disabled = true; $('#payb', s.el).textContent = 'Pagos en preparación'; }
     $('#pf', s.el).onsubmit = async (e) => {
       e.preventDefault();
       const btn = $('#payb', s.el);

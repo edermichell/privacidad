@@ -1,0 +1,40 @@
+# Blueprint de Render para Remate Live (https://render.com/docs/blueprint-spec)
+services:
+  - type: web
+    name: remate-live
+    runtime: node
+    rootDir: marketplace
+    # "starter" permite disco persistente (la base de datos y las fotos sobreviven a reinicios y despliegues).
+    # El plan "free" no tiene disco: los datos se borrarían en cada despliegue.
+    plan: starter
+    region: ohio
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    disk:
+      name: remate-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      - key: DATA_DIR
+        value: /var/data
+      - key: TRUST_PROXY
+        value: "1"
+      - key: COMMISSION_RATE
+        value: "0.05"
+      # Se llenan en el panel de Render (no se guardan en el repositorio):
+      - key: PUBLIC_URL
+        sync: false
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_PUBLISHABLE_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+      - key: STRIPE_CONNECT_WEBHOOK_SECRET
+        sync: false

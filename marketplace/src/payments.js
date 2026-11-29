@@ -184,6 +184,29 @@ function normAccount(a) {
 }
 
 /**
+ * Prelanzamiento: la app pública funciona, pero no cobra ni paga hasta configurar Stripe.
+ * Nunca aprueba pagos (a diferencia del simulado), así que es seguro en una URL pública.
+ */
+function createDisabledProvider() {
+  const off = async () => { const e = new Error('Los pagos aún no están activados en Remate Live. Intenta más tarde.'); e.status = 503; throw e; };
+  return {
+    name: 'disabled',
+    minCharge: 0,
+    createCheckout: off,
+    retrieveCheckout: off,
+    expireCheckout: async () => {},
+    chargeForIntent: off,
+    refund: off,
+    transfer: off,
+    createAccount: off,
+    accountLink: off,
+    retrieveAccount: off,
+    loginLink: off,
+    parseWebhook() { throw new Error('Pagos no configurados'); },
+  };
+}
+
+/**
  * Proveedor simulado para desarrollo y demos: aprueba todo al instante.
  * El servidor se niega a usarlo en producción salvo que se autorice explícitamente.
  */
@@ -209,4 +232,4 @@ function createSimulatedProvider({ publicUrl = '' } = {}) {
   };
 }
 
-module.exports = { createStripeProvider, createSimulatedProvider, normAccount, CURRENCY, MIN_CHARGE, APP_TAG };
+module.exports = { createStripeProvider, createSimulatedProvider, createDisabledProvider, normAccount, CURRENCY, MIN_CHARGE, APP_TAG };
