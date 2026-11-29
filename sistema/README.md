@@ -16,6 +16,11 @@ No necesita internet ni instalar librerías: todo se guarda en su propia computa
 
 Luego abra **http://localhost:3000** en el navegador.
 
+### Que se encienda solo con Windows (recomendado)
+Doble clic en **`activar-inicio-automatico.bat`**. El sistema queda funcionando en segundo plano, **sin ventana negra**, y se enciende solo cada vez que prende el computador. Solo tiene que abrir http://localhost:3000 (guárdelo en favoritos).
+- Apagarlo: `detener.bat` · Quitar el inicio automático: `desactivar-inicio-automatico.bat`.
+- En este modo, el registro del servidor queda en `data/servidor.log` y el código de instalación (solo la primera vez) en `data/CODIGO-INSTALACION.txt`.
+
 ### Primera vez
 1. La ventana negra del servidor muestra un **código de instalación** de 6 dígitos.
 2. En el navegador escriba la razón social, el **número de empresa (NIT)**, una **contraseña** (mínimo 10 caracteres, letras y números) y el código.
@@ -28,14 +33,15 @@ Luego abra **http://localhost:3000** en el navegador.
 | Módulo | Qué hace |
 |---|---|
 | **Panel principal** | Ingresos, gastos y utilidad del mes y del año, gráfico de 12 meses, cuentas por cobrar, alertas de vencimientos y cumpleaños. |
-| **Contabilidad** | Libro de ingresos y gastos con cuentas del PUC adaptadas a un estudio de videojuegos (Ads, compras in-app, tiendas, hosting…). Estado de resultados mensual por año, IVA y retenciones por bimestre/cuatrimestre. Exportación a Excel (CSV). |
+| **Contabilidad** | Libro de ingresos y gastos con cuentas del PUC adaptadas a un estudio de videojuegos, con **soportes adjuntos** (foto o PDF). **Cuentas por pagar** a proveedores. **Banco**: importa el extracto CSV, concilia lo que ya está y crea lo que falta con categoría sugerida. **Presupuesto** mensual frente a lo real. Estado de resultados, IVA y retenciones. **Exportación del libro diario a doble partida** para el programa de su contador. |
 | **Facturación y cobros** | Cuentas de cobro numeradas automáticamente con IVA y retenciones; impresión/PDF. Al marcarlas como pagadas el ingreso pasa solo a Contabilidad. |
 | **Clientes y proveedores** | Directorio de terceros (clientes, proveedores, publishers, plataformas). |
-| **Empleados** | Hoja de vida laboral: datos, cargo, área, salario, EPS, pensión, ARL, cuenta bancaria. **Certificado laboral** listo para imprimir. |
-| **Nómina** | Liquidación mensual según la ley colombiana: salud y pensión, fondo de solidaridad, auxilio de transporte, horas extra, recargos, comisiones, deducciones, aportes del empleador (ARL, caja, ICBF, SENA con exoneración art. 114-1 E.T.), provisiones (cesantías, intereses, prima, vacaciones). Desprendibles de pago, resumen y exportación. Al pagarla se registra en Contabilidad. |
+| **Empleados** | Hoja de vida laboral: datos, cargo, área, salario, EPS, pensión, ARL, cuenta bancaria. **Certificado laboral** listo para imprimir. **Vacaciones**: saldo de cada persona (15 días hábiles por año), solicitudes y aprobación; cuenta días hábiles sin domingos ni festivos de Colombia. |
+| **Nómina** | Liquidación mensual según la ley colombiana: salud y pensión, fondo de solidaridad, auxilio de transporte, horas extra, recargos, comisiones, deducciones, **retención en la fuente automática (procedimiento 1)**, aportes del empleador (ARL, caja, ICBF, SENA con exoneración art. 114-1 E.T.), provisiones. **Prima** semestral, **cesantías e intereses** anuales con sus fechas límite, y **liquidación final** con indemnización (art. 64 CST) imprimible. Desprendibles, resumen y exportación. Cada pago se registra en Contabilidad. |
+| **Mi portal** | Cada empleado ve solo lo suyo: desprendibles, certificado laboral, saldo y solicitud de vacaciones, sus tareas y sus datos. El cambio de cuenta bancaria se pide a RR. HH. (no es inmediato, para evitar desvíos de salario). |
 | **Contratos** | Control de contratos con alertas de vencimiento y **borradores automáticos**: laboral, prestación de servicios, confidencialidad (NDA) y genéricos, con cláusulas de propiedad intelectual para videojuegos. |
 | **Documentos** | Archivo digital (Cámara de Comercio, RUT, estatutos, contratos firmados, marcas…) con categorías, fechas de vencimiento y descarga. Máx. 15 MB por archivo. |
-| **Juegos y proyectos** | Portafolio (Último Refugio ya viene registrado): estado, versión, descargas, usuarios activos, calificación. |
+| **Juegos y proyectos** | Portafolio (Último Refugio ya viene registrado). **Jugadores** (Google Analytics/Firebase: activos, nuevos, retención día 1 y 7; servidor multijugador: jugadores en línea). **Google Play** (instalaciones, calificación, ventas y reseñas, con respuesta desde el sistema). **Unity Ads** (ingresos por anuncios). |
 | **Marketing** | Campañas con presupuesto, gasto, CTR, CPI y ROAS; calendario de contenido para redes sociales. |
 | **Tareas y obligaciones** | Pendientes con fecha límite (DIAN, PILA, Cámara de Comercio…), responsables y prioridad. |
 | **Configuración** | Datos de la empresa, parámetros de nómina del año (SMMLV, auxilio de transporte…), respaldo. |
@@ -78,6 +84,41 @@ Google puede tardar hasta 24 horas en activar los permisos de una cuenta nueva. 
 
 > El archivo JSON se guarda solo en tu computadora, no se vuelve a mostrar, no llega al navegador de los usuarios y no se incluye en los respaldos.
 
+## Más datos en tiempo real
+
+- **Responder reseñas**: en Juegos → Google Play, botón «Responder» (máx. 350 caracteres, con plantillas). Requiere el permiso «Responder a reseñas» de la cuenta de servicio.
+- **Google Analytics / Firebase** (Configuración → Integraciones → Jugadores): escriba el ID de la propiedad, agregue el correo de la cuenta de servicio como **Lector** en Analytics y active la **Google Analytics Data API**.
+- **Servidor multijugador**: escriba la dirección de estado de su servidor; debe responder un JSON con números (por ejemplo `{"jugadores_en_linea": 37, "salas_activas": 6}`). Se consulta cada 5 minutos y avisa si deja de responder. En la misma pantalla hay un ejemplo de código.
+
+## Alertas al celular y al correo
+
+En **Configuración → 🔔 Alertas**:
+- **Telegram** (recomendado): cree un bot con @BotFather, pegue el token, escríbale «hola» al bot y pulse «Detectar mi chat».
+- **Correo**: servidor SMTP (Gmail: `smtp.gmail.com`, puerto 465, con una *contraseña de aplicación*).
+
+Avisos disponibles: bloqueos de acceso, vencimientos (contratos, documentos, cuentas por pagar, cobros, prestaciones, tareas), reseñas de 1–2 estrellas, caída de ingresos de Unity, solicitudes de vacaciones y de cambio de cuenta, errores de respaldo e integraciones, servidor caído y un resumen diario. Cada aviso llega una sola vez.
+
+## Usarlo desde el celular
+
+1. Instale **Tailscale** en el computador del sistema y en su celular, con la misma cuenta.
+2. En el computador, active HTTPS en su red de Tailscale (panel de Tailscale → DNS → *HTTPS Certificates*) y ejecute una vez:
+   ```
+   tailscale serve --bg 3000
+   ```
+3. Tailscale le da una dirección como `https://nombre-del-pc.su-red.ts.net`. Ábrala en el celular e inicie sesión.
+4. En el menú del navegador elija **«Instalar app»** o **«Agregar a la pantalla de inicio»**: queda como una app con ícono propio.
+
+Solo los dispositivos de su cuenta de Tailscale pueden entrar; no queda publicado en internet. El sistema detecta el HTTPS de Tailscale y protege la sesión automáticamente.
+
+## Actualizar a una versión nueva
+
+Arrastre el ZIP de la versión nueva **encima de `actualizar.bat`** (o ejecute `npm run actualizar -- ruta\del\archivo.zip`). El actualizador:
+1. detiene el sistema si está encendido,
+2. hace un respaldo de los datos,
+3. guarda una copia del programa anterior en `respaldos/`,
+4. reemplaza solo los archivos del programa (**nunca toca `data/`**), y
+5. lo vuelve a encender.
+
 ## Seguridad incluida
 
 - Contraseña guardada con **scrypt + sal aleatoria** (no se puede leer ni recuperar).
@@ -102,6 +143,9 @@ Para acceso por internet, publíquelo **solo detrás de HTTPS** (por ejemplo Tai
 
 ## Respaldo
 
+**Automático (recomendado):** en *Configuración → Respaldo de datos* elija una carpeta en una USB, disco externo o en la carpeta de Google Drive / OneDrive del computador. Cada día se guarda una copia de la base de datos y de los documentos, conservando las últimas 30. Las copias **no incluyen** las claves de Unity, Google ni de alertas.
+**Restaurar:** con el sistema apagado, ejecute `restaurar.bat` (o `npm run restaurar`) y elija la copia. Los datos actuales se guardan aparte antes de restaurar.
+
 Toda la información está en la carpeta `data/` (base de datos `empresa.db` y carpeta `archivos/`).
 **Copie esa carpeta con regularidad** a un disco externo o nube privada. También puede descargar un respaldo JSON en Configuración → Respaldo.
 La carpeta `data/` está excluida de git para que sus datos nunca se publiquen en GitHub.
@@ -116,6 +160,8 @@ La carpeta `data/` está excluida de git para que sus datos nunca se publiquen e
 
 - `server.js`: servidor HTTP y API (sin dependencias, usa `node:sqlite`).
 - `schema.js`: definición de módulos; agregar un campo aquí lo agrega a la base de datos y a los formularios.
-- `nomina.js`: cálculo de nómina.
+- `nomina.js` y `laboral.js`: nómina, festivos, vacaciones, prestaciones, liquidación y retención.
+- `mod-*.js`: módulos (respaldo, laboral, contable, portal, alertas, analítica); `unity.js`, `googleplay.js`, `notificar.js`: integraciones.
+- `scripts/`: restablecer clave, restaurar respaldo y actualizar.
 - `public/`: interfaz (HTML, CSS y JS sin frameworks).
 - Pruebas: `npm test`.

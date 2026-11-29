@@ -11,6 +11,7 @@
     "start": "node --no-warnings server.js",
     "restablecer-clave": "node --no-warnings scripts/restablecer-clave.js",
     "test": "node --no-warnings --test test/*.test.js",
-    "restaurar": "node --no-warnings scripts/restaurar.js"
+    "restaurar": "node --no-warnings scripts/restaurar.js",
+    "actualizar": "node --no-warnings scripts/actualizar.js"
   }
 }

@@ -27,6 +27,16 @@ const MAX_ARCHIVO = 15 * 1024 * 1024;
 
 fs.mkdirSync(FILES_DIR, { recursive: true });
 
+// Modo oculto (inicio automático): todo lo que el servidor escribe va a data/servidor.log (máx. ~5 MB).
+if (process.env.LOG_FILE) {
+  const archivo = path.resolve(process.env.LOG_FILE);
+  try { if (fs.statSync(archivo).size > 5 * 1024 * 1024) fs.renameSync(archivo, archivo + '.anterior'); } catch { /* aún no existe */ }
+  const escribir = (nivel) => (...a) => { try { fs.appendFileSync(archivo, `[${new Date().toISOString()}] ${nivel}${a.map((x) => (x instanceof Error ? x.stack : typeof x === 'string' ? x : JSON.stringify(x))).join(' ')}\n`); } catch { /* disco lleno o sin permiso */ } };
+  console.log = escribir(''); console.error = escribir('ERROR ');
+}
+const ARCHIVO_PID = path.join(DATA_DIR, 'servidor.pid');
+const ARCHIVO_CODIGO = path.join(DATA_DIR, 'CODIGO-INSTALACION.txt');
+
 // ───────────────────────── Base de datos ─────────────────────────
 const db = new DatabaseSync(path.join(DATA_DIR, 'empresa.db'));
 db.exec(`
@@ -598,6 +608,7 @@ async function api(req, res, url) {
     if (b.razon_social) db.prepare('UPDATE config SET valor = ? WHERE clave = ?').run(String(b.razon_social).slice(0, 200), 'razon_social');
     db.prepare("UPDATE config SET valor = ? WHERE clave = 'nit' AND valor = ''").run(numero);
     CODIGO_INSTALACION = null;
+    fs.rmSync(ARCHIVO_CODIGO, { force: true });
     log('instalacion', 'Cuenta de empresa creada', ip);
     crearSesion(res, req);
     return json(res, 200, { ok: true });
@@ -653,7 +664,7 @@ async function api(req, res, url) {
 
   if (p === '/api/yo' && method === 'GET') {
     const c = getConfig();
-    return json(res, 200, { ...yo, empresa: c.razon_social, modulos: MODULOS, roles: ROLES });
+    return json(res, 200, { ...yo, empresa: c.razon_social, modulos: MODULOS, roles: ROLES, version: ctx.version });
   }
   // Un usuario con contraseña temporal solo puede cambiarla.
   if (yo.debe_cambiar && p !== '/api/cambiar-clave') throw new HttpError(403, 'Debe cambiar su contraseña temporal antes de continuar.');
@@ -1123,8 +1134,26 @@ setInterval(() => {
 }, 60 * 60 * 1000).unref();
 
 function arrancar(port = PORT, host = HOST, silencioso = false) {
-  if (!hayCuenta()) CODIGO_INSTALACION = String(crypto.randomInt(100000, 1000000));
-  return new Promise((resolve) => server.listen(port, host, () => {
+  if (!hayCuenta()) {
+    CODIGO_INSTALACION = String(crypto.randomInt(100000, 1000000));
+    // Si el sistema corre oculto no hay ventana: el código también queda en un archivo (se borra al instalar).
+    if (!silencioso) try { fs.writeFileSync(ARCHIVO_CODIGO, `Código de instalación: ${CODIGO_INSTALACION}\r\nAbra http://localhost:${port} y escríbalo en la pantalla de configuración inicial.\r\n`); } catch { /* sin permiso */ }
+  }
+  return new Promise((resolve, reject) => {
+    server.once('error', (e) => {
+      if (e.code === 'EADDRINUSE') {
+        console.log(`\n  El sistema ya está encendido (o el puerto ${port} está ocupado por otro programa).\n  Abra http://localhost:${port} en su navegador.\n`);
+        if (!silencioso) process.exit(0);
+      }
+      reject(e);
+    });
+    server.listen(port, host, () => {
+    if (!silencioso) {
+      try { fs.writeFileSync(ARCHIVO_PID, String(process.pid)); } catch { /* sin permiso */ }
+      const quitarPid = () => { try { if (fs.readFileSync(ARCHIVO_PID, 'utf8') === String(process.pid)) fs.rmSync(ARCHIVO_PID); } catch { /* ya no está */ } };
+      process.on('exit', quitarPid);
+      for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) process.on(sig, () => { server.close(); try { db.close(); } catch { /* cerrada */ } process.exit(0); });
+    }
     if (!silencioso) {
       const dir = `http://${host === '0.0.0.0' ? 'localhost' : host}:${server.address().port}`;
       console.log('\n  IMPULSO CAPITAL CIUDADANO — Sistema de gestión');
@@ -1138,7 +1167,8 @@ function arrancar(port = PORT, host = HOST, silencioso = false) {
       console.log('  Para detener el servidor presione Ctrl + C.\n');
     }
     resolve({ port: server.address().port, codigo: CODIGO_INSTALACION });
-  }));
+    });
+  });
 }
 
 if (require.main === module) {

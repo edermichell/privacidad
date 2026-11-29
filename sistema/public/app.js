@@ -433,6 +433,7 @@
       <nav class="side" id="side" aria-label="Menú principal">
         <div class="brand"><img src="logo.svg" alt=""><b>${esc(S.config.razon_social || 'IMPULSO CAPITAL CIUDADANO')}</b></div>
         ${MENU.map(([g, items]) => [g, items.filter(([k]) => permitida(k))]).filter(([, items]) => items.length).map(([g, items]) => `<div class="grupo">${esc(g)}</div>${items.map(([k, ic, l]) => `<a href="#/${k}" data-ruta="${k}"><span class="ic">${ic}</span>${esc(l)}</a>`).join('')}`).join('')}
+        <div class="small" style="opacity:.5;padding:18px 10px 4px">Versión ${esc(S.yo.version || '')}</div>
       </nav>
       <div class="main">
         <div class="topbar"><button class="menu-btn" id="menu-btn" aria-label="Abrir menú">☰</button>
