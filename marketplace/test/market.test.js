@@ -115,7 +115,11 @@ test('pago con envío combinado, envío, entrega, depósito al vendedor y reseñ
   await assert.rejects(s.market.payout(s.seller.id), /Conecta tu cuenta/);
 
   await s.market.connectOnboarding(s.seller.id); // en modo simulado la cuenta queda activa
-  await new Promise((r) => setImmediate(r)); // el alta dispara el depósito pendiente
+  await new Promise((r) => setImmediate(r));
+  // Vendedor nuevo: el depósito espera 72 h después de la entrega.
+  assert.equal(s.market.earnings(s.seller.id).available, 29000);
+  s.tick(72 * 60 * 60 * 1000 + 1);
+  assert.equal(await s.market.releaseEligible(), 1);
   e = s.market.earnings(s.seller.id);
   assert.equal(e.available, 0);
   assert.equal(e.withdrawn, 29000);

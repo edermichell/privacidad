@@ -287,6 +287,35 @@ const MIGRATIONS = [
   ALTER TABLE users ADD COLUMN deleted_at INTEGER;
   CREATE INDEX audit_login ON audit_log(user_id, action, ip);
   `,
+  `
+  -- Soporte, retención de pedidos en revisión y control de la cuenta bancaria de depósito
+  ALTER TABLE orders ADD COLUMN hold INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE users ADD COLUMN stripe_bank_fp TEXT;
+  ALTER TABLE users ADD COLUMN stripe_bank_label TEXT;
+  CREATE TABLE tickets (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    order_id INTEGER REFERENCES orders(id),
+    category TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open',   -- open | answered | closed
+    resolution TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX tickets_user ON tickets(user_id, updated_at);
+  CREATE INDEX tickets_status ON tickets(status, updated_at);
+  CREATE INDEX tickets_order ON tickets(order_id);
+  CREATE TABLE ticket_messages (
+    id INTEGER PRIMARY KEY,
+    ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+    user_id INTEGER REFERENCES users(id),
+    is_staff INTEGER NOT NULL DEFAULT 0,
+    body TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX ticket_messages_ticket ON ticket_messages(ticket_id, id);
+  `,
 ];
 
 function migrate(raw) {

@@ -180,7 +180,18 @@ function normAccount(a) {
     payoutsEnabled: !!a.payouts_enabled,
     transfersActive: !!(a.capabilities && a.capabilities.transfers === 'active'),
     requirementsDue: (a.requirements && a.requirements.currently_due ? a.requirements.currently_due.length : 0),
+    bank: bankOf(a),
+    payoutSchedule: a.settings && a.settings.payouts && a.settings.payouts.schedule
+      ? { interval: a.settings.payouts.schedule.interval, delayDays: a.settings.payouts.schedule.delay_days } : null,
   };
+}
+
+/** Cuenta bancaria (o tarjeta) predeterminada a la que Stripe deposita al vendedor. */
+function bankOf(a) {
+  const list = a.external_accounts && Array.isArray(a.external_accounts.data) ? a.external_accounts.data : [];
+  const ext = list.find((x) => x.default_for_currency) || list[0];
+  if (!ext) return null;
+  return { name: ext.bank_name || (ext.brand ? `Tarjeta ${ext.brand}` : 'Cuenta'), last4: ext.last4 || '', fingerprint: ext.fingerprint || ext.id };
 }
 
 /**
@@ -226,7 +237,12 @@ function createSimulatedProvider({ publicUrl = '' } = {}) {
     async transfer() { return { id: id('tr') }; },
     async createAccount() { return { id: id('acct') }; },
     async accountLink() { return `${base}/#/tienda/ganancias?stripe=return`; },
-    async retrieveAccount(accountId) { return { id: accountId, detailsSubmitted: true, payoutsEnabled: true, transfersActive: true, requirementsDue: 0 }; },
+    async retrieveAccount(accountId) {
+      return {
+        id: accountId, detailsSubmitted: true, payoutsEnabled: true, transfersActive: true, requirementsDue: 0,
+        bank: { name: 'Banco de prueba', last4: '0000', fingerprint: 'sim' }, payoutSchedule: { interval: 'daily', delayDays: 2 },
+      };
+    },
     async loginLink() { return null; },
     parseWebhook() { throw new Error('Webhooks no disponibles en modo simulado'); },
   };

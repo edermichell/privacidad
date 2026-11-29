@@ -50,6 +50,7 @@ function createApp({
   requireSellerPayouts = false,
   rateLimits = true,
   backups = true,
+  newSellerHoldMs = null,
 } = {}) {
   const uploadsDir = path.join(dataDir, 'uploads');
   fs.mkdirSync(uploadsDir, { recursive: true });
@@ -65,7 +66,7 @@ function createApp({
     resolveUser: (req) => market.userByToken(parseCookies(req.headers.cookie)[SESSION_COOKIE]),
     showSeller: (id) => market.showSeller(id),
   });
-  market = createMarket({ db, hub, commissionRate, payments: provider, requireSellerPayouts });
+  market = createMarket({ db, hub, commissionRate, payments: provider, requireSellerPayouts, ...(newSellerHoldMs != null ? { newSellerHoldMs } : {}) });
   market.resumeAuctions();
   // Respaldo diario de la base de datos (se conservan 14 días) en DATA_DIR/backups.
   const backupDir = path.join(dataDir, 'backups');
@@ -76,6 +77,7 @@ function createApp({
   } catch { /* sin respaldos previos */ }
   const sweep = () => {
     try { market.autoRelease(); market.cancelUnpaid(); } catch (e) { console.error('Error en tareas periódicas', e); }
+    market.releaseEligible().catch((e) => console.error('Error al reintentar depósitos', e));
     if (backups && Date.now() - lastBackup > 24 * 60 * 60 * 1000) {
       try { db.backup(backupDir); lastBackup = Date.now(); } catch (e) { console.error('Error al respaldar la base de datos', e); }
     }
@@ -188,6 +190,12 @@ function createApp({
   route('POST', '/api/listings/:id/buy', ({ user, params, body }) => market.buyNow(user.id, params.id, body), { rate: 'bid' });
 
   route('GET', '/api/orders', ({ user }) => market.buyerOrders(user.id));
+  route('GET', '/api/orders/:id', ({ user, params }) => market.getOrder(user.id, params.id));
+  route('GET', '/api/support/tickets', ({ user }) => market.listTickets(user.id));
+  route('POST', '/api/support/tickets', ({ user, body }) => market.createTicket(user.id, body), { rate: 'dm' });
+  route('GET', '/api/support/tickets/:id', ({ user, params }) => market.getTicket(user.id, params.id));
+  route('POST', '/api/support/tickets/:id/reply', ({ user, params, body }) => market.replyTicket(user.id, params.id, body), { rate: 'dm' });
+  route('POST', '/api/support/tickets/:id/close', ({ user, params, body }) => market.closeTicket(user.id, params.id, body));
   route('POST', '/api/orders/checkout', ({ user, body }) => market.checkout(user.id, body), { rate: 'pay' });
   route('POST', '/api/orders/pay', ({ user, body }) => market.checkout(user.id, body), { rate: 'pay' });
   route('POST', '/api/payments/:id/sync', ({ user, params }) => market.syncPayment(user.id, params.id), { rate: 'pay' });
@@ -218,6 +226,11 @@ function createApp({
   route('GET', '/api/admin/reports', ({ user }) => market.adminReports(user.id));
   route('POST', '/api/admin/reports/:id/resolve', ({ user, params }) => market.resolveReport(user.id, params.id));
   route('POST', '/api/admin/users/:id/suspend', ({ user, params, body }) => market.suspendUser(user.id, params.id, body.on !== false));
+  route('GET', '/api/admin/users', ({ user, query }) => market.adminUsers(user.id, query.get('q')));
+  route('POST', '/api/admin/users/:id/strikes/reset', ({ user, params }) => market.adminResetStrikes(user.id, params.id));
+  route('GET', '/api/admin/tickets', ({ user, query }) => market.adminTickets(user.id, query.get('status') || undefined));
+  route('GET', '/api/admin/held', ({ user }) => market.adminHeldOrders(user.id));
+  route('POST', '/api/admin/orders/:id/resolve', ({ user, params, body }) => market.adminResolveOrder(user.id, params.id, body), { rate: 'sensitive' });
   route('GET', '/api/admin/audit', ({ user, query }) => market.adminAudit(user.id, query.get('limit')));
 
   // ───────────────────────── Utilidades HTTP ─────────────────────────

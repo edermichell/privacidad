@@ -77,7 +77,7 @@ test('Stripe de punta a punta por HTTP: Connect, Checkout, webhook firmado, depÃ
   const fake = fakeStripe();
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'remate-stripe-'));
   const payments = createStripeProvider({ client: fake, webhookSecret: [WHSEC, WHSEC_CONNECT], publicUrl: PUBLIC });
-  const { server, market } = createApp({ dataDir, payments, publicUrl: PUBLIC, requireSellerPayouts: true, rateLimits: false });
+  const { server, market } = createApp({ dataDir, payments, publicUrl: PUBLIC, requireSellerPayouts: true, rateLimits: false, newSellerHoldMs: 0 });
   await new Promise((r) => server.listen(0, r));
   t.after(() => { server.close(); fs.rmSync(dataDir, { recursive: true, force: true }); });
   const base = `http://127.0.0.1:${server.address().port}`;

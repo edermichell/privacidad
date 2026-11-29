@@ -18,6 +18,24 @@ const DAY = 24 * 60 * 60 * 1000;
 const HOUR = 60 * 60 * 1000;
 const SESSION_TTL = 30 * DAY;
 const REPORT_TARGETS = ['user', 'show', 'listing'];
+const SHIP_BY_MS = 5 * DAY; //             plazo para enviar un pedido pagado
+const NEW_SELLER_HOLD_MS = 72 * HOUR; //   retención extra para vendedores nuevos
+const NEW_SELLER_SALES = 3; //             ventas depositadas para dejar de ser "nuevo"
+const TICKET_CATEGORIES = {
+  pedido: 'Problema con un pedido',
+  pago: 'Pagos y reembolsos',
+  cuenta: 'Mi cuenta',
+  vendedor: 'Vender en Remate Live',
+  otro: 'Otro',
+};
+/** Enlace de rastreo por paquetería (búsqueda como respaldo para las demás). */
+function trackingUrl(carrier, tracking) {
+  if (!tracking) return null;
+  const t = encodeURIComponent(tracking);
+  if (/dhl/i.test(carrier)) return `https://www.dhl.com/mx-es/home/rastreo.html?tracking-id=${t}`;
+  if (/fedex/i.test(carrier)) return `https://www.fedex.com/fedextrack/?trknbr=${t}`;
+  return `https://www.google.com/search?q=${encodeURIComponent(`${carrier || ''} rastreo ${tracking}`)}`;
+}
 
 class AppError extends Error {
   constructor(status, message, code) {
@@ -65,6 +83,7 @@ function createMarket({
   unpaidGraceMs = 48 * HOUR, //       tras este plazo, un pedido sin pagar bloquea nuevas pujas/compras
   unpaidCancelMs = 72 * HOUR, //      y tras este, se cancela automáticamente con una falta (strike)
   maxStrikes = 3,
+  newSellerHoldMs = NEW_SELLER_HOLD_MS, // retención para vendedores con menos de 3 ventas depositadas
 }) {
   const timers = new Map();
   const chatRate = new Map();
@@ -204,6 +223,11 @@ function createMarket({
       paymentPending: payment && ['open', 'processing'].includes(payment.status) && o.status === 'pending_payment' ? payment.status : null,
       refunded: !!o.refund_id,
       transferred: o.transfer_status === 'done',
+      hold: !!o.hold,
+      trackingUrl: trackingUrl(o.carrier, o.tracking),
+      shipBy: o.status === 'paid' && o.fulfillment === 'ship' && o.paid_at ? o.paid_at + SHIP_BY_MS : null,
+      lateShipment: o.status === 'paid' && o.fulfillment === 'ship' && !!o.paid_at && now() - o.paid_at > SHIP_BY_MS,
+      supportTicket: (() => { const tk = db.get('SELECT id, status FROM tickets WHERE order_id = ? ORDER BY id DESC LIMIT 1', o.id); return tk ? { id: tk.id, status: tk.status } : null; })(),
     };
   }
 
@@ -1433,6 +1457,11 @@ function createMarket({
       const seller = userById(o.seller_id);
       const p = o.payment_id ? db.get('SELECT * FROM payments WHERE id = ?', o.payment_id) : null;
       if (p && p.disputed) throw new AppError(409, 'el pago está en disputa');
+      if (o.hold) throw new AppError(409, 'el pedido está en revisión de soporte');
+      const deposited = db.get("SELECT COUNT(*) n FROM orders WHERE seller_id = ? AND transfer_status = 'done' AND seller_net > 0", o.seller_id).n;
+      if (deposited < NEW_SELLER_SALES && o.delivered_at && now() - o.delivered_at < newSellerHoldMs) {
+        throw new AppError(409, 'protección para vendedores nuevos: se deposita 72 h después de la entrega');
+      }
       if (o.seller_net <= 0) {
         db.run("UPDATE orders SET transfer_status = 'done', transfer_id = 'sin_monto' WHERE id = ?", o.id);
         return { orderId: o.id, amount: 0, transferId: null };
@@ -1465,7 +1494,9 @@ function createMarket({
     const isBuyer = o.buyer_id === userId;
     const isSeller = o.seller_id === userId;
     if (!isBuyer && !isSeller) fail(403, 'Ese pedido no es tuyo');
-    if (isBuyer && o.status !== 'pending_payment') fail(400, 'Contacta al vendedor para cancelar un pedido pagado');
+    const lateShipment = o.status === 'paid' && o.fulfillment === 'ship' && !!o.paid_at && now() - o.paid_at > SHIP_BY_MS;
+    if (isBuyer && o.status !== 'pending_payment' && !lateShipment) fail(400, 'Contacta al vendedor para cancelar un pedido pagado');
+    if (isBuyer && lateShipment) audit(o.seller_id, 'late_shipment', `pedido #${o.id} cancelado por el comprador`);
     if (isSeller && !['pending_payment', 'paid'].includes(o.status)) fail(400, 'No se puede cancelar un pedido enviado');
     if (o.status === 'pending_payment' && o.payment_id) {
       const p = await reconcile(mustPayment(o.payment_id));
@@ -1623,6 +1654,15 @@ function createMarket({
       'UPDATE users SET stripe_details_submitted = ?, stripe_payouts_enabled = ?, stripe_transfers_active = ? WHERE id = ?',
       a.detailsSubmitted ? 1 : 0, a.payoutsEnabled ? 1 : 0, a.transfersActive ? 1 : 0, u.id,
     );
+    if (a.bank && a.bank.fingerprint) {
+      const label = `${a.bank.name} •••• ${a.bank.last4}`;
+      if (u.stripe_bank_fp && u.stripe_bank_fp !== a.bank.fingerprint) {
+        audit(u.id, 'payout_bank_changed', `${u.stripe_bank_label || '?'} → ${label}`);
+        notify(u.id, `🏦 Tu cuenta de depósito cambió a ${label}. Si no fuiste tú, contacta a soporte de inmediato.`, '#/ayuda');
+        notifyAdmins(`🏦 @${u.username} cambió su cuenta de depósito (${u.stripe_bank_label || '?'} → ${label}).`, '#/admin');
+      }
+      if (u.stripe_bank_fp !== a.bank.fingerprint) db.run('UPDATE users SET stripe_bank_fp = ?, stripe_bank_label = ? WHERE id = ?', a.bank.fingerprint, label, u.id);
+    }
     if (!u.stripe_transfers_active && a.transfersActive) {
       audit(u.id, 'stripe_ready', a.id);
       notify(u.id, '✅ Tu cuenta de Stripe está lista: ya puedes vender en vivo y recibir depósitos.', '#/tienda/ganancias');
@@ -1649,9 +1689,140 @@ function createMarket({
 
   async function connectStatus(sellerId) {
     const u = mustUser(sellerId);
-    if (u.stripe_account_id) applyAccount(await payments.retrieveAccount(u.stripe_account_id));
-    return stripeStatus(mustUser(sellerId));
+    let a = null;
+    if (u.stripe_account_id) { a = await payments.retrieveAccount(u.stripe_account_id); applyAccount(a); }
+    const deposited = db.get("SELECT COUNT(*) n FROM orders WHERE seller_id = ? AND transfer_status = 'done' AND seller_net > 0", sellerId).n;
+    return {
+      ...stripeStatus(mustUser(sellerId)),
+      bank: a && a.bank ? { name: a.bank.name, last4: a.bank.last4 } : null,
+      payoutSchedule: a ? a.payoutSchedule : null,
+      requirementsDue: a ? a.requirementsDue : 0,
+      newSeller: deposited < NEW_SELLER_SALES,
+    };
   }
+
+  /** Reintenta los depósitos pendientes (vendedores listos, sin retención). Se ejecuta periódicamente. */
+  async function releaseEligible() {
+    const rows = db.all(
+      `SELECT o.id FROM orders o JOIN users u ON u.id = o.seller_id
+       WHERE o.status = 'delivered' AND o.transfer_status IS NULL AND o.hold = 0 AND o.seller_net > 0
+       AND u.stripe_transfers_active = 1 AND u.suspended_at IS NULL ORDER BY o.delivered_at LIMIT 50`,
+    );
+    let done = 0;
+    for (const { id } of rows) {
+      try {
+        const t = await transferOrder(id);
+        if (t && t.amount > 0) {
+          done++;
+          notify(mustOrder(id).seller_id, `💸 Depositamos $${(t.amount / 100).toFixed(2)} del pedido #${id} a tu cuenta de Stripe.`, '#/tienda/ganancias');
+        }
+      } catch { /* sigue retenido; se reintenta en la siguiente ronda */ }
+    }
+    return done;
+  }
+
+  // ───────────────────────── Detalle de pedido ─────────────────────────
+  function getOrder(userId, id) {
+    const o = mustOrder(id);
+    const u = mustUser(userId);
+    if (o.buyer_id !== userId && o.seller_id !== userId && u.role !== 'admin') fail(404, 'Pedido no encontrado');
+    return { ...orderOut(o), viewerRole: o.buyer_id === userId ? 'buyer' : o.seller_id === userId ? 'seller' : 'admin' };
+  }
+
+  // ───────────────────────── Soporte ─────────────────────────
+  function ticketOut(t) {
+    const o = t.order_id ? db.get('SELECT id, title, status, hold FROM orders WHERE id = ?', t.order_id) : null;
+    return {
+      id: t.id, category: t.category, categoryLabel: TICKET_CATEGORIES[t.category] || t.category, subject: t.subject,
+      status: t.status, resolution: t.resolution, createdAt: t.created_at, updatedAt: t.updated_at,
+      user: publicUser(userById(t.user_id)),
+      order: o ? { id: o.id, title: o.title, status: o.status, hold: !!o.hold } : null,
+    };
+  }
+  const mustTicket = (userId, id) => {
+    const t = db.get('SELECT * FROM tickets WHERE id = ?', Number(id));
+    if (!t || (t.user_id !== userId && mustUser(userId).role !== 'admin')) fail(404, 'Solicitud no encontrada');
+    return t;
+  };
+
+  function createTicket(userId, { category, subject, body, orderId } = {}) {
+    if (!TICKET_CATEGORIES[category]) fail(400, 'Elige una categoría');
+    subject = str(subject, 120, 'Asunto', { min: 3 });
+    body = str(body, 4000, 'Mensaje', { min: 5 });
+    const open = db.get("SELECT COUNT(*) n FROM tickets WHERE user_id = ? AND status != 'closed'", userId).n;
+    if (open >= 5) fail(429, 'Tienes 5 solicitudes abiertas. Espera respuesta antes de abrir otra.');
+    let o = null;
+    if (orderId) {
+      o = mustOrder(orderId);
+      if (o.buyer_id !== userId && o.seller_id !== userId) fail(403, 'Ese pedido no es tuyo');
+    }
+    let held = false;
+    const id = db.tx(() => {
+      const tid = db.insert(
+        'INSERT INTO tickets (user_id, order_id, category, subject, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+        userId, o ? o.id : null, category, subject, now(), now(),
+      );
+      db.insert('INSERT INTO ticket_messages (ticket_id, user_id, body, created_at) VALUES (?, ?, ?, ?)', tid, userId, body, now());
+      // Protección al comprador: el depósito al vendedor se pausa mientras soporte revisa.
+      if (o && category === 'pedido' && o.buyer_id === userId && ['paid', 'shipped', 'delivered'].includes(o.status) && o.transfer_status !== 'done') {
+        db.run('UPDATE orders SET hold = 1 WHERE id = ?', o.id);
+        held = true;
+      }
+      return tid;
+    });
+    if (held) notify(o.seller_id, `🛟 El comprador reportó un problema con el pedido #${o.id}. El depósito queda en pausa mientras soporte lo revisa.`, `#/pedido/${o.id}`);
+    notifyAdmins(`🛟 Nueva solicitud de soporte #${id}: ${subject}`, `#/soporte/${id}`);
+    audit(userId, 'ticket_created', `#${id}${held ? ' (pedido retenido)' : ''}`);
+    return getTicket(userId, id);
+  }
+
+  function getTicket(userId, id) {
+    const t = mustTicket(userId, id);
+    const messages = db.all(
+      `SELECT m.id, m.body, m.is_staff, m.user_id, m.created_at, u.username FROM ticket_messages m LEFT JOIN users u ON u.id = m.user_id
+       WHERE m.ticket_id = ? ORDER BY m.id`, t.id,
+    ).map((m) => ({
+      id: m.id, body: m.body, isStaff: !!m.is_staff, mine: m.user_id === userId,
+      author: m.is_staff ? 'Soporte Remate Live' : `@${m.username}`, createdAt: m.created_at,
+    }));
+    return { ...ticketOut(t), messages, canStaff: mustUser(userId).role === 'admin' };
+  }
+
+  function listTickets(userId) {
+    return db.all('SELECT * FROM tickets WHERE user_id = ? ORDER BY updated_at DESC LIMIT 100', userId).map(ticketOut);
+  }
+
+  function replyTicket(userId, id, { body } = {}) {
+    const t = mustTicket(userId, id);
+    if (t.status === 'closed') fail(400, 'La solicitud está cerrada; abre una nueva si lo necesitas');
+    body = str(body, 4000, 'Mensaje', { min: 2 });
+    const staff = t.user_id !== userId; // solo un admin puede responder una solicitud ajena
+    db.insert('INSERT INTO ticket_messages (ticket_id, user_id, is_staff, body, created_at) VALUES (?, ?, ?, ?, ?)', t.id, userId, staff ? 1 : 0, body, now());
+    db.run('UPDATE tickets SET status = ?, updated_at = ? WHERE id = ?', staff ? 'answered' : 'open', now(), t.id);
+    if (staff) notify(t.user_id, `💬 Soporte respondió tu solicitud #${t.id}: ${t.subject}`, `#/soporte/${t.id}`);
+    else notifyAdmins(`💬 Nueva respuesta en la solicitud #${t.id}`, `#/soporte/${t.id}`);
+    return getTicket(userId, t.id);
+  }
+
+  async function closeTicket(userId, id, { resolution } = {}) {
+    const t = mustTicket(userId, id);
+    if (t.status === 'closed') return getTicket(userId, t.id);
+    const note = str(resolution || (t.user_id === userId ? 'Cerrada por el usuario' : 'Resuelta por soporte'), 300, 'Resolución', { required: false });
+    db.run("UPDATE tickets SET status = 'closed', resolution = ?, updated_at = ? WHERE id = ?", note, now(), t.id);
+    // Si el comprador cierra su propia solicitud, el depósito del pedido se reanuda.
+    if (t.order_id && t.user_id === userId) {
+      const o = mustOrder(t.order_id);
+      const otherOpen = db.get("SELECT 1 FROM tickets WHERE order_id = ? AND status != 'closed'", o.id);
+      if (o.hold && !otherOpen) {
+        db.run('UPDATE orders SET hold = 0 WHERE id = ?', o.id);
+        notify(o.seller_id, `✅ El comprador cerró su reporte del pedido #${o.id}. El depósito se reanuda.`, `#/pedido/${o.id}`);
+        if (o.status === 'delivered') await releaseFunds(o.id);
+      }
+    }
+    if (t.user_id !== userId) notify(t.user_id, `✅ Tu solicitud #${t.id} se cerró: ${note}`, `#/soporte/${t.id}`);
+    return getTicket(userId, t.id);
+  }
+
 
   async function connectDashboard(sellerId, { code } = {}) {
     requireSecondFactor(sellerId, code);
@@ -1710,7 +1881,92 @@ function createMarket({
       paymentsInReview: db.all("SELECT id, buyer_id buyerId, amount, payment_intent paymentIntent, created_at createdAt FROM payments WHERE status = 'review' ORDER BY id DESC LIMIT 50").map((r) => ({ ...r })),
       disputed: db.all('SELECT id, buyer_id buyerId, amount, payment_intent paymentIntent FROM payments WHERE disputed = 1 ORDER BY id DESC LIMIT 50').map((r) => ({ ...r })),
       provider: payments.name,
+      newUsers7d: n('SELECT COUNT(*) n FROM users WHERE created_at > ?', now() - 7 * DAY),
+      openTickets: n("SELECT COUNT(*) n FROM tickets WHERE status = 'open'"),
+      heldOrders: n('SELECT COUNT(*) n FROM orders WHERE hold = 1'),
+      lateShipments: n("SELECT COUNT(*) n FROM orders WHERE status = 'paid' AND fulfillment = 'ship' AND paid_at < ?", now() - SHIP_BY_MS),
+      salesByDay: (() => {
+        const start = new Date(now());
+        start.setHours(0, 0, 0, 0);
+        start.setDate(start.getDate() - 13);
+        const rows = db.all(
+          "SELECT paid_at, price * quantity amount FROM orders WHERE paid_at >= ? AND status IN ('paid','shipped','delivered')", start.getTime(),
+        );
+        const days = Array.from({ length: 14 }, (_, i) => { const d = new Date(start); d.setDate(d.getDate() + i); return { day: d.getTime(), amount: 0, orders: 0 }; });
+        for (const r of rows) {
+          const i = days.findIndex((d, k) => r.paid_at >= d.day && (k === 13 || r.paid_at < days[k + 1].day));
+          if (i >= 0) { days[i].amount += r.amount; days[i].orders++; }
+        }
+        return days;
+      })(),
     };
+  }
+
+  function adminUsers(adminId, q = '') {
+    assertAdmin(adminId);
+    const like = `%${String(q || '').trim().slice(0, 40)}%`;
+    return db.all(
+      `SELECT u.*, (SELECT COUNT(*) FROM orders o WHERE o.seller_id = u.id AND o.status IN ('paid','shipped','delivered')) sales,
+       (SELECT COUNT(*) FROM orders o WHERE o.buyer_id = u.id AND o.status IN ('paid','shipped','delivered')) purchases
+       FROM users u WHERE u.deleted_at IS NULL AND (u.username LIKE ? OR u.display_name LIKE ?) ORDER BY u.id DESC LIMIT 50`, like, like,
+    ).map((u) => ({
+      ...publicUser(u), role: u.role, suspended: !!u.suspended_at, strikes: u.strikes, createdAt: u.created_at,
+      sales: u.sales, purchases: u.purchases, stripe: stripeStatus(u), twoFactor: !!u.totp_enabled, bank: u.stripe_bank_label,
+    }));
+  }
+
+  function adminResetStrikes(adminId, userId) {
+    assertAdmin(adminId);
+    const u = mustUser(Number(userId));
+    db.run('UPDATE users SET strikes = 0 WHERE id = ?', u.id);
+    audit(adminId, 'strikes_reset', `@${u.username}`);
+    return { ok: true };
+  }
+
+  function adminTickets(adminId, status) {
+    assertAdmin(adminId);
+    const where = status && ['open', 'answered', 'closed'].includes(status) ? 'WHERE status = ?' : '';
+    return db.all(`SELECT * FROM tickets ${where} ORDER BY status = 'open' DESC, updated_at DESC LIMIT 200`, ...(where ? [status] : [])).map(ticketOut);
+  }
+
+  function adminHeldOrders(adminId) {
+    assertAdmin(adminId);
+    return db.all('SELECT * FROM orders WHERE hold = 1 ORDER BY id DESC LIMIT 100').map(orderOut);
+  }
+
+  /** Resuelve un pedido en revisión: liberar el depósito al vendedor o reembolsar al comprador. */
+  async function adminResolveOrder(adminId, orderId, { action, note } = {}) {
+    assertAdmin(adminId);
+    const o = mustOrder(orderId);
+    const text = str(note, 300, 'Nota', { required: false });
+    if (action === 'release') {
+      db.run('UPDATE orders SET hold = 0 WHERE id = ?', o.id);
+      audit(adminId, 'order_released', `pedido #${o.id}`);
+      notify(o.seller_id, `✅ Soporte liberó el pedido #${o.id}.${text ? ` ${text}` : ''}`, `#/pedido/${o.id}`);
+      notify(o.buyer_id, `Soporte revisó tu reporte del pedido #${o.id} y lo cerró a favor del vendedor.${text ? ` ${text}` : ''}`, `#/pedido/${o.id}`);
+      if (o.status === 'delivered') await releaseFunds(o.id);
+    } else if (action === 'refund') {
+      if (!['paid', 'shipped', 'delivered'].includes(o.status)) fail(400, 'Solo se reembolsan pedidos pagados');
+      const p = o.payment_id ? mustPayment(o.payment_id) : null;
+      const amount = o.price * o.quantity + o.shipping_cost;
+      let refundId = null;
+      if (p && p.provider !== 'free' && amount > 0) {
+        if (p.disputed) fail(409, 'El pago está en disputa: se resuelve en Stripe');
+        refundId = (await payments.refund({
+          paymentIntent: p.payment_intent, amount, idempotencyKey: `refund-order-${o.id}`, metadata: { order_id: String(o.id), by: 'support' },
+        })).id;
+      }
+      db.run("UPDATE orders SET status = 'cancelled', cancelled_at = ?, refund_id = ?, hold = 0 WHERE id = ?", now(), refundId, o.id);
+      if (o.transfer_status === 'done') audit(adminId, 'refund_after_transfer', `pedido #${o.id}: ya se había depositado al vendedor; la plataforma absorbe $${(amount / 100).toFixed(2)}`);
+      audit(adminId, 'order_refunded', `pedido #${o.id}: ${amount} (${refundId || 'sin cargo'})`);
+      notify(o.buyer_id, `↩︎ Soporte reembolsó $${(amount / 100).toFixed(2)} del pedido #${o.id}.${text ? ` ${text}` : ''}`, `#/pedido/${o.id}`);
+      notify(o.seller_id, `Soporte reembolsó al comprador el pedido #${o.id}.${text ? ` ${text}` : ''}`, `#/pedido/${o.id}`);
+    } else {
+      fail(400, 'Acción inválida');
+    }
+    db.run("UPDATE tickets SET status = 'closed', resolution = ?, updated_at = ? WHERE order_id = ? AND status != 'closed'",
+      text || (action === 'refund' ? 'Reembolsado por soporte' : 'Resuelto a favor del vendedor'), now(), o.id);
+    return orderOut(mustOrder(o.id));
   }
 
   function adminReports(adminId) {
@@ -1860,10 +2116,12 @@ function createMarket({
     earnings, withdraw, payout, transferOrder, dashboard, connectOnboarding, connectStatus, connectDashboard,
     changePassword, logoutOthers, listSessions, audit,
     loginTwoFactor, twoFactorSetup, twoFactorEnable, twoFactorDisable, exportData, deleteAccount,
+    getOrder, releaseEligible, createTicket, getTicket, listTickets, replyTicket, closeTicket,
+    adminUsers, adminResetStrikes, adminTickets, adminHeldOrders, adminResolveOrder,
     banUser, listBans, report, adminOverview, adminReports, resolveReport, suspendUser, adminAudit,
     listNotifications, readNotifications, conversations, thread, sendMessage, search, stop,
     showSeller: (id) => { const s = db.get('SELECT seller_id FROM shows WHERE id = ?', Number(id)); return s ? s.seller_id : null; },
   };
 }
 
-module.exports = { createMarket, AppError, CATEGORIES, CONDITIONS };
+module.exports = { createMarket, AppError, CATEGORIES, CONDITIONS, TICKET_CATEGORIES, trackingUrl };
