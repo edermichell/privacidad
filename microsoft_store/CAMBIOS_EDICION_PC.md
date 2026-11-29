@@ -36,3 +36,25 @@ python3 herramientas/build_pc.py <assets/index.html de Android> web <icono_play_
 W=$PWD/web node herramientas/testpc.js
 ```
 Después, sube el contenido de `web/` al repo `ultimo-refugio`.
+
+---
+
+# Edición PC 18.8 · compras con Microsoft Store
+- En la **app instalada desde Microsoft Store**, la tienda vende **Pack Fundador (79 MXN)**, **Trajes premium (39 MXN)** y **5 cajas (19 MXN)**. Se paga con la cuenta de Microsoft del jugador, usando la Digital Goods API de Edge (el sistema oficial de Microsoft para juegos web en su tienda).
+- **En el navegador** (github.io) no cambia nada: sin compras y con los trajes incluidos. **Quien ya tenía los trajes en PC los conserva.**
+- Sin anuncios, igual que antes. «Buen anfitrión» no se vende en PC.
+- Hay **«Restaurar compras»** (Fundador y Trajes vuelven en otro PC con la misma cuenta).
+- **Cajas:** se entregan y se consumen. Si la app se cierra a medias, al volver a abrirla se entregan una sola vez.
+- **Hasta que crees los complementos en Partner Center**, la app no muestra paquetes: se ve como hoy. Los pasos están en `GUIA_COMPRAS_MICROSOFT_STORE.md`.
+
+**Prueba `herramientas/testpcs.js`** (tienda de Microsoft simulada): **19 de 19**.
+- Precios 79 / 39 / 19 MXN; trajes bloqueados en la app de la Store.
+- La tienda se llama «Tienda · Microsoft Store» y vende los 3 paquetes, sin «Sin anuncios» ni «Buen anfitrión».
+- Comprar **trajes** los desbloquea. Comprar **cajas** da +5 y las consume.
+- **Cancelar** no da nada.
+- **Compras pendientes** se entregan una sola vez, y aunque falle «consumir» no se duplican.
+- El **Fundador** da +3 cajas y el traje dorado.
+- **Restaurar** en otro PC devuelve Fundador y Trajes.
+- **En el navegador** o con la Store rota, todo queda como antes. Sin errores.
+
+**No probado:** una compra real en un Windows con la app de la Store (aquí no hay Windows). Esa prueba es la del paso 4 de la guía.

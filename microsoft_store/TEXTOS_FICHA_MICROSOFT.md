@@ -11,7 +11,7 @@ Partner Center → envío → **Fichas de Store → Español (México)**.
 
 ## Descripción breve (Partner Center: «Short description», aparece arriba en los juegos)
 ```
-Sobrevive a la horda zombi en una ciudad abierta en pixel art isométrico: saquea, fabrica, construye tu refugio y juega con amigos en salas en línea. Gratis, sin anuncios y sin compras.
+Sobrevive a la horda zombi en una ciudad abierta en pixel art isométrico: saquea, fabrica, construye tu refugio y juega con amigos en salas en línea. Gratis y sin anuncios, con compras opcionales.
 ```
 
 ## Descripción
@@ -21,7 +21,7 @@ La ciudad cayó. Los muertos caminan por las calles y tú eres uno de los pocos 
 Último Refugio es un juego de supervivencia zombi en pixel art isométrico. Explora una ciudad abierta, saquea casas, tiendas, hospitales y comisarías, fabrica armas y herramientas, y levanta tu propio refugio antes de que caiga la noche.
 
 EDICIÓN PC
-• Gratis, sin anuncios y sin compras: el juego completo, trajes incluidos.
+• Gratis y sin anuncios: el juego completo. Compras opcionales (trajes, Pack Fundador y cajas).
 • Teclado y ratón o mando, en pantalla completa.
 • Se juega sin conexión en la partida individual.
 
@@ -63,7 +63,7 @@ Salas en línea de hasta 10 jugadores con chat de voz de proximidad
 Zonas Rojas en cuarentena con el mejor botín
 Sala PvP opcional con alianzas y traiciones
 Teclado y ratón o mando · se juega sin conexión
-Gratis, sin anuncios y sin compras
+Gratis, sin anuncios; compras opcionales
 ```
 
 ## Novedades de esta versión
@@ -95,7 +95,7 @@ Primera versión para PC (18.5): historia que avanza día a día, animaciones co
 ## Notas para la certificación (Opciones de envío → Notes for certification)
 ```
 Último Refugio is a free single-player and online zombie survival game (UI in Spanish), packaged as a PWA with PWABuilder and hosted on GitHub Pages.
-- No account or login is required. No ads and no in-app purchases in the PC edition.
+- No account or login is required. No ads in the PC edition. Optional in-app purchases (cosmetic outfits, a Founder pack and supply crates) use the Microsoft Store billing (Digital Goods API, add-on IDs: vip, skins, crates5). The store is in Pause > Tienda.
 - Single player works offline (service worker cache). Online rooms (menu > MULTIJUGADOR) connect to our own game server over HTTPS/WSS.
 - Controls: WASD/arrows to move, mouse click or Space to attack, E to use, I inventory, M map, Esc pause. Gamepad supported.
 - Optional proximity voice chat in online rooms uses the microphone only while the player presses the talk button.
@@ -107,7 +107,7 @@ Primera versión para PC (18.5): historia que avanza día a día, animaciones co
 ## (Opcional) English listing
 **Short description**
 ```
-Survive the zombie horde in an open isometric pixel-art city: scavenge, craft, build your shelter and play with friends in online rooms. Free, no ads, no purchases. (Game text in Spanish.)
+Survive the zombie horde in an open isometric pixel-art city: scavenge, craft, build your shelter and play with friends in online rooms. Free, no ads, optional in-app purchases. (Game text in Spanish.)
 ```
 **Description**
 ```
@@ -116,7 +116,7 @@ The city has fallen. The dead walk the streets and you are one of the few left. 
 Último Refugio is a zombie survival game in isometric pixel art. Explore an open city, scavenge houses, stores, hospitals and police stations, craft weapons and tools, and build your own shelter before night falls.
 
 PC EDITION
-• Free, no ads and no purchases: the full game, outfits included.
+• Free and no ads: the full game. Optional purchases (outfits, Founder pack and crates).
 • Keyboard and mouse or gamepad, full screen.
 • Single player works offline.
 • Game text is in Spanish.

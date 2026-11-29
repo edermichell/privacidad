@@ -1,0 +1,102 @@
+    /* ======================= v18.7: mando (Xbox o genérico) =======================
+       El WebView no trae la API Gamepad: la app lee botones, sticks, gatillos y cruceta del mando y el juego los consulta
+       en cada cuadro con AndroidMonet.pad(). Los botones del mando se consumen aquí, así B no actúa como «Atrás». */
+    private volatile int padBits = 0, padHat = 0;
+    private final float[] padAx = new float[6];   // lx, ly, rx, ry, gatillo izq., gatillo der.
+    private volatile String padName = "";
+    private volatile long padChk = 0;
+    private volatile boolean padOn = false;
+
+    private static int padBit(int code) {
+        switch (code) {
+            case KeyEvent.KEYCODE_BUTTON_A: return 0;
+            case KeyEvent.KEYCODE_BUTTON_B: return 1;
+            case KeyEvent.KEYCODE_BUTTON_X: return 2;
+            case KeyEvent.KEYCODE_BUTTON_Y: return 3;
+            case KeyEvent.KEYCODE_BUTTON_L1: return 4;
+            case KeyEvent.KEYCODE_BUTTON_R1: return 5;
+            case KeyEvent.KEYCODE_BUTTON_L2: return 6;
+            case KeyEvent.KEYCODE_BUTTON_R2: return 7;
+            case KeyEvent.KEYCODE_BUTTON_SELECT: return 8;
+            case KeyEvent.KEYCODE_BUTTON_START: return 9;
+            case KeyEvent.KEYCODE_BUTTON_THUMBL: return 10;
+            case KeyEvent.KEYCODE_BUTTON_THUMBR: return 11;
+            case KeyEvent.KEYCODE_DPAD_UP: return 12;
+            case KeyEvent.KEYCODE_DPAD_DOWN: return 13;
+            case KeyEvent.KEYCODE_DPAD_LEFT: return 14;
+            case KeyEvent.KEYCODE_DPAD_RIGHT: return 15;
+            case KeyEvent.KEYCODE_BUTTON_MODE: return 16;
+            default: return -1;
+        }
+    }
+
+    private static boolean isPadSource(int src) {
+        return (src & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD || (src & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK;
+    }
+
+    private void padSeen(InputDevice d) {
+        padOn = true;
+        if (d != null && d.getName() != null) padName = d.getName().replace('|', ' ');
+    }
+
+    private static float padAxis(MotionEvent e, int axis) {
+        InputDevice d = e.getDevice(); if (d == null) return 0f;
+        InputDevice.MotionRange r = d.getMotionRange(axis, e.getSource()); if (r == null) return 0f;
+        float v = e.getAxisValue(axis);
+        return Math.abs(v) > r.getFlat() ? v : 0f;
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent e) {
+        int code = e.getKeyCode(); InputDevice d = e.getDevice();
+        boolean fromPad = isPadSource(e.getSource()) || (d != null && !d.isVirtual() && isPadSource(d.getSources())) || KeyEvent.isGamepadButton(code);
+        if (fromPad) {
+            int b = padBit(code);
+            if (b < 0 && code == KeyEvent.KEYCODE_BACK) b = 1;   // algunos mandos mandan «Atrás» con el botón B
+            if (b >= 0) {
+                padSeen(d);
+                if (e.getAction() == KeyEvent.ACTION_DOWN) padBits |= (1 << b);
+                else if (e.getAction() == KeyEvent.ACTION_UP) padBits &= ~(1 << b);
+                return true;
+            }
+        }
+        return super.dispatchKeyEvent(e);
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent e) {
+        if (isPadSource(e.getSource()) && e.getAction() == MotionEvent.ACTION_MOVE) {
+            padSeen(e.getDevice());
+            padAx[0] = padAxis(e, MotionEvent.AXIS_X); padAx[1] = padAxis(e, MotionEvent.AXIS_Y);
+            float rx = padAxis(e, MotionEvent.AXIS_Z), ry = padAxis(e, MotionEvent.AXIS_RZ);
+            if (rx == 0f && ry == 0f) { rx = padAxis(e, MotionEvent.AXIS_RX); ry = padAxis(e, MotionEvent.AXIS_RY); }
+            padAx[2] = rx; padAx[3] = ry;
+            padAx[4] = Math.max(padAxis(e, MotionEvent.AXIS_LTRIGGER), padAxis(e, MotionEvent.AXIS_BRAKE));
+            padAx[5] = Math.max(padAxis(e, MotionEvent.AXIS_RTRIGGER), padAxis(e, MotionEvent.AXIS_GAS));
+            float hx = padAxis(e, MotionEvent.AXIS_HAT_X), hy = padAxis(e, MotionEvent.AXIS_HAT_Y);
+            int h = 0; if (hy < -.5f) h |= 1 << 12; if (hy > .5f) h |= 1 << 13; if (hx < -.5f) h |= 1 << 14; if (hx > .5f) h |= 1 << 15;
+            padHat = h;
+            return true;
+        }
+        return super.dispatchGenericMotionEvent(e);
+    }
+
+    /** «nombre|botones|lx,ly,rx,ry|gatilloIzq|gatilloDer», o "" si no hay mando. */
+    private String padState() {
+        long now = System.currentTimeMillis();
+        if (now - padChk > 1500) {
+            padChk = now; boolean any = false;
+            try {
+                for (int id : InputDevice.getDeviceIds()) {
+                    InputDevice d = InputDevice.getDevice(id);
+                    if (d != null && !d.isVirtual() && isPadSource(d.getSources())) { any = true; if (padName.isEmpty() && d.getName() != null) padName = d.getName().replace('|', ' '); break; }
+                }
+            } catch (Throwable ignored) { any = padOn; }
+            padOn = any;
+            if (!any) { padBits = 0; padHat = 0; Arrays.fill(padAx, 0f); }
+        }
+        if (!padOn) return "";
+        int bits = padBits | padHat; if (padAx[4] > .5f) bits |= 1 << 6; if (padAx[5] > .5f) bits |= 1 << 7;
+        return (padName.isEmpty() ? "Mando" : padName) + "|" + bits + "|" + padAx[0] + "," + padAx[1] + "," + padAx[2] + "," + padAx[3] + "|" + padAx[4] + "|" + padAx[5];
+    }
+

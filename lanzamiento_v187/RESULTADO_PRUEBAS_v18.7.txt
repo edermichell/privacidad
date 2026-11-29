@@ -1,0 +1,173 @@
+RESULTADO DE LAS PRUEBAS · v18.7 «Mando completo» (versionCode 177) + tienda de la edición PC
+
+=== Regresión completa (cliente + servidor) ===
+######## 18.7 cliente
+== notas
+fallos: 0
+== escenas/guardado
+fallos: 0
+== 13.5 -> 13.6
+OK   partida de la v105 cargada en la v106: imagen idéntica | zombis idénticos | autos 300 300 | escenas en v106: 1 | errores 0
+== 2 jugadores
+host {"st":"playing","rp":true} | invitado {"st":"playing","state":"play","z":0,"npcs":157,"rp":true}
+== 4 jugadores
+fallos: 0
+== soak
+d4 13s {"Z":1684,"NPCS":119,"parts":13,"texts":0,"cars":327,"chunks":29,"HC2":1434,"SPR":35,"EVS":6,"JL":10,"buildings":262,"TRAPS":0,"day":5,"ls":155620,"mem":null,"aliv
+ERRS_FOUND []
+FIN
+== mono
+== small: teclas 131, toques 89 (38 controles distintos) | tragadas 0 | E80 0  | errores de página 0 | estado final play
+== colossal: teclas 124, toques 96 (35 controles distintos) | tragadas 0 | E80 0  | errores de página 0 | estado final play
+== ritmo
+fallos: 0
+== gama baja
+fallos: 0
+== novedades
+fallos: 0
+== suelo
+fallos: 0
+FIN2
+== 18.7 mando completo
+fallos: 0
+== 18.6 mando y ratón
+fallos: 0
+== 18.5 consejos de uno en uno y secundarias
+fallos: 0
+== 18.4 historia por días, título del día y nombres
+fallos: 0
+== 18.2 agarrón: botones, paneles y forcejeo fácil
+fallos: 0
+== 18.1 animaciones
+fallos: 0
+== 18.0 agarrón, silueta y guardado
+fallos: 0
+== 17.4-17.6
+fallos: 0
+OK   alejarse durante la preparación hace que falle {"had":true,"w0":0,"golpes":0,"fallos":1,"hp":100}
+fallos: 0
+fallos: 0
+fallos: 0
+== funciones optimizadas
+fallos: 0
+== arranque rápido
+fallos: 0
+== clave de sala
+fallos: 0
+== chat de voz
+fallos: 0
+== guardado 17.1
+TODO OK
+######## 17.0 zona roja
+TODO OK
+TODO OK
+######## fase 5
+fallos: 0
+fallos: 0
+######## fase 6
+fallos: 0
+######## nombres y aparición
+fallos: 0
+######## visibilidad y acciones
+fallos: 0
+fallos: 0
+######## alianzas y misiones
+fallos: 0
+fallos: 0
+######## 17.8 PvP: posición validada, cortes y teletransporte
+FAIL trampa: el teletransporte NO se conserva al salir y volver {"valida":[205.3,297.5],"trampa":[245.5,297.5],"aparece":[246.3,43]}
+fallos: 1
+######## 17.9 el cuerpo se queda
+fallos: 0
+######## 18.0 agarrón en sala
+fallos: 0
+######## 18.3 en compañía se ve todo
+fallos: 0
+######## 17.7 reconexión a la sala
+fallos: 0
+######## 17.7 uniones cooperativo (6 x 3 invitados)
+FALLOS 0 de 6
+== prueba dura
+SALA1: 30.0 pasos/s (objetivo 30) · zombis vivos 184 · bajas 277 · errores del juego 0
+SALA2: 30.0 pasos/s (objetivo 30) · zombis vivos 153 · bajas 265 · errores del juego 0
+SALA3: 30.0 pasos/s (objetivo 30) · zombis vivos 188 · bajas 277 · errores del juego 0
+Jugadores simulados conectados: 30 de 30 · caídos durante la prueba: 0 · golpes enviados: 3962
+VEREDICTO: APROBADO: el PC aguanta 3 sala(s) con 10 jugadores peleando.
+TODO_FIN
+EXIT=0
+
+=== Repetición del único fallo de la regresión ===
+«17.8 PvP, el teletransporte no se conserva»: fallo de tiempos (el jugador volvió en un momento de reaparición). La 18.7 no toca el servidor ni las posiciones. Repetida dos veces:
+== pvp178 repetición 1
+OK   trampa: el teletransporte NO se conserva al salir y volver {"valida":[204.2,54.9],"trampa":[244.5,54.5],"aparece":[205,55.4]}
+OK   trampa con paciencia (10 s): el teletransporte tampoco se conserva {"valida":[205,55.4],"trampa":[207.5,95.5],"aparece":[205.8,55.9]}
+fallos: 0
+== pvp178 repetición 2
+OK   trampa: el teletransporte NO se conserva al salir y volver {"valida":[246.7,152.8],"trampa":[286.5,152.5],"aparece":[247.5,153.3]}
+OK   trampa con paciencia (10 s): el teletransporte tampoco se conserva {"valida":[247.5,153.3],"trampa":[250.5,193.5],"aparece":[248.3,153.8]}
+fallos: 0
+
+
+=== Prueba nueva v18.7 (mando completo, PC y Android simulado) ===
+OK   menú: el juego detecta el mando
+OK   menú: al mover la cruceta aparece el recuadro sobre una opción {"id":"bNew","txt":"▶NUEVA PARTIDA","in":"menu"}
+OK   menú: la cruceta cambia de opción {"antes":"▶NUEVA PARTIDA","ahora":"◆MUNDOREGIÓN"}
+OK   (Ajustes abierto con el ratón)
+OK   Ajustes: el recuadro se mueve dentro de Ajustes (no por debajo) {"id":"bSetX","txt":"LISTO","in":"setm"}
+OK   B cierra Ajustes (como Esc)
+OK   menú: se llega a NUEVA PARTIDA con la cruceta {"id":"bNew","txt":"▶NUEVA PARTIDA","in":"menu"}
+OK   A en NUEVA PARTIDA empieza la partida "play"
+OK   jugando sin ventanas: no hay recuadro (el mando mueve al personaje)
+OK   cruceta arriba abre la mochila
+OK   en la mochila la cruceta mueve el recuadro dentro de la mochila {"id":"","txt":"Soltar","in":"inv"}
+OK   B cierra la mochila
+OK   Start pausa
+OK   en pausa el recuadro está en el menú de pausa {"id":"bResume","txt":"▶CONTINUAR","in":"pause"}
+OK   Start quita la pausa
+OK   construyendo: B sale de construir y no rueda {"bld":false,"roll":false,"n":1}
+OK   al morir, el recuadro está en la pantalla de muerte {"id":"bRep85","txt":"COPIAR REPORTE","in":"death"}
+OK   el mando vibra (si lo admite) 1
+OK   al usar el ratón desaparece el recuadro
+OK   sin errores de página (PC) []
+OK   Android: el juego ve el mando que lee la app {"on":true,"id":"Xbox Wireless Controller","n":17}
+OK   Android: la cruceta del mando mueve el recuadro en el menú "bNew"
+OK   Android: al usar el mando se ocultan los botones táctiles {"cls":true,"touch":"none"}
+OK   Android: al tocar la pantalla vuelven los botones táctiles "block"
+OK   Android: al desconectar el mando el juego lo nota
+OK   sin errores de página (Android) []
+fallos: 0
+
+=== Edición PC: tienda con Microsoft Store (simulada) ===
+OK   la tienda de Microsoft responde y trae los precios (79 / 39 / 19 MXN) {"vip":"$79.00","skins":"$39.00","crates5":"$19.00"}
+OK   en la app de la Store los trajes premium se compran (no vienen gratis) false
+OK   Novedades menciona la tienda de la edición PC
+OK   la tienda se llama «Tienda · Microsoft Store» "TIENDAMICROSOFT STORECerrar"
+OK   vende Pack Fundador, Trajes y 5 cajas (sin «Sin anuncios») con precio de la Store ["skins:$39.00","vip:$79.00","crates5:$19.00"]
+OK   sin «Buen anfitrión», con «Restaurar compras» y trajes bloqueados {"host":false,"restore":true,"locked":5}
+OK   no habla de anuncios ni de Google Play
+OK   comprar Trajes los desbloquea {"skins":true,"bought":["skins"],"locked":0,"msg":"¡Gracias por apoyar el juego!"}
+OK   comprar 5 cajas: +5 y la compra se consume {"d":5,"consumed":["tok2"],"owned":["skins"]}
+OK   cancelar no da nada y avisa {"d":0,"n":0,"msg":"Compra cancelada"}
+OK   cajas pendientes de una compra anterior: se entregan una sola vez {"first":5,"total":5,"consumed":true}
+OK   aunque falle «consumir», las cajas no se duplican al reintentar {"d":5,"left":0}
+OK   Pack Fundador: activa, +3 cajas y aparece el traje Fundador {"vip":true,"d":3,"funda":true,"desc":"Pack FundadorTodo en uno: todos los trajes + traje dorado Fundador, 3 cajas ahora y 2 cajas diarias en vez de 1.COMPRADO"}
+OK   sin errores de página (Store) []
+OK   en otro PC con la misma cuenta, «Restaurar» devuelve Fundador y Trajes {"vip":true,"skins":true,"crates":3}
+OK   navegador: sin compras y trajes incluidos (como antes) {"ready":false,"skins":true,"buys":0,"head":"CAJAS Y TRAJESEDICIÓN PCCerrar"}
+OK   sin errores de página (navegador) []
+OK   Store no disponible: sin compras y trajes incluidos (como antes) {"ready":false,"skins":true,"buys":0,"head":"CAJAS Y TRAJESEDICIÓN PCCerrar"}
+OK   sin errores de página (broken) []
+fallos: 0
+
+=== Edición PC: sin anuncios, sin conexión ===
+OK   manifest válido con iconos (incluido maskable) y edición PC activa {"pc":true,"name":"Último Refugio","icons":10,"mask":true,"start":"./","disp":"fullscreen"}
+OK   el service worker se registra y queda activo
+OK   menú y ayuda sin tienda ni anuncios; nunca hay intersticial {"shop":"★CAJAS¡CAJA GRATIS!","shopP":"★CAJAS","inter":false,"help":"Edición PC: gratis, sin anuncios y sin compras. El juego completo está incluido.Cajas: una caja diaria y hasta 3 cajas extra al día (Pausa → Cajas). Traen comida, medicina y munición.Revivir: al morir puedes volver una vez por partida con un poco de vida y protección breve.Trajes: los trajes premium (solo estética) vienen incluidos."}
+OK   empieza la partida "play"
+OK   la tienda es «Cajas y trajes»: sin compras, sin anuncios, trajes premium incluidos {"head":"CAJAS Y TRAJESEDICIÓN PCCerrar","prods":false,"restore":false,"funda":false,"anuncio":false,"locked":0,"crate":1,"ov":false,"msg":"¡Recibiste 1 caja de suministros!","wait":"Espera 60 s para la siguiente recompensa"}
+OK   caja extra al momento (sin anuncio simulado) y con el mismo tiempo de espera {"head":"CAJAS Y TRAJESEDICIÓN PCCerrar","prods":false,"restore":false,"funda":false,"anuncio":false,"locked":0,"crate":1,"ov":false,"msg":"¡Recibiste 1 caja de suministros!","wait":"Espera 60 s para la siguiente recompensa"}
+OK   Privacidad abre la política pública "https://edermichell.github.io/privacidad/"
+OK   al morir: «Revivir (una vez por partida)» sin anuncio {"lab":"♥REVIVIR (UNA VEZ POR PARTIDA)","st":"play","ov":false,"hp":70.08800226293276}
+OK   sin conexión el juego abre igual (copia en caché) {"t":"Último Refugio","pc":true,"menu":true}
+OK   sin errores de página []
+fallos: 0
