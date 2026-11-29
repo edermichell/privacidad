@@ -68,6 +68,10 @@ Remate Live puede usar la misma cuenta que otra app (por ejemplo, una suscripci�
 ## Seguridad
 
 - **Cuentas:** contraseñas con scrypt; se rechazan contraseñas comunes o que contienen el usuario; **bloqueo progresivo** tras 5 intentos fallidos (15 min, 30, 60… hasta 24 h); respuesta en tiempo constante para no revelar qué usuarios existen; cambio de contraseña cierra las demás sesiones; lista de sesiones activas.
+- **Verificación en dos pasos (TOTP):** compatible con Google/Microsoft Authenticator y Authy, con 8 códigos de respaldo de un solo uso y protección contra repetición. Se exige al iniciar sesión y para transferir saldo, abrir el panel de Stripe, cambiar la contraseña, desactivarla o eliminar la cuenta.
+- **Aviso de acceso nuevo:** notificación cuando alguien inicia sesión desde una IP que la cuenta no había usado, con atajo para cerrar todas las sesiones.
+- **Privacidad (LFPDPPP):** "Descargar mis datos" (JSON) y "Eliminar mi cuenta" (anonimiza y conserva los pedidos por obligaciones fiscales). Páginas de Términos y Aviso de privacidad en `#/legal/…` — **revísalas con un abogado** antes de depender de ellas.
+- **Respaldos:** copia diaria de la base (`DATA_DIR/backups`, 14 días) y copia completa antes de cada actualización en Windows.
 - **Sesiones:** cookie `HttpOnly`, `SameSite=Lax`, `Secure` y prefijo `__Host-` con HTTPS; en la base solo se guarda el **hash SHA-256** del token; expiran a los 30 días.
 - **CSRF / secuestro de WebSocket:** las peticiones que modifican datos exigen JSON **y** que el `Origin` sea el propio sitio; el WebSocket rechaza conexiones de otros orígenes.
 - **Cabeceras:** Content-Security-Policy estricta (sin scripts externos ni en línea), `X-Frame-Options: DENY`, HSTS, `Permissions-Policy`, `nosniff`, COOP/CORP.
@@ -116,6 +120,12 @@ scripts/seed.js      Datos e ilustraciones de demostración
 
 - Montos en **centavos** (enteros). La comisión se calcula sobre el precio del artículo, no sobre el envío.
 - Las subastas se cierran en el servidor con temporizadores que se reanudan si el proceso reinicia.
+
+## Tu PC como servidor (Windows + Tailscale)
+
+- Instalar: `powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1 -PublicUrl https://…`
+- Activar pagos: `powershell -ExecutionPolicy Bypass -File scripts\set-stripe-keys.ps1`
+- **Actualizar** a la última versión: `powershell -ExecutionPolicy Bypass -File scripts\update-windows.ps1` (respalda la base, actualiza, reinicia y, si la versión nueva no arranca, regresa sola a la anterior).
 
 ## Antes de producción
 

@@ -61,6 +61,12 @@
     cal: '<svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>',
     plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
     photo: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 8"/></svg>',
+    shield: '<svg viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6z"/><path d="m9 12 2 2 4-4"/></svg>',
+    lock: '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',
+    device: '<svg viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/></svg>',
+    download: '<svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>',
+    doc: '<svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h6"/></svg>',
+    trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
     flag: '<svg viewBox="0 0 24 24"><path d="M5 21V4M5 4h11l-2 4 2 4H5"/></svg>',
     live: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8 8a6 6 0 0 0 0 8M16 8a6 6 0 0 1 0 8M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/></svg>',
   };
@@ -93,6 +99,7 @@
     if (!res.ok) {
       const e = new Error((data && data.error) || `Error ${res.status}`);
       e.status = res.status;
+      if (data && data.code) e.code = data.code;
       if (res.status === 401 && state.me) { state.me = null; updateBadges(); }
       throw e;
     }
@@ -108,6 +115,7 @@
     return el;
   }
   const fail = (e) => {
+    if (e && e.silent) return;
     const t = toast(e.message || String(e), 'err', e.status === 402 ? 6000 : 3200);
     if (e.status === 402) { t.style.cursor = 'pointer'; t.onclick = () => go('#/pedidos'); }
   };
@@ -268,6 +276,48 @@
     return false;
   }
 
+  // ───────────────────────── Verificación en dos pasos ─────────────────────────
+  /** Hoja que pide el código de 6 dígitos (o un código de respaldo). Devuelve el texto o null si se cancela. */
+  function promptCode(hint = '') {
+    return new Promise((resolve) => {
+      let done = false;
+      const s = sheet(`<h3>Verificación en dos pasos</h3>
+        <p class="muted small">Escribe el código de 6 dígitos de tu app autenticadora, o uno de tus códigos de respaldo.</p>
+        ${hint ? `<p class="err">${esc(hint)}</p>` : ''}
+        <form class="stack" id="tfa"><input class="in code-in" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="12" placeholder="123456" required>
+        <button class="btn primary block">Confirmar</button></form>`, { onClose: () => { if (!done) resolve(null); } });
+      const input = $('#tfa input', s.el);
+      setTimeout(() => input.focus(), 50);
+      $('#tfa', s.el).onsubmit = (e) => { e.preventDefault(); done = true; s.close(); resolve(input.value.trim()); };
+    });
+  }
+
+  /** Ejecuta una acción sensible; si el servidor pide el 2FA, solicita el código y reintenta. */
+  async function withSecondFactor(fn) {
+    let code;
+    for (let i = 0; i < 4; i++) {
+      try {
+        return await fn(code);
+      } catch (e) {
+        if (e.code !== '2fa_required' && e.code !== '2fa_invalid') throw e;
+        code = await promptCode(e.code === '2fa_invalid' ? 'Código incorrecto, intenta de nuevo.' : '');
+        if (!code) throw Object.assign(new Error('Cancelado'), { silent: true });
+      }
+    }
+    throw new Error('Demasiados intentos');
+  }
+
+  function downloadJson(data, filename) {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
   // ───────────────────────── Componentes ─────────────────────────
   function showCard(s) {
     const live = s.status === 'live';
@@ -291,6 +341,9 @@
       <div class="b"><div class="t">${esc(l.title)}</div><div class="p">${money(l.price)}</div>
       <div class="small muted">${esc(l.condition)}${l.quantity > 1 ? ` · ${l.quantity} disp.` : ''}</div></div></a>`;
 
+  const skeletonGrid = (n) => `<div class="grid" aria-busy="true" aria-label="Cargando">${Array.from({ length: n }, () => `<div class="show-card skel-card">
+      <div class="seller-line"><span class="av skel"></span><span class="skel skel-line" style="width:60%"></span></div>
+      <div class="cover skel"></div><div class="skel skel-line" style="width:90%;margin-top:10px"></div><div class="skel skel-line" style="width:55%"></div></div>`).join('')}</div>`;
   const empty = (text, icon = I.box) => `<div class="empty">${icon}<div>${esc(text)}</div></div>`;
   const pageHead = (title, right = '') => `<div class="pagehead"><button class="icon-btn" data-back aria-label="Atrás">${I.back}</button><h1>${esc(title)}</h1>${right}</div>`;
   function bindBack(root = view) {
@@ -310,7 +363,7 @@
         </div>
         <div class="tabs" id="tabs">${tabs.map(([k, l]) => `<button data-k="${esc(k)}" class="${k === homeTab ? 'on' : ''}">${esc(l)}</button>`).join('')}</div>
       </div>
-      <div id="feed"><div class="spinner"></div></div>`;
+      <div id="feed">${skeletonGrid(6)}</div>`;
     updateBadges();
     $('#sf').onsubmit = (e) => { e.preventDefault(); const q = e.target.q.value.trim(); if (q) go(`#/buscar?q=${encodeURIComponent(q)}`); };
     const onTab = $('#tabs .on');
@@ -817,6 +870,7 @@
             const t = document.createElement('div');
             t.className = 'toast-bid';
             t.textContent = '🏆 ¡Ganaste! Revisa tus pedidos';
+            confetti($('.stage'));
             $('.stage').append(t);
             setTimeout(() => t.remove(), 2600);
             refreshMe();
@@ -884,6 +938,25 @@
     if (b) b.onclick = async () => {
       try { await api('POST', '/api/seller/bans', { userId, on: true }); s.close(); toast(`@${username} ya no podrá comentar, pujar ni comprar en tus shows`, 'ok'); } catch (err) { fail(err); }
     };
+  }
+
+  function confetti(root) {
+    if (!root || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const colors = ['#8b6cff', '#ffc53d', '#ff3b4e', '#2fd18b', '#3b82f6', '#ffffff'];
+    const box = document.createElement('div');
+    box.className = 'confetti';
+    for (let i = 0; i < 70; i++) {
+      const p = document.createElement('i');
+      p.style.left = `${Math.random() * 100}%`;
+      p.style.background = colors[i % colors.length];
+      p.style.animationDelay = `${Math.random() * 0.5}s`;
+      p.style.animationDuration = `${1.8 + Math.random() * 1.4}s`;
+      p.style.setProperty('--x', `${(Math.random() - 0.5) * 160}px`);
+      p.style.setProperty('--r', `${Math.random() * 720}deg`);
+      box.append(p);
+    }
+    root.append(box);
+    setTimeout(() => box.remove(), 3800);
   }
 
   /** Flujo de compra directa (con cantidad). */
@@ -1474,12 +1547,12 @@
     const r = $('#refresh');
     if (r) r.onclick = async () => { try { await api('GET', '/api/seller/stripe/status'); pageEarnings(); } catch (err) { fail(err); } };
     const d = $('#dash');
-    if (d) d.onclick = async () => { try { goStripe((await api('POST', '/api/seller/stripe/dashboard')).url); } catch (err) { fail(err); } };
+    if (d) d.onclick = async () => { try { goStripe((await withSecondFactor((code) => api('POST', '/api/seller/stripe/dashboard', { code }))).url); } catch (err) { fail(err); } };
     const po = $('#payout');
     if (po) po.onclick = async () => {
       po.disabled = true;
       try {
-        const res = await api('POST', '/api/seller/payout');
+        const res = await withSecondFactor((code) => api('POST', '/api/seller/payout', { code }));
         toast(res.count ? `💸 Transferimos ${money(res.transferred)} a tu cuenta de Stripe` : 'No se pudo transferir', res.count ? 'ok' : 'err', 5000);
         if (res.errors.length) toast(res.errors[0], 'err');
         pageEarnings();
@@ -1547,11 +1620,13 @@
         <label class="f" id="dn">Nombre visible<input class="in" name="displayName" maxlength="40"></label>
         <label class="f">Contraseña<input class="in" type="password" name="password" autocomplete="current-password" minlength="8" required></label>
         <div class="err" id="ae"></div>
-        <button class="btn primary block" id="ab"></button></form></div>`;
+        <button class="btn primary block" id="ab"></button>
+        <p class="small muted center" id="legal" hidden>Al crear tu cuenta aceptas los <a href="#/legal/terminos">Términos</a> y el <a href="#/legal/privacidad">Aviso de privacidad</a>. Debes ser mayor de 18 años.</p></form></div>`;
     const paint = () => {
       $$('#am button').forEach((b) => b.classList.toggle('on', b.dataset.m === mode));
       $('#dn').hidden = mode !== 'register';
       $('#ab').textContent = mode === 'login' ? 'Entrar' : 'Crear cuenta';
+      $('#legal').hidden = mode !== 'register';
       $('#af').password.autocomplete = mode === 'login' ? 'current-password' : 'new-password';
     };
     $$('#am button').forEach((b) => { b.onclick = () => { mode = b.dataset.m; paint(); }; });
@@ -1561,7 +1636,19 @@
       const f = e.target;
       $('#ae').textContent = '';
       try {
-        await api('POST', `/api/auth/${mode}`, { username: f.username.value, password: f.password.value, displayName: f.displayName.value });
+        const r = await api('POST', `/api/auth/${mode}`, { username: f.username.value, password: f.password.value, displayName: f.displayName.value });
+        if (r && r.twoFactor) {
+          // Segundo paso: el servidor aún no abrió sesión; pide el código.
+          let hint = '';
+          for (;;) {
+            const code = await promptCode(hint);
+            if (!code) return;
+            try { await api('POST', '/api/auth/2fa', { ticket: r.ticket, code }); break; } catch (err2) {
+              if (err2.status === 401 && /incorrecto/.test(err2.message)) { hint = err2.message; continue; }
+              throw err2;
+            }
+          }
+        }
         await refreshMe();
         rtReconnect();
         toast(`¡Hola, ${state.me.displayName}!`, 'ok');
@@ -1570,7 +1657,7 @@
     };
   }
 
-  async function pageAccount() {
+  async function pageAccount({ query } = {}) {
     if (!requireLogin()) return;
     const me = await refreshMe();
     let av = me.avatar;
@@ -1590,11 +1677,24 @@
       <div class="section"><div class="list">
         <a class="item" href="#/notificaciones">${I.bell}<span class="grow">Notificaciones</span>${I.chev}</a>
         <a class="item" href="#/mensajes">${I.chat}<span class="grow">Mensajes</span>${I.chev}</a>
-        <button class="item" id="pw" style="border:0;cursor:pointer;text-align:left">🔐<span class="grow">Cambiar contraseña</span>${I.chev}</button>
-        <button class="item" id="ses" style="border:0;cursor:pointer;text-align:left">📱<span class="grow">Sesiones activas</span>${I.chev}</button>
         ${me.role === 'admin' ? `<a class="item" href="#/admin">🛡️<span class="grow">Administración</span>${I.chev}</a>` : ''}
-        <button class="item" id="lo" style="border:0;cursor:pointer;color:#ff8090;text-align:left">${I.close}<span class="grow">Cerrar sesión</span></button>
-      </div></div>`;
+      </div>
+      <h2>Seguridad</h2>
+      <div class="list">
+        <button class="item btn-item" id="tfa">${I.shield}<span class="grow"><b>Verificación en dos pasos</b><span class="small muted block">${me.twoFactor ? `Activa · ${me.recoveryCodesLeft} códigos de respaldo` : 'Protege tu cuenta y tus retiros'}</span></span><span class="pill ${me.twoFactor ? 'ok' : 'warn'}">${me.twoFactor ? 'Activa' : 'Recomendada'}</span></button>
+        <button class="item btn-item" id="pw">${I.lock}<span class="grow">Cambiar contraseña</span>${I.chev}</button>
+        <button class="item btn-item" id="ses">${I.device}<span class="grow">Sesiones activas</span>${I.chev}</button>
+      </div>
+      <h2>Privacidad</h2>
+      <div class="list">
+        <button class="item btn-item" id="exp">${I.download}<span class="grow">Descargar mis datos</span>${I.chev}</button>
+        <a class="item" href="#/legal/privacidad">${I.doc}<span class="grow">Aviso de privacidad</span>${I.chev}</a>
+        <a class="item" href="#/legal/terminos">${I.doc}<span class="grow">Términos y condiciones</span>${I.chev}</a>
+        <button class="item btn-item danger" id="del">${I.trash}<span class="grow">Eliminar mi cuenta</span></button>
+      </div>
+      <div style="height:14px"></div>
+      <button class="btn ghost block" id="lo">Cerrar sesión</button>
+      </div>`;
     $('#avb').onclick = async () => { const url = await pickImage(512); if (url) { av = url; $('#avb').innerHTML = avatar({ ...me, avatar: av }, 'lg'); } };
     $('#pf').onsubmit = async (e) => {
       e.preventDefault();
@@ -1614,14 +1714,108 @@
         <button class="btn primary block">Guardar</button></form>`);
       $('#cpf', s.el).onsubmit = async (e) => {
         e.preventDefault();
-        try { await api('POST', '/api/me/password', { current: e.target.current.value, next: e.target.next.value }); s.close(); toast('Contraseña actualizada 🔐', 'ok'); } catch (err) { fail(err); }
+        const body = { current: e.target.current.value, next: e.target.next.value };
+        try { await withSecondFactor((code) => api('POST', '/api/me/password', { ...body, code })); s.close(); toast('Contraseña actualizada 🔐', 'ok'); } catch (err) { fail(err); }
       };
     };
-    $('#ses').onclick = async () => {
+    $('#ses').onclick = () => sessionsSheet(false);
+    async function sessionsSheet(alarm) {
       const list = await api('GET', '/api/me/sessions');
-      const s = sheet(`<h3>Sesiones activas</h3><div class="list">${list.map((x) => `<div class="item"><div class="grow"><div class="t ellipsis">${esc((x.device || 'Dispositivo').slice(0, 60))}</div><div class="small muted">${esc(x.ip || '')} · ${ago(x.lastSeen || x.createdAt)}</div></div>${x.current ? '<span class="pill ok">Esta</span>' : ''}</div>`).join('')}</div>
+      const s = sheet(`<h3>Sesiones activas</h3>${alarm ? '<p class="small" style="color:var(--warn)">Si no reconoces un acceso, cierra las demás sesiones y cambia tu contraseña de inmediato.</p>' : ''}<div class="list">${list.map((x) => `<div class="item"><div class="grow"><div class="t ellipsis">${esc((x.device || 'Dispositivo').slice(0, 60))}</div><div class="small muted">${esc(x.ip || '')} · ${ago(x.lastSeen || x.createdAt)}</div></div>${x.current ? '<span class="pill ok">Esta</span>' : ''}</div>`).join('')}</div>
         <div style="height:12px"></div><button class="btn ghost block" id="lo-all">Cerrar las demás sesiones</button>`);
-      $('#lo-all', s.el).onclick = async () => { try { const r = await api('POST', '/api/me/logout-others'); s.close(); toast(`Se cerraron ${r.closed} sesiones`, 'ok'); } catch (err) { fail(err); } };
+      $('#lo-all', s.el).onclick = async () => {
+        try {
+          const r = await api('POST', '/api/me/logout-others');
+          s.close();
+          toast(`Se cerraron ${r.closed} sesiones`, 'ok');
+          if (alarm) $('#pw').click();
+        } catch (err) { fail(err); }
+      };
+    }
+    if (query && query.get('seguridad')) { history.replaceState(null, '', '#/cuenta'); sessionsSheet(true); }
+
+    $('#tfa').onclick = () => (me.twoFactor ? twoFactorManage() : twoFactorSetup());
+    async function twoFactorSetup() {
+      let setup;
+      try { setup = await api('POST', '/api/me/2fa/setup'); } catch (err) { return fail(err); }
+      const grouped = setup.secret.match(/.{1,4}/g).join(' ');
+      const s = sheet(`<h3>Activar verificación en dos pasos</h3>
+        <ol class="steps">
+          <li>Instala una app autenticadora: <b>Google Authenticator</b>, <b>Microsoft Authenticator</b> o <b>Authy</b>.</li>
+          <li>Agrega tu cuenta a la app:
+            <div style="margin:8px 0"><a class="btn ghost sm" href="${esc(setup.otpauthUrl)}">Agregar a mi app</a> <span class="small muted">(si estás en ese mismo teléfono)</span></div>
+            o elige "Ingresar clave de configuración" y escribe:
+            <div class="secret-box"><code id="sec">${esc(grouped)}</code><button type="button" class="btn ghost sm" id="cp">Copiar</button></div>
+            <span class="small muted">Cuenta: Remate Live · @${esc(me.username)} · basada en tiempo</span></li>
+          <li>Escribe el código de 6 dígitos que muestra la app:</li>
+        </ol>
+        <form class="stack" id="tfe"><input class="in code-in" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" required>
+        <button class="btn primary block">Activar</button></form>`);
+      $('#cp', s.el).onclick = async () => { try { await navigator.clipboard.writeText(setup.secret); toast('Clave copiada'); } catch { /* sin portapapeles */ } };
+      $('#tfe', s.el).onsubmit = async (e) => {
+        e.preventDefault();
+        try {
+          const r = await api('POST', '/api/me/2fa/enable', { code: e.target.code.value.trim() });
+          s.close();
+          showRecoveryCodes(r.recoveryCodes);
+        } catch (err) { fail(err); }
+      };
+    }
+    function showRecoveryCodes(codes) {
+      const s = sheet(`<h3>🛡️ Verificación activada</h3>
+        <p class="small">Guarda estos <b>códigos de respaldo</b> en un lugar seguro. Cada uno sirve una sola vez si pierdes tu teléfono. <b>No volverás a verlos.</b></p>
+        <div class="codes">${codes.map((c) => `<code>${esc(c)}</code>`).join('')}</div>
+        <div class="btns"><button class="btn ghost" id="cpc">Copiar</button><button class="btn ghost" id="dlc">Descargar</button></div>
+        <div style="height:10px"></div><button class="btn primary block" id="okc">Ya los guardé</button>`, { onClose: () => pageAccount({}) });
+      $('#cpc', s.el).onclick = async () => { try { await navigator.clipboard.writeText(codes.join('\n')); toast('Códigos copiados'); } catch { /* sin portapapeles */ } };
+      $('#dlc', s.el).onclick = () => {
+        const url = URL.createObjectURL(new Blob([`Remate Live · códigos de respaldo de @${me.username}\n\n${codes.join('\n')}\n`], { type: 'text/plain' }));
+        const a = document.createElement('a'); a.href = url; a.download = 'remate-live-codigos-respaldo.txt'; a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      };
+      $('#okc', s.el).onclick = () => s.close();
+    }
+    function twoFactorManage() {
+      const s = sheet(`<h3>Verificación en dos pasos</h3>
+        <p class="muted small">Está <b style="color:var(--ok)">activa</b>. Te pediremos un código al iniciar sesión, al transferir tu saldo y en otras acciones sensibles. Te quedan <b>${me.recoveryCodesLeft}</b> códigos de respaldo.</p>
+        <form class="stack" id="tfd"><label class="f">Para desactivarla, escribe tu contraseña<input class="in" type="password" name="password" autocomplete="current-password" required></label>
+        <button class="btn ghost block danger-text">Desactivar verificación</button></form>`);
+      $('#tfd', s.el).onsubmit = async (e) => {
+        e.preventDefault();
+        const password = e.target.password.value;
+        try { await withSecondFactor((code) => api('POST', '/api/me/2fa/disable', { password, code })); s.close(); toast('Verificación desactivada'); pageAccount({}); } catch (err) { fail(err); }
+      };
+    }
+
+    $('#exp').onclick = async () => {
+      try {
+        const data = await withSecondFactor(() => api('GET', '/api/me/export'));
+        downloadJson(data, `remate-live-mis-datos-${me.username}.json`);
+        toast('Descargamos tus datos ✅', 'ok');
+      } catch (err) { fail(err); }
+    };
+    $('#del').onclick = () => {
+      const s = sheet(`<h3>Eliminar mi cuenta</h3>
+        <p class="small">Se borrarán tu perfil, dirección, mensajes, seguidores y publicaciones. Los pedidos ya realizados se conservan de forma anónima por obligaciones fiscales. <b>Esta acción no se puede deshacer.</b></p>
+        <p class="small muted">Antes de continuar, puedes descargar tus datos.</p>
+        <form class="stack" id="delf">
+          <label class="f">Contraseña<input class="in" type="password" name="password" autocomplete="current-password" required></label>
+          <label class="f">Escribe ELIMINAR para confirmar<input class="in" name="confirm" autocomplete="off" required></label>
+          <button class="btn live block">Eliminar mi cuenta para siempre</button></form>`);
+      $('#delf', s.el).onsubmit = async (e) => {
+        e.preventDefault();
+        if (e.target.confirm.value.trim().toUpperCase() !== 'ELIMINAR') return toast('Escribe ELIMINAR para confirmar', 'err');
+        const password = e.target.password.value;
+        try {
+          await withSecondFactor((code) => api('POST', '/api/me/delete', { password, code }));
+          s.close();
+          state.me = null;
+          updateBadges();
+          rtReconnect();
+          toast('Tu cuenta fue eliminada. Gracias por usar Remate Live.', 'ok', 6000);
+          go('#/');
+        } catch (err) { fail(err); }
+      };
     };
     $('#lo').onclick = async () => {
       await api('POST', '/api/auth/logout');
@@ -1630,6 +1824,66 @@
       rtReconnect();
       go('#/');
     };
+  }
+
+  // ─────────── Legal ───────────
+  const LEGAL_UPDATED = 'noviembre de 2026';
+  const LEGAL_CONTACT = 'impulsocapitalciudadano@gmail.com';
+  const LEGAL = {
+    terminos: ['Términos y condiciones', `
+      <p>Remate Live (la "Plataforma") es operada por <b>Impulso Capital Ciudadano</b>, en México. Al crear una cuenta o usar la Plataforma aceptas estos términos. Contacto: <a href="mailto:${LEGAL_CONTACT}">${LEGAL_CONTACT}</a>.</p>
+      <h2>1. Cuentas</h2>
+      <p>Debes ser mayor de 18 años y dar información veraz. Eres responsable de lo que ocurra con tu cuenta; te recomendamos activar la verificación en dos pasos. Podemos suspender cuentas que incumplan estos términos.</p>
+      <h2>2. Qué hace la Plataforma</h2>
+      <p>Remate Live conecta a vendedores independientes con compradores mediante transmisiones en vivo, subastas y venta directa. <b>Cada vendedor es responsable</b> de sus artículos: su descripción, autenticidad, estado, empaque y envío. La Plataforma procesa los pagos, retiene el dinero mientras el pedido llega y modera el uso del servicio.</p>
+      <h2>3. Subastas</h2>
+      <p>Cada puja es un compromiso de compra. Si eres el mejor postor al cerrar, debes pagar el pedido. Una puja en los últimos segundos puede extender el tiempo, salvo en subastas de "muerte súbita". Los pedidos sin pagar después de 48 horas bloquean nuevas pujas y compras; a las 72 horas se cancelan y cuentan como una falta. Con 3 faltas la cuenta pierde la posibilidad de pujar y comprar.</p>
+      <h2>4. Pagos y comisión</h2>
+      <p>Los pagos se procesan con <b>Stripe</b> (tarjeta y OXXO); la Plataforma no ve ni guarda los datos de tu tarjeta. El vendedor paga una comisión sobre el precio de cada artículo, que se muestra en "Mi tienda"; no se cobra comisión sobre el envío. El envío se cobra una sola vez por vendedor y transmisión.</p>
+      <h2>5. Entrega y liberación del dinero</h2>
+      <p>El dinero se entrega al vendedor cuando el comprador confirma que recibió su pedido, o 7 días después de que se marque como enviado. Si hay una disputa con el banco del comprador, el pago se retiene hasta que se resuelva.</p>
+      <h2>6. Cancelaciones y reembolsos</h2>
+      <p>El comprador puede cancelar un pedido antes de pagarlo. El vendedor puede cancelar un pedido pagado antes de enviarlo, con reembolso al comprador. Si tienes un problema con un pedido, escribe primero al vendedor y, si no se resuelve, repórtalo desde la Plataforma. Conservas los derechos que te otorga la Ley Federal de Protección al Consumidor.</p>
+      <h2>7. Sorteos</h2>
+      <p>La participación en los sorteos de los vendedores es gratuita y no requiere compra; participar implica seguir a la tienda. El ganador solo paga el envío. Cada vendedor es responsable de que sus sorteos cumplan la normativa aplicable.</p>
+      <h2>8. Conducta y artículos prohibidos</h2>
+      <p>Están prohibidos: artículos falsificados o robados, productos ilegales, armas, sustancias controladas, contenido sexual u ofensivo, acoso, fraude y manipulación de pujas. Los vendedores pueden bloquear usuarios de sus transmisiones y cualquiera puede reportar abusos.</p>
+      <h2>9. Responsabilidad</h2>
+      <p>La Plataforma se ofrece "tal cual" y puede tener interrupciones. En la medida que lo permita la ley, no respondemos por daños indirectos ni por los actos de vendedores y compradores. Podemos actualizar estos términos; te avisaremos de los cambios importantes.</p>
+      <h2>10. Ley aplicable</h2>
+      <p>Estos términos se rigen por las leyes de los Estados Unidos Mexicanos.</p>`],
+    privacidad: ['Aviso de privacidad', `
+      <p><b>Impulso Capital Ciudadano</b> es responsable del tratamiento de tus datos personales en Remate Live, conforme a la Ley Federal de Protección de Datos Personales en Posesión de los Particulares. Contacto: <a href="mailto:${LEGAL_CONTACT}">${LEGAL_CONTACT}</a>.</p>
+      <h2>Datos que tratamos</h2>
+      <ul>
+        <li><b>Cuenta:</b> usuario, nombre visible, foto y biografía. Tu contraseña se guarda cifrada.</li>
+        <li><b>Envío:</b> nombre de quien recibe, dirección y teléfono.</li>
+        <li><b>Actividad:</b> pedidos, pujas, mensajes, comentarios en el chat, reseñas y reportes.</li>
+        <li><b>Seguridad:</b> dirección IP, tipo de dispositivo e historial de inicios de sesión.</li>
+        <li><b>Pagos:</b> los datos de tarjeta, la verificación de identidad de los vendedores y sus cuentas bancarias los recaba y protege <b>Stripe</b>; nosotros solo recibimos la confirmación y las referencias de cada operación.</li>
+      </ul>
+      <h2>Para qué los usamos</h2>
+      <p>Para operar tu cuenta, procesar pedidos, pagos, envíos y reembolsos, prevenir fraudes, proteger tu cuenta y darte soporte. No usamos tus datos para publicidad ni los vendemos.</p>
+      <h2>Con quién los compartimos</h2>
+      <ul>
+        <li><b>El vendedor de tu pedido:</b> nombre, dirección y teléfono, solo para enviarlo.</li>
+        <li><b>Stripe:</b> para procesar pagos, depósitos y prevenir fraudes.</li>
+        <li><b>Autoridades:</b> cuando la ley lo exija.</li>
+      </ul>
+      <p>El video de las transmisiones viaja entre los participantes y no se graba.</p>
+      <h2>Cuánto tiempo los guardamos</h2>
+      <p>Mientras tu cuenta esté activa. Si la eliminas, borramos tu perfil, dirección y mensajes; los registros de pedidos se conservan de forma anónima el tiempo que exige la ley fiscal.</p>
+      <h2>Tus derechos (ARCO)</h2>
+      <p>Puedes <b>acceder</b> a tus datos con "Descargar mis datos", <b>rectificarlos</b> editando tu perfil, <b>cancelarlos</b> con "Eliminar mi cuenta" y <b>oponerte</b> a algún uso escribiéndonos. Respondemos en un máximo de 20 días hábiles.</p>
+      <h2>Seguridad y cookies</h2>
+      <p>Usamos conexión cifrada (HTTPS), contraseñas cifradas, verificación en dos pasos opcional y respaldos diarios. Solo usamos una cookie esencial para mantener tu sesión; no usamos cookies de rastreo publicitario. Stripe puede usar cookies propias en el formulario de pago para prevenir fraudes.</p>
+      <h2>Cambios</h2>
+      <p>Si cambiamos este aviso, lo publicaremos aquí y te avisaremos dentro de la Plataforma.</p>`],
+  };
+  async function pageLegal({ params }) {
+    const [title, body] = LEGAL[params[0]] || LEGAL.terminos;
+    view.innerHTML = `${pageHead(title)}<article class="section legal"><p class="small muted">Última actualización: ${LEGAL_UPDATED}</p>${body}</article>`;
+    bindBack();
   }
 
   // ─────────── Administración ───────────
@@ -1689,6 +1943,7 @@
     [/^\/entrar$/, pageAuth, 'account'],
     [/^\/cuenta$/, pageAccount, 'account'],
     [/^\/admin$/, pageAdmin, 'account'],
+    [/^\/legal\/(terminos|privacidad)$/, pageLegal, 'account'],
   ];
   let cleanup = null;
   let navId = 0;
@@ -1719,7 +1974,13 @@
     }
   }
 
+  function registerServiceWorker() {
+    if (!('serviceWorker' in navigator) || location.protocol !== 'https:') return;
+    navigator.serviceWorker.register('/sw.js').catch(() => { /* opcional */ });
+  }
+
   async function boot() {
+    registerServiceWorker();
     try { state.config = await api('GET', '/api/config'); } catch { /* usa valores por defecto */ }
     await refreshMe();
     rtConnect();

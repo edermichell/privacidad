@@ -316,3 +316,91 @@ html, body { overflow-x: hidden; }
 
 /* Contenedor del formulario de pago integrado de Stripe (tema claro) */
 .stripe-form { background: #fff; border-radius: 14px; padding: 14px; min-height: 220px; margin-bottom: 10px; }
+
+/* ───────── Accesibilidad ───────── */
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+.in:focus-visible { outline: none; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}
+
+/* ───────── Listas de ajustes ───────── */
+.btn-item { border: 0; width: 100%; text-align: left; cursor: pointer; color: var(--text); font: inherit; }
+.btn-item:hover, a.item:hover { background: var(--card-2); }
+.btn-item.danger, .danger-text { color: #ff8090; }
+.item > svg { flex-shrink: 0; color: var(--muted); width: 22px; height: 22px; }
+span.block { display: block; }
+.section > h2:first-child { margin-top: 6px; }
+
+/* ───────── Verificación en dos pasos ───────── */
+.code-in { font: 700 26px/1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 8px; text-align: center; padding: 14px; }
+.steps { padding-left: 20px; display: grid; gap: 12px; margin: 0 0 14px; line-height: 1.5; }
+.secret-box { display: flex; gap: 8px; align-items: center; background: var(--bg); border: 1px dashed var(--line); padding: 10px 12px; border-radius: 12px; margin: 8px 0 4px; }
+.secret-box code { flex: 1; font: 600 15px/1.4 ui-monospace, Menlo, monospace; letter-spacing: 1px; word-break: break-all; color: #d8ccff; }
+.codes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0 14px; }
+.codes code { background: var(--bg); border: 1px solid var(--line); padding: 10px; border-radius: 10px; text-align: center; font: 600 16px ui-monospace, Menlo, monospace; letter-spacing: 1px; }
+
+/* ───────── Páginas legales ───────── */
+.legal { max-width: 760px; }
+.legal h2 { font-size: 17px; margin: 24px 0 6px; display: block; }
+.legal p, .legal li { color: #d6d6de; line-height: 1.65; }
+.legal ul { padding-left: 20px; }
+.legal a { color: #b9a6ff; }
+.hero-auth + .section a { color: #b9a6ff; }
+
+/* ───────── Siluetas de carga ───────── */
+.skel { background: linear-gradient(90deg, var(--card) 25%, var(--card-2) 50%, var(--card) 75%); background-size: 200% 100%; animation: shimmer 1.2s ease-in-out infinite; border-radius: 8px; }
+.skel-line { display: block; height: 14px; margin: 6px 0; }
+.av.skel { width: 32px; height: 32px; }
+.skel-card .cover { border-radius: 16px; }
+@keyframes shimmer { to { background-position: -200% 0; } }
+
+/* ───────── Confeti ───────── */
+.confetti { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 7; }
+.confetti i { position: absolute; top: -14px; width: 8px; height: 14px; border-radius: 2px; animation-name: fall; animation-timing-function: cubic-bezier(.2,.6,.4,1); animation-fill-mode: forwards; }
+@keyframes fall { to { transform: translate(var(--x), 110vh) rotate(var(--r)); opacity: .85; } }
+
+/* ───────── Detalles visuales ───────── */
+.show-card .cover { transition: transform .2s ease, box-shadow .2s ease; }
+.show-card:hover .cover { transform: translateY(-3px); box-shadow: 0 14px 30px rgba(0,0,0,.45); }
+.pcard { transition: transform .15s ease; }
+.pcard:hover { transform: translateY(-2px); }
+.btn { transition: filter .15s ease, transform .05s ease; }
+.btn:hover:not(:disabled) { filter: brightness(1.08); }
+.btn:active:not(:disabled) { transform: scale(.98); }
+#tabbar .brand { display: none; }
+
+/* ───────── Escritorio ───────── */
+@media (min-width: 900px) {
+  #app { max-width: 1280px; display: grid; grid-template-columns: 232px minmax(0, 1fr); border: 0; }
+  #tabbar {
+    position: sticky; top: 0; left: auto; transform: none; grid-column: 1; grid-row: 1; align-self: start;
+    width: auto; height: 100dvh; display: flex; flex-direction: column; gap: 4px; padding: 20px 14px;
+    border-top: 0; border-right: 1px solid var(--line); background: var(--bg); backdrop-filter: none;
+  }
+  #tabbar .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 18px; color: var(--text); padding: 4px 10px 18px; }
+  #tabbar .brand img { width: 32px; height: 32px; }
+  #tabbar a { flex-direction: row; justify-content: flex-start; gap: 14px; padding: 12px 14px; border-radius: 12px; font-size: 15px; }
+  #tabbar a:hover { background: var(--bg-2); color: var(--text); }
+  #tabbar a.active { background: var(--card); }
+  #tabbar a .dot { position: static; margin-left: auto; }
+  #view { grid-column: 2; grid-row: 1; padding-bottom: 48px; min-width: 0; }
+  .topbar, .pagehead { padding-left: 28px; padding-right: 28px; }
+  .section, .chips { padding-left: 28px; padding-right: 28px; }
+  .grid { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 28px 20px; padding: 8px 28px; }
+  .pgrid { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 16px; padding: 4px 28px; }
+  .cat-grid { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); padding: 4px 28px; }
+  .hscroll { grid-auto-columns: 220px; padding: 4px 28px 8px; }
+  .kpis { padding: 16px 28px; }
+  .commission { margin: 4px 28px 14px; }
+  .store-head { padding-top: 20px; }
+  #pay-banner { left: auto; right: 28px; transform: none; bottom: 28px; width: 380px; }
+  .sheet-bg { align-items: center; }
+  .sheet { border-radius: 22px; max-width: 520px; max-height: 86dvh; }
+  .sheet .grab { display: none; }
+  body.immersive { background: #000; }
+  body.immersive #app { display: block; max-width: none; }
+  .stage { max-width: 480px; }
+  .composer { max-width: 760px; }
+  .bubbles { max-width: 760px; margin: 0 auto; }
+}
