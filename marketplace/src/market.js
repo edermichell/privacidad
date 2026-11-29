@@ -1801,13 +1801,22 @@ function createMarket({
     const u = mustUser(sellerId);
     if (u.suspended_at) fail(403, 'Tu cuenta está suspendida');
     let acct = u.stripe_account_id;
+    // Errores de Stripe (p. ej. Connect sin perfil de plataforma): mensaje claro al vendedor y detalle a administración.
+    const stripeFail = (e, step) => {
+      if (e instanceof AppError) throw e;
+      const detail = String((e && e.message) || e).slice(0, 300);
+      audit(sellerId, 'stripe_connect_error', `${step}: ${detail}`, meta.ip);
+      notifyAdmins(`⚠️ Stripe Connect no pudo ${step} para @${u.username}: ${detail}`, '#/admin?tab=bitacora');
+      fail(503, 'No pudimos abrir el registro de Stripe en este momento. Ya avisamos al equipo; intenta más tarde.');
+    };
     if (!acct) {
-      acct = (await payments.createAccount({ sellerId, username: u.username })).id;
+      try { acct = (await payments.createAccount({ sellerId, username: u.username })).id; } catch (e) { stripeFail(e, 'crear la cuenta'); }
       db.run('UPDATE users SET stripe_account_id = ? WHERE id = ? AND stripe_account_id IS NULL', acct, sellerId);
       acct = mustUser(sellerId).stripe_account_id;
       audit(sellerId, 'stripe_account_created', acct, meta.ip);
     }
-    const url = await payments.accountLink(acct);
+    let url;
+    try { url = await payments.accountLink(acct); } catch (e) { stripeFail(e, 'generar el enlace de registro'); }
     if (payments.name === 'simulated') applyAccount(await payments.retrieveAccount(acct));
     return { url };
   }

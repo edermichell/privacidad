@@ -117,7 +117,10 @@ test('Stripe de punta a punta por HTTP: Connect, Checkout, webhook firmado, dep�
   const onboard = await seller('POST', '/api/seller/stripe/onboard', {});
   assert.equal(onboard.data.url, 'https://connect.stripe.com/setup/e/abc');
   const [acctCall] = fake.call('account');
-  assert.equal(acctCall[1].type, 'express');
+  assert.equal(acctCall[1].type, undefined); // formato recomendado: controller en lugar de type
+  assert.deepEqual(acctCall[1].controller, {
+    fees: { payer: 'application' }, losses: { payments: 'application' }, requirement_collection: 'stripe', stripe_dashboard: { type: 'express' },
+  });
   assert.equal(acctCall[1].country, 'MX');
   assert.deepEqual(acctCall[1].capabilities, { transfers: { requested: true } });
   assert.equal(fake.call('accountLink')[0][1].return_url, `${PUBLIC}/#/tienda/ganancias?stripe=return`);
@@ -291,4 +294,38 @@ test('mínimo de cobro de Stripe ($10 MXN) y pedidos gratis sin pasar por Stripe
   const r = await market.checkout(ana.id, { orderIds: [prize.id], fulfillment: 'pickup' });
   assert.equal(r.paid, true);
   assert.equal(fake.call('checkout').length, 0);
+});
+
+test('alta de vendedor: reintento con card_payments y mensaje claro si Connect no está listo', async (t) => {
+  // 1) Stripe exige card_payments: se reintenta con ambas capacidades (otra llave de idempotencia)
+  const fake = fakeStripe();
+  let first = true;
+  fake.accounts.create = async (p, o) => {
+    fake.calls.push(['account', p, o]);
+    if (first) { first = false; throw Object.assign(new Error('You must also request the card_payments capability'), { type: 'StripeInvalidRequestError' }); }
+    return { id: 'acct_cp' };
+  };
+  const db = open(':memory:');
+  const market = createMarket({ db, hub: nullHub(), payments: createStripeProvider({ client: fake, webhookSecret: WHSEC, publicUrl: PUBLIC }) });
+  t.after(() => market.stop());
+  const seller = market.register({ username: 'tienda', password: 'clave-segura-1' }).user;
+  await market.connectOnboarding(seller.id);
+  const [a1, a2] = fake.call('account');
+  assert.deepEqual(Object.keys(a1[1].capabilities), ['transfers']);
+  assert.deepEqual(Object.keys(a2[1].capabilities).sort(), ['card_payments', 'transfers']);
+  assert.notEqual(a1[2].idempotencyKey, a2[2].idempotencyKey);
+  assert.equal(market.dashboard(seller.id).stripe.connected, true);
+
+  // 2) Connect sin perfil de plataforma: el vendedor ve un mensaje claro y el admin recibe el detalle
+  const fake2 = fakeStripe();
+  fake2.accounts.create = async () => { throw Object.assign(new Error('You must complete your platform profile to use Connect.'), { type: 'StripeInvalidRequestError' }); };
+  const db2 = open(':memory:');
+  const m2 = createMarket({ db: db2, hub: nullHub(), payments: createStripeProvider({ client: fake2, webhookSecret: WHSEC, publicUrl: PUBLIC }) });
+  t.after(() => m2.stop());
+  const s2 = m2.register({ username: 'vende', password: 'clave-segura-1' }).user;
+  const admin = m2.register({ username: 'jefa', password: 'clave-segura-1' }).user;
+  db2.run("UPDATE users SET role = 'admin' WHERE id = ?", admin.id);
+  await assert.rejects(m2.connectOnboarding(s2.id), (e) => e.status === 503 && /registro de Stripe/.test(e.message));
+  assert.ok(m2.listNotifications(admin.id).some((n) => n.body.includes('platform profile')));
+  assert.equal(m2.dashboard(s2.id).stripe.connected, false);
 });

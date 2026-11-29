@@ -1915,7 +1915,12 @@
     const bankLine = cs && cs.bank ? `<div class="bank-line">${I.wallet}<div class="grow"><div class="small muted">Stripe deposita a</div><b>${esc(cs.bank.name)} •••• ${esc(cs.bank.last4)}</b>${cs.payoutSchedule ? `<div class="small muted">${esc(SCHED[cs.payoutSchedule.interval] || cs.payoutSchedule.interval)}${cs.payoutSchedule.delayDays ? ` · ${cs.payoutSchedule.delayDays} días hábiles de tránsito` : ''}</div>` : ''}</div></div>` : '';
     const stripeCard = !st.connected
       ? `<div class="stat" style="border:1px solid #3a2f6b"><b>Recibe tus ganancias con Stripe</b>
-          <p class="small muted">Stripe verifica tu identidad y deposita directo a tu cuenta bancaria (CLABE). Remate Live no guarda tus datos bancarios.</p>
+          <p class="small muted">Te registras en la página segura de Stripe (en español). Remate Live nunca ve ni guarda tu CLABE ni tus documentos.</p>
+          <ol class="steps small">
+            <li><b>Tus datos:</b> nombre, fecha de nacimiento, dirección y RFC si te lo pide.</li>
+            <li><b>Verificación de identidad:</b> Stripe puede pedirte una identificación oficial.</li>
+            <li><b>Tu cuenta para depósitos:</b> la <b>CLABE interbancaria de 18 dígitos</b> de tu banco, a tu nombre.</li>
+          </ol>
           <button class="btn primary block" id="connect">Conectar con Stripe</button></div>`
       : !st.transfersActive
         ? `<div class="stat" style="border:1px solid #6b5a2a"><b>⏳ Verificación pendiente</b>
@@ -1925,7 +1930,8 @@
             <p class="small muted">Cada pedido entregado se transfiere automáticamente a tu cuenta de Stripe, y Stripe lo deposita a tu banco según tu calendario de pagos.</p>
             ${bankLine}
             ${cs && cs.newSeller ? '<p class="small" style="color:var(--warn)">🛡️ Protección para vendedores nuevos: en tus primeras 3 ventas el depósito se hace 72 h después de la entrega.</p>' : ''}
-            ${e.provider === 'stripe' ? '<button class="btn ghost block" id="dash">Abrir mi panel de Stripe</button>' : ''}</div>`;
+            ${e.provider === 'stripe' ? `<div class="btns"><button class="btn ghost" id="bank">${I.wallet}Cambiar mi CLABE</button><button class="btn ghost" id="dash">Panel de Stripe</button></div>
+              <p class="small muted">Para cambiar tu cuenta de depósito: en el panel de Stripe ve a <b>Configuración → Cuenta bancaria</b>. Te avisaremos por seguridad cada vez que cambie.</p>` : ''}</div>`;
     view.innerHTML = `${pageHead('Ganancias')}
       <div class="section"><div class="statgrid">
         <div class="stat hero"><div class="muted">Saldo por transferir</div><div class="v">${money(e.available)}</div><div class="small muted">Pedidos entregados aún no depositados</div></div>
@@ -1949,6 +1955,8 @@
     const r = $('#refresh');
     if (r) r.onclick = async () => { try { await api('GET', '/api/seller/stripe/status'); pageEarnings(); } catch (err) { fail(err); } };
     const d = $('#dash');
+    const bk = $('#bank');
+    if (bk) bk.onclick = () => d.click();
     if (d) d.onclick = async () => { try { goStripe((await withSecondFactor((code) => api('POST', '/api/seller/stripe/dashboard', { code }))).url); } catch (err) { fail(err); } };
     const po = $('#payout');
     if (po) po.onclick = async () => {

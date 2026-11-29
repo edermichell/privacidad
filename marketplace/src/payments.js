@@ -131,15 +131,36 @@ function createStripeProvider({
       return { id: t.id };
     },
 
+    /**
+     * Cuenta conectada del vendedor con "controller properties" (lo que Stripe recomienda en lugar
+     * de type: 'express'). Equivale a Express: Stripe hace el alta, verifica la identidad y captura
+     * la CLABE en su propio formulario; el vendedor tiene el panel Express; la plataforma cubre pérdidas.
+     */
     async createAccount({ sellerId, username }) {
-      const a = await stripe.accounts.create({
-        type: 'express',
+      const params = {
         country,
-        capabilities: { transfers: { requested: true } },
+        controller: {
+          fees: { payer: 'application' },
+          losses: { payments: 'application' },
+          requirement_collection: 'stripe',
+          stripe_dashboard: { type: 'express' },
+        },
         business_profile: { url: `${base}/#/u/${encodeURIComponent(username)}`, product_description: 'Venta de coleccionables en vivo' },
         metadata: { app: APP_TAG, seller_id: String(sellerId) },
-      }, { idempotencyKey: `account-${sellerId}` });
-      return { id: a.id };
+      };
+      try {
+        // Solo se pide recibir transferencias: es lo único que necesita (menos requisitos de alta).
+        const a = await stripe.accounts.create({ ...params, capabilities: { transfers: { requested: true } } }, { idempotencyKey: `account-${sellerId}` });
+        return { id: a.id };
+      } catch (e) {
+        // Si en el país del vendedor Stripe exige también card_payments, se reintenta con ambas capacidades.
+        if (!(e && e.type === 'StripeInvalidRequestError' && /card_payments/.test(String(e.message)))) throw e;
+        const a = await stripe.accounts.create(
+          { ...params, capabilities: { transfers: { requested: true }, card_payments: { requested: true } } },
+          { idempotencyKey: `account-${sellerId}-card` },
+        );
+        return { id: a.id };
+      }
     },
 
     async accountLink(accountId) {
