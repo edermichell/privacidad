@@ -85,6 +85,22 @@ function crearGoogleFalso({ paquete = 'com.impulso.ultimorefugio', bucket = 'pub
       r.writeHead(200, { 'Content-Type': 'application/json' });
       return r.end(JSON.stringify({ items: Object.keys(archivos).filter((k) => k.startsWith(pre)).map((name) => ({ name })) }));
     }
+    const mga = u.pathname.match(/^\/v1beta\/properties\/(\d+):runReport$/);
+    if (mga && q.method === 'POST') {
+      let b = ''; q.on('data', (c) => (b += c)); q.on('end', () => {
+        const body = JSON.parse(b);
+        if (mga[1] !== '412345678') { r.writeHead(403); return r.end('{"error":{"message":"sin permiso"}}'); }
+        let rows;
+        if (body.cohortSpec) {
+          rows = body.cohortSpec.cohorts.flatMap((c, i) => [[0, 100 + i], [1, 35], [7, 12]].map(([n, v]) => ({ dimensionValues: [{ value: c.name }, { value: String(n).padStart(4, '0') }], metricValues: [{ value: String(v) }] })));
+        } else {
+          rows = Array.from({ length: 30 }, (_, i) => { const d = new Date(Date.now() - (30 - i) * 864e5).toISOString().slice(0, 10).replace(/-/g, '');
+            return { dimensionValues: [{ value: d }], metricValues: [{ value: String(800 + i * 10) }, { value: String(120 + i) }, { value: String(1500 + i * 20) }, { value: '412.6' }] }; });
+        }
+        r.writeHead(200, { 'Content-Type': 'application/json' }); r.end(JSON.stringify({ rows }));
+      });
+      return;
+    }
     const mr = u.pathname.match(/^\/androidpublisher\/v3\/applications\/([^/]+)\/reviews\/([^/]+):reply$/);
     if (mr && q.method === 'POST' && mr[1] === paquete) {
       let b = ''; q.on('data', (c) => (b += c)); q.on('end', () => {

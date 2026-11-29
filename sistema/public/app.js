@@ -544,6 +544,20 @@
       resenas7: d.resenas.filter((r) => Date.parse(r.fecha) >= hace7).length, sinResp: d.resenas.filter((r) => !r.respondida && Date.parse(r.fecha) >= hace7).length,
     };
   }
+  function resumenJugadores(a) {
+    const g = a.ga, sv = a.servidor;
+    const d = g.diario, ult = d[d.length - 1];
+    const ult7 = d.slice(-7);
+    const ret = g.retencion;
+    const peso = (k) => { const t = sum(ret, 'd0'); return t ? sum(ret, k) / t : NaN; };
+    const m = sv.muestras, ultM = m[m.length - 1];
+    const clave = ultM ? (Object.keys(ultM.datos).find((k) => /jugador|player|online|conectad|usuarios/i.test(k)) || Object.keys(ultM.datos)[0]) : null;
+    const m24 = m.filter((x) => x.ts >= Date.now() - 24 * 3600e3);
+    return { ult, prom7: ult7.length ? Math.round(sum(ult7, 'activos') / ult7.length) : 0, nuevos7: sum(ult7, 'nuevos'), dur: ult7.length ? sum(ult7, 'duracion') / ult7.length : 0,
+      d1: peso('d1'), d7: peso('d7'), enLinea: ultM && ultM.en_linea && clave ? ultM.datos[clave] : null, clave, ultM,
+      disponibilidad: m24.length ? m24.filter((x) => x.en_linea).length / m24.length : NaN };
+  }
+  const duracion = (s) => (s >= 60 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${Math.round(s)} s`);
   const estrellas = (n) => '★'.repeat(Math.round(n)) + '☆'.repeat(Math.max(0, 5 - Math.round(n)));
 
   VISTAS.panel = async (el) => {
@@ -554,6 +568,8 @@
     const ur = uni && uni.filas.length ? resumenUnity(uni.filas) : null;
     const gp = puede('juegos') ? await api('GET', '/api/play/estadisticas?dias=60').catch(() => null) : null;
     const pr = gp && (gp.estadisticas.length || gp.resenas.length) ? resumenPlay(gp, 7) : null;
+    const an = puede('juegos') ? await api('GET', '/api/analitica').catch(() => null) : null;
+    const rj = an && (an.ga.diario.length || an.servidor.muestras.length) ? resumenJugadores(an) : null;
     const C = {};
     for (const n of ['movimientos', 'empleados', 'facturas', 'contratos', 'campanas', 'juegos', 'documentos', 'tareas']) C[n] = vis.includes(n) ? S.cache[n] : [];
     const mes = mesActual(), anio = mes.slice(0, 4);
@@ -585,6 +601,12 @@
         ${kpi('Últimos 7 días', usd(ur.sem.usd), `≈ ${money(ur.sem.usd * uni.trm)}`)}
         ${kpi('Este mes', usd(ur.mes.usd), `≈ ${money(ur.mes.usd * uni.trm)} · <a href="#/juegos/unity">ver detalle</a>`)}
       </div><p class="small muted">🔄 Unity Ads: datos de ${esc(haceCuanto(uni.ultima_sync))}. Se actualiza solo cada hora; esta pantalla se refresca cada minuto.</p>` : ''}
+      ${rj ? `<div class="kpis">
+        ${rj.ultM ? kpi('Servidor ahora', rj.ultM.en_linea ? (rj.enLinea !== null && rj.enLinea !== undefined ? `${NUM.format(rj.enLinea)} en línea` : '🟢 En línea') : '🔴 Caído', rj.clave ? esc(rj.clave.replace(/_/g, ' ')) : '', rj.ultM.en_linea ? 'ok' : 'bad') : ''}
+        ${rj.ult ? kpi('Jugadores activos', NUM.format(rj.ult.activos), `${esc(fdate(rj.ult.fecha))} · promedio 7 días ${NUM.format(rj.prom7)}`) : ''}
+        ${Number.isFinite(rj.d1) ? kpi('Retención día 1', pct(rj.d1), 'Vuelven al día siguiente', rj.d1 >= 0.3 ? 'ok' : '') : ''}
+        ${Number.isFinite(rj.d7) ? kpi('Retención día 7', pct(rj.d7), 'Siguen jugando a la semana', rj.d7 >= 0.1 ? 'ok' : '') : ''}
+      </div>` : ''}
       ${pr ? `<div class="kpis">
         ${kpi('Instalaciones (7 días)', NUM.format(pr.inst), pr.ultimaFecha ? `Hasta el ${esc(fdate(pr.ultimaFecha))} · neto ${NUM.format(pr.inst - pr.desinst)}` : 'Sin datos aún', 'ok')}
         ${kpi('Dispositivos activos', pr.activos ? NUM.format(pr.activos) : '—', 'Google Play')}
@@ -1357,12 +1379,47 @@
 
   // ───────────────────────── Juegos ─────────────────────────
   VISTAS.juegos = async (el, [sub = 'lista']) => {
-    el.innerHTML = tabs(el, 'juegos', [['lista', 'Portafolio'], ['play', '📱 Google Play'], ['unity', '📈 Ingresos Unity Ads']], sub) + '<div id="jv"></div>';
+    el.innerHTML = tabs(el, 'juegos', [['lista', 'Portafolio'], ['jugadores', '📊 Jugadores'], ['play', '📱 Google Play'], ['unity', '📈 Ingresos Unity Ads']], sub) + '<div id="jv"></div>';
     const jv = $('#jv', el);
+    if (sub === 'jugadores') return vistaJugadores(jv);
     if (sub === 'unity') return vistaUnity(jv);
     if (sub === 'play') return vistaPlay(jv);
     return vistaJuegos(jv);
   };
+  async function vistaJugadores(el) {
+    const a = await api('GET', '/api/analitica');
+    if (!a.ga.configurado && !a.servidor.configurado && !a.ga.diario.length) {
+      el.innerHTML = `<div class="card"><h2>📊 Jugadores</h2><p>Conecte Google Analytics / Firebase (usuarios activos y retención) y su servidor multijugador (jugadores en línea). ${S.yo.admin ? 'Se configura en <a href="#/configuracion/integraciones">Configuración → Integraciones</a>.' : 'Pídale al administrador que lo configure.'}</p></div>`;
+      return;
+    }
+    const r = resumenJugadores(a);
+    const d = a.ga.diario.slice(-30);
+    // Servidor: máximo por hora de las últimas 48 h
+    const horas = Array.from({ length: 48 }, (_, i) => { const t = new Date(Date.now() - (47 - i) * 3600e3); t.setMinutes(0, 0, 0); return t.getTime(); });
+    const porHora = horas.map((h) => { const xs = a.servidor.muestras.filter((m) => m.ts >= h && m.ts < h + 3600e3 && m.en_linea && r.clave in m.datos); return xs.length ? Math.max(...xs.map((m) => m.datos[r.clave])) : 0; });
+    el.innerHTML = `<div class="toolbar"><span class="grow"></span><span class="small muted">Analytics: ${esc(haceCuanto(a.ga.ultima_sync))} · Servidor: revisado cada 5 min</span>${S.yo.admin ? '<button id="sync">🔄 Actualizar ahora</button>' : ''}</div>
+      ${a.ga.error ? `<div class="alerta bad">Google Analytics: ${esc(a.ga.error)}</div>` : ''}${a.servidor.error ? `<div class="alerta bad">Servidor: ${esc(a.servidor.error)}</div>` : ''}
+      <div class="kpis">
+        ${r.ultM ? kpi('Servidor ahora', r.ultM.en_linea ? (r.enLinea !== null && r.enLinea !== undefined ? NUM.format(r.enLinea) : '🟢') : '🔴 Caído', r.ultM.en_linea ? `${esc((r.clave || '').replace(/_/g, ' '))} · disponible ${pct(r.disponibilidad)} (24 h)` : esc(fts(r.ultM.ts)), r.ultM.en_linea ? 'ok' : 'bad') : ''}
+        ${r.ult ? kpi('Activos (último día)', NUM.format(r.ult.activos), esc(fdate(r.ult.fecha))) : ''}
+        ${d.length ? kpi('Promedio diario (7 días)', NUM.format(r.prom7), `${NUM.format(r.nuevos7)} jugadores nuevos`) : ''}
+        ${Number.isFinite(r.d1) ? kpi('Retención día 1', pct(r.d1), 'Referencia juegos móviles: 25–40 %', r.d1 >= 0.25 ? 'ok' : 'bad') : ''}
+        ${Number.isFinite(r.d7) ? kpi('Retención día 7', pct(r.d7), 'Referencia: 8–15 %', r.d7 >= 0.08 ? 'ok' : 'bad') : ''}
+        ${r.dur ? kpi('Duración de sesión', duracion(r.dur), 'Promedio 7 días') : ''}
+      </div>
+      ${d.length ? `<div class="card"><h2>Jugadores activos por día</h2>${graficoBarras(d.map((x) => x.fecha), [{ nombre: 'Jugadores activos', clase: 's1', valores: d.map((x) => x.activos) }], { titulo: 'Jugadores activos por día', etiqueta: (x) => String(Number(x.slice(8))), periodo: fdate, formato: (v) => NUM.format(v), cadaN: d.length > 14 ? 2 : 0 })}</div>` : ''}
+      ${a.servidor.muestras.length && r.clave ? `<div class="card"><h2>Servidor multijugador · ${esc(r.clave.replace(/_/g, ' '))} (máximo por hora, 48 h)</h2>${graficoBarras(horas.map((h) => String(h)), [{ nombre: r.clave.replace(/_/g, ' '), clase: 's1', valores: porHora }], { titulo: 'Jugadores en el servidor por hora', etiqueta: (h) => `${new Date(Number(h)).getHours()}h`, periodo: (h) => fts(Number(h)), formato: (v) => NUM.format(v), cadaN: 6 })}
+        ${r.ultM && Object.keys(r.ultM.datos).length > 1 ? `<p class="small">Último reporte: ${Object.entries(r.ultM.datos).map(([k, v]) => `<b>${esc(k.replace(/_/g, ' '))}</b> ${NUM.format(v)}`).join(' · ')}</p>` : ''}</div>` : ''}
+      ${a.ga.retencion.length ? `<div class="card"><h2>Retención por cohorte</h2><p class="small muted">Cada fila son las personas que abrieron el juego por primera vez ese día, y qué porcentaje volvió al día siguiente y a la semana.</p>
+        <div class="tabla-wrap"><table><thead><tr><th>Primer día</th><th class="num">Jugadores nuevos</th><th class="num">Volvieron día 1</th><th class="num">Volvieron día 7</th></tr></thead><tbody>
+        ${[...a.ga.retencion].reverse().map((c) => `<tr><td>${esc(fdate(c.cohorte))}</td><td class="num">${NUM.format(c.d0)}</td><td class="num">${pct(c.d1 / c.d0)}</td><td class="num">${pct(c.d7 / c.d0)}</td></tr>`).join('')}</tbody></table></div></div>` : ''}`;
+    $('#sync', el)?.addEventListener('click', async (e) => {
+      e.target.disabled = true; e.target.textContent = 'Actualizando…';
+      try { const x = await api('POST', '/api/analitica/sincronizar', {}); const errs = [x.ga && !x.ga.ok ? x.ga.error : '', x.servidor && !x.servidor.ok ? x.servidor.error : ''].filter(Boolean); toast(errs.length ? errs.join(' · ') : 'Actualizado', errs.length > 0); } catch (err) { fallo(err); }
+      router();
+    });
+  }
+
   async function vistaPlay(el) {
     const d = await api('GET', '/api/play/estadisticas?dias=400');
     await cargar('juegos');
@@ -1552,6 +1609,52 @@
   // ───────────────────────── Mi cuenta y seguridad ─────────────────────────
   const ETQ_BITACORA = { acceso: '✅ Acceso', acceso_fallido: '⛔ Acceso fallido', instalacion: '🛠️ Instalación', cambio_clave: '🔑 Cambio de clave', cambio_clave_fallido: '⛔ Cambio de clave fallido', restablecer_clave: '🔑 Restablecimiento', integraciones: '🔌 Integraciones', integracion_error: '⚠️ Error de integración', crear: '➕ Crear', editar: '✏️ Editar', eliminar: '🗑️ Eliminar', nomina: '💵 Nómina', configuracion: '⚙️ Configuración', respaldo: '💾 Respaldo', sesiones: '🔒 Sesiones', usuarios: '👤 Usuarios' };
 
+  async function tarjetaJugadores(el) {
+    const c = await api('GET', '/api/analitica/config');
+    const ejemplo = `// En el servidor de Último Refugio (Node.js / Express)
+app.get('/estado', (req, res) => {
+  if (req.headers.authorization !== 'Bearer ' + process.env.CLAVE_ESTADO) return res.sendStatus(401);
+  res.json({
+    jugadores_en_linea: jugadores.size,   // números: el sistema los grafica solos
+    salas_activas: salas.size,
+    salas_pvp: [...salas.values()].filter((s) => s.pvp).length,
+  });
+});`;
+    el.innerHTML = `<h2>📊 Jugadores — Google Analytics / Firebase y servidor multijugador</h2>
+      <form class="form-grid" id="fj" autocomplete="off">
+        <label><span>ID de propiedad de Google Analytics (Firebase)</span><input name="ga4_propiedad" value="${esc(c.ga4_propiedad)}" placeholder="412345678" inputmode="numeric"></label>
+        <p class="small muted" style="align-self:end">${c.cuenta_google ? '✅ Usa la misma cuenta de servicio de Google Play.' : '⚠️ Primero suba la cuenta de servicio en la sección de Google Play.'}</p>
+        <label><span>Dirección de estado del servidor multijugador</span><input name="servidor_url" value="${esc(c.servidor_url)}" placeholder="https://su-servidor.ts.net/estado" spellcheck="false"></label>
+        <label><span>Clave del servidor (opcional) ${c.token_guardado ? '<span class="badge ok">guardada</span>' : ''}</span><input name="servidor_token" type="password" autocomplete="new-password" placeholder="${c.token_guardado ? 'Déjelo vacío para conservarla' : 'Se envía como «Authorization: Bearer …»'}"></label>
+        <div class="wide toolbar"><button class="primary" type="submit">Guardar</button><button type="button" id="fj-sync">🔄 Probar ahora</button>${c.token_guardado ? '<button type="button" class="danger" id="fj-borrar">Quitar clave</button>' : ''}</div></form>
+      <details><summary class="small"><b>Google Analytics / Firebase: ¿cómo lo conecto?</b></summary><ol class="small">
+        <li>Si Último Refugio usa Firebase Analytics, ya tiene una propiedad de Google Analytics 4 vinculada. Entre a <b>analytics.google.com</b> → <b>Administrar</b> (engranaje) → <b>Configuración de la propiedad</b> y copie el <b>ID de la propiedad</b> (solo números).</li>
+        <li>En <b>Administrar → Gestión de acceso a la propiedad → ＋ Agregar usuarios</b>, pegue el correo de la cuenta de servicio (el de Google Play) con el rol <b>Lector</b>.</li>
+        <li>En Google Cloud, en el mismo proyecto de la cuenta de servicio, active <b>«Google Analytics Data API»</b> (APIs y servicios → Biblioteca).</li>
+        <li>Si el juego no usa Firebase todavía, hay que agregar el SDK de Firebase Analytics en Unity; con eso se obtiene la retención, que Google Play no da.</li></ol></details>
+      <details><summary class="small"><b>Servidor multijugador: ¿qué debe responder?</b></summary>
+        <p class="small">Agregue a su servidor una dirección que responda un JSON con números. El sistema la consulta cada 5 minutos, grafica cada número y le avisa si el servidor deja de responder. Ejemplo:</p>
+        <pre class="small" style="overflow:auto;background:var(--panel-2);padding:10px;border-radius:8px;border:1px solid var(--border)">${esc(ejemplo)}</pre>
+        <p class="small muted">Use una clave larga y aleatoria en CLAVE_ESTADO y escríbala arriba. No incluya datos personales de jugadores en esa respuesta.</p></details>`;
+    const f = $('#fj', el);
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try { await api('PUT', '/api/analitica/config', { ga4_propiedad: f.ga4_propiedad.value, servidor_url: f.servidor_url.value, servidor_token: f.servidor_token.value || undefined }); toast('Guardado'); tarjetaJugadores(el); } catch (err) { fallo(err); }
+    });
+    $('#fj-sync', el).addEventListener('click', async (e) => {
+      e.target.disabled = true; e.target.textContent = 'Probando…';
+      try {
+        const x = await api('POST', '/api/analitica/sincronizar', {});
+        const msgs = [];
+        if (x.ga) msgs.push(x.ga.ok ? `Analytics ✅ ${x.ga.dias} días` : `Analytics ⛔ ${x.ga.error}`);
+        if (x.servidor) msgs.push(x.servidor.ok ? `Servidor ✅ ${Object.keys(x.servidor.datos).join(', ') || 'responde'}` : `Servidor ⛔ ${x.servidor.error}`);
+        toast(msgs.join(' · ') || 'Configure al menos una de las dos opciones', msgs.some((m) => m.includes('⛔')) || !msgs.length);
+      } catch (err) { fallo(err); }
+      e.target.disabled = false; e.target.textContent = '🔄 Probar ahora';
+    });
+    $('#fj-borrar', el)?.addEventListener('click', async () => { try { await api('PUT', '/api/analitica/config', { borrar_token: true }); toast('Clave quitada'); tarjetaJugadores(el); } catch (err) { fallo(err); } });
+  }
+
   async function vistaAlertas(el) {
     const a = await api('GET', '/api/alertas');
     const t = a.telegram, c = a.correo;
@@ -1654,6 +1757,7 @@
         <li>En <b>Juegos → Portafolio</b>, escriba el <b>ID del paquete</b> de cada juego (el que aparece en el enlace de la tienda después de <code>id=</code>).</li>
         <li>Pulse <b>Sincronizar ahora</b>. Si dice que no tiene permiso, espere: Google puede tardar <b>hasta 24 horas</b> en activar los permisos de una cuenta nueva.</li></ol>
         <p class="small muted">🔒 El archivo se guarda solo en esta computadora (carpeta data/), no se vuelve a mostrar, no llega al navegador de los usuarios y no se incluye en los respaldos. Si sospecha que se filtró, elimine esa clave en Google Cloud y cree otra.</p></details></div>
+      <div class="card" id="c-jug"><h2>📊 Jugadores — Google Analytics / Firebase y servidor multijugador</h2><div class="cargando">…</div></div>
       <div class="card"><h2>📈 Unity Ads — ingresos por anuncios</h2>
       <p>Descarga cada hora los ingresos, vistas e inicios de anuncios de tus juegos y los muestra en el Panel y en Juegos → Ingresos Unity Ads.</p>
       <div class="alerta ${u.ultimo_error ? 'bad' : u.ultima_sync ? 'info' : 'warn'}">${u.ultimo_error ? `⛔ ${esc(u.ultimo_error)}` : u.ultima_sync ? `✅ Conectado. Última sincronización: ${esc(fts(Date.parse(u.ultima_sync)))}` : u.clave_configurada ? 'Clave guardada. Pulse «Sincronizar ahora» para probar la conexión.' : 'Sin configurar.'}</div>
@@ -1670,6 +1774,7 @@
         <li>El <b>Organization core ID</b> está en la configuración de su organización en el mismo dashboard (<b>Administration → Organization settings</b>).</li>
         <li>Opcional: en Juegos → Portafolio, escriba el <b>Game ID de Unity</b> de cada juego para ver su nombre en los reportes.</li></ol>
         <p class="small muted">🔒 La clave se guarda solo en esta computadora, nunca se muestra de nuevo, no viaja al navegador de los usuarios ni se incluye en los respaldos. No la comparta por chat o correo.</p></details></div>`;
+    tarjetaJugadores($('#c-jug', el));
     const fg = $('#fg', el);
     fg.addEventListener('submit', async (e) => {
       e.preventDefault();

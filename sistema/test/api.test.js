@@ -28,6 +28,15 @@ const gUrl = `http://127.0.0.1:${google.srv.address().port}`;
 process.env.GOOGLE_TOKEN_URL = gUrl + '/token';
 process.env.GOOGLE_STORAGE_URL = gUrl;
 process.env.GOOGLE_PUBLISHER_URL = gUrl;
+process.env.GOOGLE_ANALYTICS_URL = gUrl;
+// Servidor del juego de prueba
+let juegoCaido = false;
+const juegoFalso = http.createServer((q, r) => {
+  if (juegoCaido) { r.writeHead(503); return r.end(); }
+  if (q.headers.authorization !== 'Bearer clave-estado-123') { r.writeHead(401); return r.end(); }
+  r.writeHead(200, { 'Content-Type': 'application/json' }); r.end(JSON.stringify({ jugadores_en_linea: 37, salas_activas: 6, version: '16.3', 'mal campo': 1, nombres: ['x'] }));
+});
+juegoFalso.listen(0);
 // Telegram y correo de prueba
 const telegramRecibidos = [];
 const telegramFalso = http.createServer((q, r) => {
@@ -60,7 +69,7 @@ async function req(method, url, body, extra = {}) {
 }
 
 before(async () => { ({ port: base, codigo } = await arrancar(0, '127.0.0.1', true)); base = `http://127.0.0.1:${base}`; });
-after(() => { server.close(); unityFalso.close(); google.srv.close(); telegramFalso.close(); correoFalso.srv.close(); correoFalso.limpiar(); fs.rmSync(TMP, { recursive: true, force: true }); });
+after(() => { server.close(); unityFalso.close(); google.srv.close(); juegoFalso.close(); telegramFalso.close(); correoFalso.srv.close(); correoFalso.limpiar(); fs.rmSync(TMP, { recursive: true, force: true }); });
 
 test('instalación y acceso', async () => {
   assert.equal((await req('GET', '/api/estado')).data.configurado, false);
@@ -465,6 +474,34 @@ test('alertas por Telegram y correo', async () => {
   const n2 = telegramRecibidos.length;
   alertas.revisar(); await espera(200);
   assert.ok(!telegramRecibidos.slice(n2).some((m) => /Licencia de motor/.test(m.text)), 'no se repite');
+});
+
+test('jugadores: Google Analytics y servidor multijugador', async () => {
+  // La cuenta de servicio de Google ya quedó configurada en la prueba de Google Play
+  assert.equal((await req('PUT', '/api/analitica/config', { ga4_propiedad: 'abc' })).status, 400);
+  assert.equal((await req('PUT', '/api/analitica/config', { servidor_url: 'ftp://x' })).status, 400);
+  await req('PUT', '/api/analitica/config', { ga4_propiedad: 'properties/412345678', servidor_url: `http://127.0.0.1:${juegoFalso.address().port}/estado`, servidor_token: 'clave-estado-123' });
+  const s = (await req('POST', '/api/analitica/sincronizar', {})).data;
+  assert.equal(s.ga.ok, true, JSON.stringify(s.ga));
+  assert.equal(s.ga.cohortes, 12);
+  assert.deepEqual(s.servidor.datos, { jugadores_en_linea: 37, salas_activas: 6 }, 'solo campos numéricos con nombre válido');
+  const a = (await req('GET', '/api/analitica')).data;
+  assert.equal(a.ga.diario.length, 30);
+  assert.equal(a.ga.retencion.length, 12);
+  assert.equal(a.ga.retencion[0].d1, 35);
+  assert.equal(a.servidor.muestras.at(-1).datos.jugadores_en_linea, 37);
+  // Propiedad sin permiso → mensaje claro
+  await req('PUT', '/api/analitica/config', { ga4_propiedad: '999999' });
+  const e = (await req('POST', '/api/analitica/sincronizar', {})).data;
+  assert.match(e.ga.error, /Lector/);
+  await req('PUT', '/api/analitica/config', { ga4_propiedad: '412345678' });
+  // Servidor caído y clave equivocada
+  juegoCaido = true;
+  assert.match((await req('POST', '/api/analitica/sincronizar', {})).data.servidor.error, /503/);
+  juegoCaido = false;
+  await req('PUT', '/api/analitica/config', { servidor_token: 'otra' });
+  assert.match((await req('POST', '/api/analitica/sincronizar', {})).data.servidor.error, /rechazó la clave/);
+  assert.ok(!JSON.stringify((await req('GET', '/api/analitica/config')).data).includes('clave-estado'), 'la clave no se devuelve');
 });
 
 test('cambio de contraseña y bloqueo por intentos', async () => {

@@ -10,7 +10,7 @@ const zlib = require('node:zlib');
 const TOKEN_URL = process.env.GOOGLE_TOKEN_URL || 'https://oauth2.googleapis.com/token';
 const GCS_URL = process.env.GOOGLE_STORAGE_URL || 'https://storage.googleapis.com';
 const PUBLISHER_URL = process.env.GOOGLE_PUBLISHER_URL || 'https://androidpublisher.googleapis.com';
-const SCOPES = 'https://www.googleapis.com/auth/devstorage.read_only https://www.googleapis.com/auth/androidpublisher';
+const SCOPES = 'https://www.googleapis.com/auth/devstorage.read_only https://www.googleapis.com/auth/androidpublisher https://www.googleapis.com/auth/analytics.readonly';
 
 class ErrorGoogle extends Error {}
 
@@ -206,4 +206,4 @@ async function responder({ cuenta, paquete, reviewId, texto }) {
   return { texto: (d.result && d.result.replyText) || texto };
 }
 
-module.exports = { responder, descargar, validarCuentaServicio, descomprimirZip, interpretarInstalaciones, interpretarVentas, interpretarGanancias, texto, normBucket, ErrorGoogle };
+module.exports = { obtenerToken, responder, descargar, validarCuentaServicio, descomprimirZip, interpretarInstalaciones, interpretarVentas, interpretarGanancias, texto, normBucket, ErrorGoogle };
