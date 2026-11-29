@@ -558,6 +558,20 @@
       d1: peso('d1'), d7: peso('d7'), enLinea: ultM && ultM.en_linea && clave ? ultM.datos[clave] : null, clave, ultM,
       disponibilidad: m24.length ? m24.filter((x) => x.en_linea).length / m24.length : NaN };
   }
+  // Convierte a pesos: COP tal cual, USD con la TRM; otras monedas no se suman
+  const aCOP = (v, moneda, trm) => (moneda === 'COP' ? v : moneda === 'USD' && trm ? v * trm : null);
+  const porMoneda = (rows, k) => { const o = {}; for (const r of rows) o[r.moneda] = (o[r.moneda] || 0) + (Number(r[k]) || 0); return o; };
+  const fmtMonedas = (o) => Object.entries(o).filter(([, v]) => Math.abs(v) > 0.004).map(([m, v]) => `${esc(m)} ${NUM.format(Math.round(v * 100) / 100)}`).join(' · ') || '—';
+  function resumenTienda(t, n) {
+    const desde = diasAtras(n - 1);
+    const v = t.ventas.filter((x) => x.fecha.slice(0, 10) >= desde);
+    const pag = v.filter((x) => x.estado === 'pagada'), reemb = v.filter((x) => x.estado !== 'pagada');
+    const cop = (rows) => rows.reduce((a, x) => a + (aCOP(x.precio * x.cantidad, x.moneda, t.trm) || 0), 0);
+    const compradores = new Set(pag.map((x) => x.jugador).filter(Boolean)).size;
+    const total = cop(pag);
+    return { v, pag, reemb, total, compradores, compras: pag.length, arppu: compradores ? total / compradores : 0, ticket: pag.length ? total / pag.length : 0,
+      tasaReemb: v.length ? reemb.length / v.length : 0, otras: pag.filter((x) => aCOP(1, x.moneda, t.trm) === null), cop };
+  }
   const duracion = (s) => (s >= 60 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${Math.round(s)} s`);
   const estrellas = (n) => '★'.repeat(Math.round(n)) + '☆'.repeat(Math.max(0, 5 - Math.round(n)));
 
@@ -571,6 +585,9 @@
     const pr = gp && (gp.estadisticas.length || gp.resenas.length) ? resumenPlay(gp, 7) : null;
     const an = puede('juegos') ? await api('GET', '/api/analitica').catch(() => null) : null;
     const rj = an && (an.ga.diario.length || an.servidor.muestras.length) ? resumenJugadores(an) : null;
+    const ti = puede('juegos') ? await api('GET', '/api/ventas/tienda?dias=8').catch(() => null) : null;
+    const st = puede('contabilidad') ? await api('GET', '/api/ventas/stripe?dias=8').catch(() => null) : null;
+    const rt1 = ti && ti.ventas.length ? resumenTienda(ti, 1) : null, rt7 = ti && ti.ventas.length ? resumenTienda(ti, 7) : null;
     const C = {};
     for (const n of ['movimientos', 'empleados', 'facturas', 'contratos', 'campanas', 'juegos', 'documentos', 'tareas']) C[n] = vis.includes(n) ? S.cache[n] : [];
     const mes = mesActual(), anio = mes.slice(0, 4);
@@ -602,6 +619,11 @@
         ${kpi('Últimos 7 días', usd(ur.sem.usd), `≈ ${money(ur.sem.usd * uni.trm)}`)}
         ${kpi('Este mes', usd(ur.mes.usd), `≈ ${money(ur.mes.usd * uni.trm)} · <a href="#/juegos/unity">ver detalle</a>`)}
       </div><p class="small muted">🔄 Unity Ads: datos de ${esc(haceCuanto(uni.ultima_sync))}. Se actualiza solo cada hora; esta pantalla se refresca cada minuto.</p>` : ''}
+      ${rt7 || (st && st.saldo) ? `<div class="kpis">
+        ${rt7 ? kpi('Tienda del juego hoy', money(rt1.total), `${rt1.compras} compra(s) · ${rt1.compradores} jugador(es)`, 'ok') : ''}
+        ${rt7 ? kpi('Tienda · 7 días', money(rt7.total), `ARPPU ${money(rt7.arppu)} · <a href="#/juegos/tienda">ver detalle</a>`) : ''}
+        ${st && st.saldo ? kpi('Stripe disponible', fmtMonedas(Object.fromEntries(st.saldo.disponible.map((x) => [x.moneda, x.valor]))), `Pendiente: ${fmtMonedas(Object.fromEntries(st.saldo.pendiente.map((x) => [x.moneda, x.valor])))}${st.saldo.modo === 'prueba' ? ' · <b>modo prueba</b>' : ''}`) : ''}
+      </div>` : ''}
       ${rj ? `<div class="kpis">
         ${rj.ultM ? kpi('Servidor ahora', rj.ultM.en_linea ? (rj.enLinea !== null && rj.enLinea !== undefined ? `${NUM.format(rj.enLinea)} en línea` : '🟢 En línea') : '🔴 Caído', rj.clave ? esc(rj.clave.replace(/_/g, ' ')) : '', rj.ultM.en_linea ? 'ok' : 'bad') : ''}
         ${rj.ult ? kpi('Jugadores activos', NUM.format(rj.ult.activos), `${esc(fdate(rj.ult.fecha))} · promedio 7 días ${NUM.format(rj.prom7)}`) : ''}
@@ -640,12 +662,13 @@
 
   // ───────────────────────── Contabilidad ─────────────────────────
   VISTAS.contabilidad = async (el, [sub = 'movimientos']) => {
-    el.innerHTML = tabs(el, 'contabilidad', [['movimientos', 'Libro'], ['pagar', '📥 Cuentas por pagar'], ['banco', '🏦 Banco'], ['presupuesto', '🎯 Presupuesto'], ['resultados', 'Estado de resultados'], ['impuestos', 'IVA y retenciones']], sub) + '<div id="cv"></div>';
+    el.innerHTML = tabs(el, 'contabilidad', [['movimientos', 'Libro'], ['pagar', '📥 Cuentas por pagar'], ['banco', '🏦 Banco'], ['stripe', '💳 Stripe'], ['presupuesto', '🎯 Presupuesto'], ['resultados', 'Estado de resultados'], ['impuestos', 'IVA y retenciones']], sub) + '<div id="cv"></div>';
     const cv = $('#cv', el);
     if (sub === 'resultados') return estadoResultados(cv);
     if (sub === 'impuestos') return impuestos(cv);
     if (sub === 'pagar') return cuentasPagar(cv);
     if (sub === 'banco') return importarBanco(cv);
+    if (sub === 'stripe') return vistaStripe(cv);
     if (sub === 'presupuesto') return presupuesto(cv);
     const ini = mesActual();
     await vistaRecurso(cv, 'movimientos', {
@@ -712,6 +735,52 @@
     toast(`Exportadas ${out.length} líneas (débitos = créditos). Revíselas con su contador.`);
   }
 
+  async function vistaStripe(el) {
+    const d = await api('GET', '/api/ventas/stripe?dias=400');
+    if (!d.configurado && !d.movimientos.length) {
+      el.innerHTML = `<div class="card"><h2>💳 Stripe</h2><p>Aún no está conectado. ${S.yo.admin ? 'Configúrelo en <a href="#/configuracion/integraciones">Configuración → Integraciones</a> con una clave restringida de solo lectura.' : 'Pídale al administrador que lo configure.'}</p></div>`;
+      return;
+    }
+    const TIPOS = { charge: 'Venta', payment: 'Venta', refund: 'Reembolso', payment_refund: 'Reembolso', payout: 'Transferencia a su banco', stripe_fee: 'Comisión Stripe', fee: 'Comisión Stripe', adjustment: 'Ajuste', dispute: 'Disputa (contracargo)', dispute_reversal: 'Disputa ganada', transfer: 'Transferencia' };
+    el.innerHTML = `<div class="toolbar"><label class="check">Periodo <select id="dias"><option value="7">7 días</option><option value="30" selected>30 días</option><option value="90">90 días</option><option value="365">12 meses</option></select></label><span class="grow"></span>
+      <span class="small muted">Datos de ${esc(haceCuanto(d.ultima_sync))}${d.saldo && d.saldo.modo === 'prueba' ? ' · <b>MODO PRUEBA</b> (clave rk_test_)' : ''}</span>${S.yo.admin ? '<button id="sync">🔄 Sincronizar ahora</button>' : ''}</div>
+      ${d.error ? `<div class="alerta bad">${esc(d.error)}</div>` : ''}${d.avisos.length ? `<div class="alerta warn small">${d.avisos.map(esc).join('<br>')}</div>` : ''}<div id="sv"></div>`;
+    let mostrar = 50;
+    const nombreTipo = (x) => TIPOS[x.categoria] || TIPOS[x.tipo] || x.tipo;
+    const pintar = () => {
+      const n = Number($('#dias', el).value), desde = diasAtras(n - 1);
+      const rows = d.movimientos.filter((x) => x.fecha >= desde);
+      const filtro = $('#ftipo', el) ? $('#ftipo', el).value : '';
+      const tabla = filtro ? rows.filter((x) => nombreTipo(x) === filtro) : rows;
+      const ventas = rows.filter((x) => ['charge', 'payment'].includes(x.categoria)), reemb = rows.filter((x) => ['refund', 'payment_refund'].includes(x.categoria)), payouts = rows.filter((x) => x.categoria === 'payout' || x.tipo === 'payout');
+      const fechas = Array.from({ length: n }, (_, i) => diasAtras(n - 1 - i));
+      const serie = fechas.map((f) => ventas.filter((x) => x.fecha === f).reduce((a, x) => a + (aCOP(x.bruto, x.moneda, d.trm) || 0), 0));
+      $('#sv', el).innerHTML = `<div class="kpis">
+          ${d.saldo ? kpi('Saldo disponible', fmtMonedas(Object.fromEntries(d.saldo.disponible.map((x) => [x.moneda, x.valor]))), `Pendiente: ${fmtMonedas(Object.fromEntries(d.saldo.pendiente.map((x) => [x.moneda, x.valor])))}`, 'ok') : ''}
+          ${kpi('Ventas', fmtMonedas(porMoneda(ventas, 'bruto')), `${ventas.length} pago(s)`)}
+          ${kpi('Reembolsos', fmtMonedas(porMoneda(reemb, 'bruto')), `${reemb.length} reembolso(s)`, reemb.length ? 'bad' : '')}
+          ${kpi('Comisiones de Stripe', fmtMonedas(porMoneda(rows, 'comision')), ventas.length ? `${pct(sum(ventas, 'comision') / (sum(ventas, 'bruto') || 1))} de las ventas` : '')}
+          ${kpi('Enviado a su banco', fmtMonedas(Object.fromEntries(Object.entries(porMoneda(payouts, 'bruto')).map(([m, v]) => [m, -v]))), `${payouts.length} transferencia(s)`)}
+        </div>
+        ${ventas.length ? `<div class="card"><h2>Ventas por día (en pesos)</h2>${graficoBarras(fechas, [{ nombre: 'Ventas', clase: 's1', valores: serie }], { titulo: 'Ventas diarias en Stripe', etiqueta: (x) => String(Number(x.slice(8))), periodo: fdate, cadaN: n > 31 ? Math.ceil(n / 15) : n > 14 ? 2 : 0 })}<p class="small muted">USD convertidos con la TRM ${esc(NUM.format(d.trm))}. Las transferencias a su banco no son ingresos (es su propio dinero moviéndose): al importar el extracto del banco, no las cree como ingreso.</p></div>` : ''}
+        <div class="toolbar"><h2 style="margin:0">Movimientos</h2><span class="grow"></span><select id="ftipo" aria-label="Tipo"><option value="">Todos los tipos</option>${[...new Set(rows.map(nombreTipo))].sort().map((t2) => `<option ${t2 === filtro ? 'selected' : ''}>${esc(t2)}</option>`).join('')}</select><button id="sexp">⬇️ Exportar</button></div>
+        <div class="tabla-wrap"><table><thead><tr><th>Fecha</th><th>Tipo</th><th>Descripción</th><th class="num">Bruto</th><th class="num">Comisión</th><th class="num">Neto</th><th>Disponible</th></tr></thead><tbody>
+        ${tabla.slice(0, mostrar).map((x) => `<tr><td>${esc(fdate(x.fecha))}</td><td>${esc(nombreTipo(x))}</td><td class="small">${esc(x.descripcion)}</td><td class="num">${esc(x.moneda)} ${NUM.format(x.bruto)}</td><td class="num">${x.comision ? NUM.format(x.comision) : ''}</td><td class="num"><b>${NUM.format(x.neto)}</b></td><td class="small">${x.estado === 'pending' ? `<span class="badge warn">${esc(fdate(x.disponible))}</span>` : '<span class="badge ok">Sí</span>'}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">Sin movimientos en este periodo.</td></tr>'}</tbody></table></div>
+        ${tabla.length > mostrar ? `<div class="toolbar" style="margin-top:10px"><button id="smas">Mostrar 50 más</button><span class="small muted">Mostrando ${mostrar} de ${tabla.length}</span></div>` : ''}`;
+      $('#ftipo', el).addEventListener('change', () => { mostrar = 50; pintar(); });
+      $('#smas', el)?.addEventListener('click', () => { mostrar += 50; pintar(); });
+      $('#sexp', el).addEventListener('click', () => csv(`stripe-${hoy()}.csv`, ['Fecha', 'Tipo', 'Descripción', 'Moneda', 'Bruto', 'Comisión', 'Neto', 'Estado', 'Disponible el', 'ID'],
+        tabla.map((x) => [x.fecha, nombreTipo(x), x.descripcion, x.moneda, x.bruto, x.comision, x.neto, x.estado, x.disponible, x.id])));
+    };
+    pintar();
+    $('#dias', el).addEventListener('change', () => { mostrar = 50; pintar(); });
+    $('#sync', el)?.addEventListener('click', async (e) => {
+      e.target.disabled = true; e.target.textContent = 'Sincronizando…';
+      try { const r = await api('POST', '/api/ventas/sincronizar', {}); if (r.stripe && !r.stripe.ok) toast(r.stripe.error, true); else toast(`Stripe: ${r.stripe ? r.stripe.movimientos : 0} movimientos`); } catch (err) { fallo(err); }
+      router();
+    });
+  }
+
   function cuentasPagar(el) {
     return vistaRecurso(el, 'cuentas_pagar', {
       resumen: (rows) => {
@@ -767,6 +836,7 @@
     [/arriendo|arrendamiento/i, null, '5120 Arrendamientos'], [/claro|movistar|tigo|etb|internet|energ|codensa|epm|acueducto|hosting|aws|digitalocean|hetzner/i, null, '5135 Servicios (internet, energía, hosting)'],
     [/meta|facebook|tiktok|ads|publicidad/i, null, '5195 Publicidad y marketing'], [/cuota de manejo|comisi[oó]n|4x1000|gmf|intereses/i, '4210 Ingresos financieros', '5305 Gastos financieros y bancarios'],
     [/adobe|microsoft|apple|steam|software|licencia|asset/i, null, '5160 Software, licencias y assets']];
+  const esTransferenciaStripe = (desc, tipo) => tipo === 'Ingreso' && /stripe/i.test(desc);
   const adivinar = (desc, tipo) => { for (const [re, ci, cg] of PALABRAS) if (re.test(desc)) { const c = tipo === 'Ingreso' ? ci : cg; if (c) return c; } return tipo === 'Ingreso' ? '4250 Otros ingresos' : '5196 Diversos'; };
 
   async function importarBanco(el) {
@@ -817,8 +887,8 @@
       const opciones = (d) => def('movimientos').fields.find((x) => x.k === 'categoria').groups[d.tipo].map((o) => `<option ${o === d.categoria ? 'selected' : ''}>${esc(o)}</option>`).join('');
       $('#prev', el).innerHTML = `<div class="kpis">${kpi('Líneas del extracto', String(datos.length))}${kpi('Ya están en el Libro', String(coinc.length), `${coinc.filter((d) => d.match.conciliado).length} ya conciliadas`, 'ok')}${kpi('Faltan en el Libro', String(nuevos.length), '', nuevos.length ? 'bad' : '')}</div>
         <div class="tabla-wrap"><table><thead><tr><th>${ed ? '<input type="checkbox" id="todos" checked aria-label="Todos">' : ''}</th><th>Fecha</th><th>Descripción del banco</th><th class="num">Valor</th><th>En el Libro</th></tr></thead><tbody>
-        ${datos.map((d) => `<tr data-i="${d.i}"><td>${d.match || !ed ? '' : '<input type="checkbox" class="crear" checked>'}</td><td>${esc(fdate(d.fecha))}</td><td>${esc(d.descripcion)}</td><td class="num" style="color:var(--${d.valor > 0 ? 'ok' : 'bad'})">${money(d.valor)}</td>
-          <td>${d.match ? `<span class="badge ok">✓ Coincide</span> <span class="small muted">${esc(d.match.descripcion)}</span>` : ed ? `<select class="cat" style="min-width:220px">${opciones(d)}</select>` : '<span class="badge warn">Falta</span>'}</td></tr>`).join('')}</tbody></table></div>
+        ${datos.map((d) => `<tr data-i="${d.i}"><td>${d.match || !ed ? '' : `<input type="checkbox" class="crear" ${esTransferenciaStripe(d.descripcion, d.tipo) ? '' : 'checked'}>`}</td><td>${esc(fdate(d.fecha))}</td><td>${esc(d.descripcion)}</td><td class="num" style="color:var(--${d.valor > 0 ? 'ok' : 'bad'})">${money(d.valor)}</td>
+          <td>${d.match ? `<span class="badge ok">✓ Coincide</span> <span class="small muted">${esc(d.match.descripcion)}</span>` : ed ? `<select class="cat" style="min-width:220px">${opciones(d)}</select>${esTransferenciaStripe(d.descripcion, d.tipo) ? '<br><span class="small badge warn">Transferencia de Stripe: ya está registrada desde Stripe, no la cree</span>' : ''}` : '<span class="badge warn">Falta</span>'}</td></tr>`).join('')}</tbody></table></div>
         ${ed ? '<div class="toolbar" style="margin-top:12px"><button class="primary" id="aplicar">✔ Conciliar y crear los marcados</button><span class="small muted">Se marcan como conciliados los que coinciden y se crean en el Libro los que tengan la casilla.</span></div>' : ''}`;
       $('#todos', el)?.addEventListener('change', (e) => $$('.crear', el).forEach((c) => { c.checked = e.target.checked; }));
       $('#aplicar', el)?.addEventListener('click', async () => {
@@ -1380,13 +1450,62 @@
 
   // ───────────────────────── Juegos ─────────────────────────
   VISTAS.juegos = async (el, [sub = 'lista']) => {
-    el.innerHTML = tabs(el, 'juegos', [['lista', 'Portafolio'], ['jugadores', '📊 Jugadores'], ['play', '📱 Google Play'], ['unity', '📈 Ingresos Unity Ads']], sub) + '<div id="jv"></div>';
+    el.innerHTML = tabs(el, 'juegos', [['lista', 'Portafolio'], ['tienda', '🛒 Tienda'], ['jugadores', '📊 Jugadores'], ['play', '📱 Google Play'], ['unity', '📈 Ingresos Unity Ads']], sub) + '<div id="jv"></div>';
     const jv = $('#jv', el);
     if (sub === 'jugadores') return vistaJugadores(jv);
+    if (sub === 'tienda') return vistaTienda(jv);
     if (sub === 'unity') return vistaUnity(jv);
     if (sub === 'play') return vistaPlay(jv);
     return vistaJuegos(jv);
   };
+  async function vistaTienda(el) {
+    const t = await api('GET', '/api/ventas/tienda?dias=400');
+    if (!t.configurado && !t.ventas.length) {
+      el.innerHTML = `<div class="card"><h2>🛒 Tienda del juego</h2><p>Conecte la tienda de su servidor (skins, pases, paquetes de ${esc(t.moneda_virtual)}) para ver ingresos, productos más vendidos, ARPPU y el saldo de moneda virtual. ${S.yo.admin ? 'Se configura en <a href="#/configuracion/integraciones">Configuración → Integraciones</a>.' : 'Pídale al administrador que la configure.'}</p></div>`;
+      return;
+    }
+    const MV = t.moneda_virtual;
+    el.innerHTML = `<div class="toolbar"><label class="check">Periodo <select id="dias"><option value="1">Hoy</option><option value="7">7 días</option><option value="30" selected>30 días</option><option value="90">90 días</option><option value="365">12 meses</option></select></label><span class="grow"></span>
+      <span class="small muted">Datos de ${esc(haceCuanto(t.ultima_sync))} · se actualiza cada 15 min</span>${S.yo.admin ? '<button id="sync">🔄 Sincronizar ahora</button>' : ''}</div>
+      ${t.error ? `<div class="alerta ${/ignorados/.test(t.error) ? 'warn' : 'bad'}">${esc(t.error)}</div>` : ''}<div id="tv"></div>`;
+    const pintar = () => {
+      const n = Number($('#dias', el).value), r = resumenTienda(t, n);
+      const fechas = Array.from({ length: Math.max(n, 7) }, (_, i) => diasAtras(Math.max(n, 7) - 1 - i));
+      const serie = fechas.map((f) => r.cop(r.pag.filter((x) => x.fecha.slice(0, 10) === f)));
+      const agrupar = (rows, k, val) => { const o = {}; for (const x of rows) { const g = (o[x[k] || '—'] ||= { n: 0, v: 0 }); g.n += x.cantidad || 1; g.v += val(x); } return Object.entries(o).sort((a, b) => b[1].v - a[1].v); };
+      const prods = agrupar(r.pag, 'producto', (x) => aCOP(x.precio * x.cantidad, x.moneda, t.trm) || 0).slice(0, 12);
+      const cats = agrupar(r.pag, 'categoria', (x) => aCOP(x.precio * x.cantidad, x.moneda, t.trm) || 0);
+      const plats = agrupar(r.pag, 'plataforma', (x) => aCOP(x.precio * x.cantidad, x.moneda, t.trm) || 0);
+      const desde = diasAtras(n - 1);
+      const cons = t.consumos.filter((x) => x.fecha.slice(0, 10) >= desde);
+      const vendidaPer = r.pag.reduce((a, x) => a + x.moneda_virtual * x.cantidad, 0), gastadaPer = sum(cons, 'costo');
+      const topCons = (() => { const o = {}; for (const x of cons) { const g = (o[x.producto] ||= { n: 0, v: 0, c: x.categoria }); g.n++; g.v += x.costo; } return Object.entries(o).sort((a, b) => b[1].v - a[1].v).slice(0, 12); })();
+      const saldoMV = t.saldo_virtual.vendida - t.saldo_virtual.gastada;
+      const tabla = (titulo, filas, extra = '') => `<div class="card"><h2>${titulo}</h2>${filas.length ? `<div class="tabla-wrap"><table><thead><tr><th>Nombre</th><th class="num">Unidades</th><th class="num">Ingresos</th><th class="num">%</th></tr></thead><tbody>${filas.map(([k, g]) => `<tr><td>${esc(k)}</td><td class="num">${NUM.format(g.n)}</td><td class="num">${money(g.v)}</td><td class="num">${pct(g.v / (r.total || 1))}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Sin ventas en este periodo.</p>'}${extra}</div>`;
+      $('#tv', el).innerHTML = `<div class="kpis">
+          ${kpi('Ingresos', money(r.total), `${r.compras} compra(s)${r.otras.length ? ` · +${r.otras.length} en otras monedas` : ''}`, 'ok')}
+          ${kpi('Jugadores que pagaron', NUM.format(r.compradores), 'Compradores únicos')}
+          ${kpi('ARPPU', money(r.arppu), 'Ingreso por jugador que paga')}
+          ${kpi('Ticket promedio', money(r.ticket), 'Por compra')}
+          ${kpi('Reembolsos', pct(r.tasaReemb), `${r.reemb.length} de ${r.v.length}`, r.tasaReemb > 0.05 ? 'bad' : '')}
+        </div>
+        <div class="card"><h2>Ingresos por día (en pesos)</h2>${graficoBarras(fechas, [{ nombre: 'Ingresos de la tienda', clase: 's1', valores: serie }], { titulo: 'Ingresos diarios de la tienda del juego', etiqueta: (x) => String(Number(x.slice(8))), periodo: fdate, cadaN: fechas.length > 31 ? Math.ceil(fechas.length / 15) : fechas.length > 14 ? 2 : 0 })}
+          <p class="small muted">USD convertidos con la TRM ${esc(NUM.format(t.trm))}. Esta pestaña es para analizar productos y jugadores; el dinero que entra a Contabilidad se toma de Stripe (y de Google Play), para no contarlo dos veces.</p></div>
+        <div class="cols-2">${tabla('🏆 Productos más vendidos', prods)}${tabla('Por categoría', cats, plats.length > 1 ? `<h3 style="margin-top:14px">Por plataforma</h3><ul class="lista">${plats.map(([k, g]) => `<li><span>${esc(k)}</span><span>${money(g.v)} · ${pct(g.v / (r.total || 1))}</span></li>`).join('')}</ul>` : '')}</div>
+        ${t.saldo_virtual.vendida || t.consumos.length ? `<div class="card"><h2>💎 Economía de ${esc(MV)}</h2>
+          <div class="kpis">${kpi(`${MV} vendidos`, NUM.format(vendidaPer), 'En el periodo')}${kpi(`${MV} gastados`, NUM.format(gastadaPer), 'En skins y objetos')}${kpi(`${MV} sin gastar (total)`, NUM.format(saldoMV), 'Contenido que la empresa aún debe entregar', saldoMV > 0 ? '' : 'ok')}</div>
+          <p class="small muted">Los ${esc(MV)} que los jugadores compraron y aún no gastan son, contablemente, un <b>ingreso diferido</b> (una obligación con el jugador). Coméntelo con su contador para el cierre del año.</p>
+          ${topCons.length ? `<div class="tabla-wrap"><table><thead><tr><th>Objeto comprado con ${esc(MV)}</th><th>Categoría</th><th class="num">Veces</th><th class="num">${esc(MV)} gastados</th></tr></thead><tbody>${topCons.map(([k, g]) => `<tr><td>${esc(k)}</td><td>${esc(g.c)}</td><td class="num">${NUM.format(g.n)}</td><td class="num">${NUM.format(g.v)}</td></tr>`).join('')}</tbody></table></div>` : ''}</div>` : ''}`;
+    };
+    pintar();
+    $('#dias', el).addEventListener('change', pintar);
+    $('#sync', el)?.addEventListener('click', async (e) => {
+      e.target.disabled = true; e.target.textContent = 'Sincronizando…';
+      try { const x = await api('POST', '/api/ventas/sincronizar', {}); if (x.tienda && !x.tienda.ok) toast(x.tienda.error, true); else toast(`Tienda: ${x.tienda ? x.tienda.ventas : 0} ventas`); } catch (err) { fallo(err); }
+      router();
+    });
+  }
+
   async function vistaJugadores(el) {
     const a = await api('GET', '/api/analitica');
     if (!a.ga.configurado && !a.servidor.configurado && !a.ga.diario.length) {
@@ -1610,6 +1729,73 @@
   // ───────────────────────── Mi cuenta y seguridad ─────────────────────────
   const ETQ_BITACORA = { acceso: '✅ Acceso', acceso_fallido: '⛔ Acceso fallido', instalacion: '🛠️ Instalación', cambio_clave: '🔑 Cambio de clave', cambio_clave_fallido: '⛔ Cambio de clave fallido', restablecer_clave: '🔑 Restablecimiento', integraciones: '🔌 Integraciones', integracion_error: '⚠️ Error de integración', crear: '➕ Crear', editar: '✏️ Editar', eliminar: '🗑️ Eliminar', nomina: '💵 Nómina', configuracion: '⚙️ Configuración', respaldo: '💾 Respaldo', sesiones: '🔒 Sesiones', usuarios: '👤 Usuarios' };
 
+  async function tarjetaVentas(el) {
+    const c = await api('GET', '/api/ventas/config');
+    const ejemplo = `// En el servidor del juego: GET /tienda/ventas?desde=ISO&hasta=ISO
+app.get('/tienda/ventas', (req, res) => {
+  if (req.headers.authorization !== 'Bearer ' + process.env.CLAVE_TIENDA) return res.sendStatus(401);
+  const desde = new Date(req.query.desde), hasta = new Date(req.query.hasta);
+  res.json({
+    moneda_virtual: 'Monedas',                 // nombre de su moneda (como los RP de LoL)
+    ventas: compras.filtrar(desde, hasta).map((c) => ({
+      id: c.id,                                 // único y fijo
+      fecha: c.fecha.toISOString(),
+      producto: c.nombre,                       // "Paquete 1.000 Monedas", "Pase de batalla"
+      categoria: c.tipo,                        // "Moneda virtual", "Skin", "Pase"
+      precio: c.precio, moneda: 'USD',          // precio unitario en dinero real
+      cantidad: 1,
+      moneda_virtual: c.monedasEntregadas || 0, // si fue un paquete de moneda
+      jugador: c.idAnonimo,                     // SIN nombre ni correo
+      plataforma: c.plataforma,                 // "android", "pc"…
+      metodo: c.metodo,                         // "stripe", "google_play"…
+      estado: c.reembolsada ? 'reembolsada' : 'pagada',
+    })),
+    consumos: canjes.filtrar(desde, hasta).map((g) => ({
+      id: g.id, fecha: g.fecha.toISOString(),
+      producto: g.objeto, categoria: g.tipo,    // "Traje Ceniza", "Skin"
+      costo: g.monedasGastadas, jugador: g.idAnonimo,
+    })),
+  });
+});`;
+    el.innerHTML = `<h2>💳 Ventas en línea — Stripe y tienda del juego</h2>
+      <form class="form-grid" id="fv2" autocomplete="off">
+        <label><span>Clave restringida de Stripe (solo lectura) ${c.stripe_configurado ? `<span class="badge ok">guardada · ${esc(c.stripe_tipo)}…</span>` : ''}</span><input name="stripe_clave" type="password" autocomplete="new-password" placeholder="${c.stripe_configurado ? 'Déjelo vacío para conservarla' : 'rk_live_…'}" spellcheck="false"></label>
+        <label class="check" style="align-self:end"><input type="checkbox" name="stripe_contabilizar" ${c.stripe_contabilizar ? 'checked' : ''}> Registrar en Contabilidad las ventas y comisiones de Stripe de cada mes</label>
+        <label><span>Dirección de ventas de la tienda del servidor</span><input name="tienda_url" value="${esc(c.tienda_url)}" placeholder="https://su-servidor.ts.net/tienda/ventas" spellcheck="false"></label>
+        <label><span>Clave de la tienda ${c.tienda_token ? '<span class="badge ok">guardada</span>' : ''}</span><input name="tienda_token" type="password" autocomplete="new-password" placeholder="${c.tienda_token ? 'Déjelo vacío para conservarla' : 'Se envía como «Authorization: Bearer …»'}"></label>
+        <div class="wide toolbar"><button class="primary" type="submit">Guardar</button><button type="button" id="fv2-sync">🔄 Probar ahora</button>${c.stripe_configurado ? '<button type="button" class="danger" id="fv2-borrar">Quitar clave de Stripe</button>' : ''}</div></form>
+      <details><summary class="small"><b>Stripe: ¿cómo creo la clave de solo lectura?</b></summary><ol class="small">
+        <li>En <b>dashboard.stripe.com</b> → <b>Desarrolladores → Claves de API → Crear clave restringida</b>.</li>
+        <li>Nombre: «Sistema de gestión». En permisos, deje todo en <b>Ninguno</b> excepto <b>Balance</b> y <b>Balance transactions</b> (y si aparece, <b>Payouts</b>) en <b>Lectura</b>.</li>
+        <li>Cree la clave (empieza por <code>rk_live_</code>), cópiela y péguela arriba. <b>No use la clave secreta <code>sk_</code></b>: esa puede mover dinero.</li>
+        <li>Para probar sin dinero real, haga lo mismo en el modo de prueba (clave <code>rk_test_</code>).</li></ol></details>
+      <details><summary class="small"><b>Tienda del servidor: ¿qué debe responder?</b></summary>
+        <p class="small">El sistema llama cada 15 minutos a esa dirección pidiendo los últimos 40 días (parámetros <code>desde</code> y <code>hasta</code>). Si una venta vuelve a llegar con el mismo <code>id</code>, se actualiza (por ejemplo, si se reembolsó). Ejemplo para Node.js:</p>
+        <pre class="small" style="overflow:auto;background:var(--panel-2);padding:10px;border-radius:8px;border:1px solid var(--border)">${esc(ejemplo)}</pre>
+        <p class="small muted">🔒 Envíe solo el identificador anónimo del jugador (nunca nombre, correo ni datos de pago); además, el sistema lo vuelve a cifrar al guardarlo. Use una clave larga y aleatoria en CLAVE_TIENDA.</p></details>`;
+    const f = $('#fv2', el);
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        const r = await api('PUT', '/api/ventas/config', { stripe_clave: f.stripe_clave.value || undefined, stripe_contabilizar: f.stripe_contabilizar.checked, tienda_url: f.tienda_url.value, tienda_token: f.tienda_token.value || undefined });
+        toast(r.aviso || 'Guardado', !!r.aviso);
+        tarjetaVentas(el);
+      } catch (err) { fallo(err); }
+    });
+    $('#fv2-sync', el).addEventListener('click', async (e) => {
+      e.target.disabled = true; e.target.textContent = 'Probando…';
+      try {
+        const x = await api('POST', '/api/ventas/sincronizar', {});
+        const m = [];
+        if (x.stripe) m.push(x.stripe.ok ? `Stripe ✅ ${x.stripe.movimientos} movimientos` : `Stripe ⛔ ${x.stripe.error}`);
+        if (x.tienda) m.push(x.tienda.ok ? `Tienda ✅ ${x.tienda.ventas} ventas, ${x.tienda.consumos} canjes` : `Tienda ⛔ ${x.tienda.error}`);
+        toast(m.join(' · ') || 'Configure Stripe o la tienda', !m.length || m.some((z) => z.includes('⛔')));
+      } catch (err) { fallo(err); }
+      e.target.disabled = false; e.target.textContent = '🔄 Probar ahora';
+    });
+    $('#fv2-borrar', el)?.addEventListener('click', async () => { if (await confirmar('¿Quitar la clave de Stripe?', { ok: 'Quitar' })) { try { await api('PUT', '/api/ventas/config', { borrar_stripe: true }); toast('Clave quitada'); tarjetaVentas(el); } catch (err) { fallo(err); } } });
+  }
+
   async function tarjetaJugadores(el) {
     const c = await api('GET', '/api/analitica/config');
     const ejemplo = `// En el servidor de Último Refugio (Node.js / Express)
@@ -1758,6 +1944,7 @@ app.get('/estado', (req, res) => {
         <li>En <b>Juegos → Portafolio</b>, escriba el <b>ID del paquete</b> de cada juego (el que aparece en el enlace de la tienda después de <code>id=</code>).</li>
         <li>Pulse <b>Sincronizar ahora</b>. Si dice que no tiene permiso, espere: Google puede tardar <b>hasta 24 horas</b> en activar los permisos de una cuenta nueva.</li></ol>
         <p class="small muted">🔒 El archivo se guarda solo en esta computadora (carpeta data/), no se vuelve a mostrar, no llega al navegador de los usuarios y no se incluye en los respaldos. Si sospecha que se filtró, elimine esa clave en Google Cloud y cree otra.</p></details></div>
+      <div class="card" id="c-ventas"><div class="cargando">…</div></div>
       <div class="card" id="c-jug"><h2>📊 Jugadores — Google Analytics / Firebase y servidor multijugador</h2><div class="cargando">…</div></div>
       <div class="card"><h2>📈 Unity Ads — ingresos por anuncios</h2>
       <p>Descarga cada hora los ingresos, vistas e inicios de anuncios de tus juegos y los muestra en el Panel y en Juegos → Ingresos Unity Ads.</p>
@@ -1776,6 +1963,7 @@ app.get('/estado', (req, res) => {
         <li>Opcional: en Juegos → Portafolio, escriba el <b>Game ID de Unity</b> de cada juego para ver su nombre en los reportes.</li></ol>
         <p class="small muted">🔒 La clave se guarda solo en esta computadora, nunca se muestra de nuevo, no viaja al navegador de los usuarios ni se incluye en los respaldos. No la comparta por chat o correo.</p></details></div>`;
     tarjetaJugadores($('#c-jug', el));
+    tarjetaVentas($('#c-ventas', el));
     const fg = $('#fg', el);
     fg.addEventListener('submit', async (e) => {
       e.preventDefault();

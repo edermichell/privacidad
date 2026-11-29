@@ -90,6 +90,13 @@ Google puede tardar hasta 24 horas en activar los permisos de una cuenta nueva. 
 - **Google Analytics / Firebase** (Configuración → Integraciones → Jugadores): escriba el ID de la propiedad, agregue el correo de la cuenta de servicio como **Lector** en Analytics y active la **Google Analytics Data API**.
 - **Servidor multijugador**: escriba la dirección de estado de su servidor; debe responder un JSON con números (por ejemplo `{"jugadores_en_linea": 37, "salas_activas": 6}`). Se consulta cada 5 minutos y avisa si deja de responder. En la misma pantalla hay un ejemplo de código.
 
+## Ventas en línea: Stripe y la tienda del juego
+
+En **Configuración → 🔌 Integraciones → Ventas en línea**:
+- **Stripe**: cree en dashboard.stripe.com → Desarrolladores → Claves de API una **clave restringida** (`rk_live_…`) con permiso de **Lectura** solo en *Balance* y *Balance transactions*. No use la clave secreta `sk_`. El sistema lee cada 30 minutos los pagos, reembolsos, comisiones y transferencias, muestra el saldo disponible (**Contabilidad → 💳 Stripe**) y registra cada mes en Contabilidad las ventas netas de reembolsos y las comisiones (COP directo, USD con la TRM). Las transferencias de Stripe a su banco no se cuentan como ingreso.
+- **Tienda del servidor** (moneda virtual, skins, pases): su servidor publica una dirección que responde `{ "moneda_virtual": "...", "ventas": [...], "consumos": [...] }` (en la misma pantalla hay un ejemplo completo). Se consulta cada 15 minutos y **Juegos → 🛒 Tienda** muestra ingresos por día, productos más vendidos, compradores, ARPPU, ticket promedio, reembolsos, ventas por plataforma y la economía de la moneda virtual (vendida, gastada y saldo sin gastar, que es un ingreso diferido). El identificador del jugador se guarda cifrado.
+- La tienda es para analizar; el dinero que entra a Contabilidad se toma de Stripe y de Google Play, para no contarlo dos veces.
+
 ## Alertas al celular y al correo
 
 En **Configuración → 🔔 Alertas**:
@@ -161,7 +168,7 @@ La carpeta `data/` está excluida de git para que sus datos nunca se publiquen e
 - `server.js`: servidor HTTP y API (sin dependencias, usa `node:sqlite`).
 - `schema.js`: definición de módulos; agregar un campo aquí lo agrega a la base de datos y a los formularios.
 - `nomina.js` y `laboral.js`: nómina, festivos, vacaciones, prestaciones, liquidación y retención.
-- `mod-*.js`: módulos (respaldo, laboral, contable, portal, alertas, analítica); `unity.js`, `googleplay.js`, `notificar.js`: integraciones.
+- `mod-*.js`: módulos (respaldo, laboral, contable, portal, alertas, analítica); `unity.js`, `googleplay.js`, `notificar.js`: integraciones; `mod-ventas.js`: Stripe y tienda del juego.
 - `scripts/`: restablecer clave, restaurar respaldo y actualizar.
 - `public/`: interfaz (HTML, CSS y JS sin frameworks).
 - Pruebas: `npm test`.

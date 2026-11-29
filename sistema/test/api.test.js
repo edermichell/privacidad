@@ -37,6 +37,49 @@ const juegoFalso = http.createServer((q, r) => {
   r.writeHead(200, { 'Content-Type': 'application/json' }); r.end(JSON.stringify({ jugadores_en_linea: 37, salas_activas: 6, version: '16.3', 'mal campo': 1, nombres: ['x'] }));
 });
 juegoFalso.listen(0);
+// Stripe de prueba: 150 movimientos en 2 páginas + saldo
+const segundos = (diasAtras) => Math.floor((Date.now() - diasAtras * 864e5) / 1000);
+const stripeTx = [];
+for (let i = 0; i < 140; i++) stripeTx.push({ id: `txn_c${i}`, object: 'balance_transaction', amount: 499, fee: 44, net: 455, currency: 'usd', type: 'charge', reporting_category: 'charge', created: segundos(1 + (i % 5)), available_on: segundos(-2), status: i < 10 ? 'pending' : 'available', description: 'Paquete 1.000 Monedas' });
+stripeTx.push({ id: 'txn_r1', amount: -499, fee: 0, net: -499, currency: 'usd', type: 'refund', reporting_category: 'refund', created: segundos(2), status: 'available', description: 'Reembolso' });
+stripeTx.push({ id: 'txn_p1', amount: -30000, fee: 0, net: -30000, currency: 'usd', type: 'payout', reporting_category: 'payout', created: segundos(3), status: 'available', description: 'STRIPE PAYOUT' });
+for (let i = 0; i < 8; i++) stripeTx.push({ id: `txn_x${i}`, amount: 10, fee: 0, net: 10, currency: 'usd', type: 'adjustment', reporting_category: 'other_adjustment', created: segundos(4), status: 'available', description: 'Ajuste' });
+let stripeConsultas = [];
+const stripeFalso = http.createServer((q, r) => {
+  const u = new URL(q.url, 'http://x');
+  stripeConsultas.push(u.pathname + u.search);
+  const k = (q.headers.authorization || '').replace('Bearer ', '');
+  if (k === 'rk_live_sinpermiso1234') { r.writeHead(403, { 'Content-Type': 'application/json' }); return r.end('{"error":{"message":"The provided key does not have the required permissions"}}'); }
+  if (k !== 'rk_live_prueba1234567890') { r.writeHead(401, { 'Content-Type': 'application/json' }); return r.end('{"error":{"message":"Invalid API Key"}}'); }
+  r.writeHead(200, { 'Content-Type': 'application/json' });
+  if (u.pathname === '/v1/balance') return r.end(JSON.stringify({ object: 'balance', livemode: true, available: [{ amount: 125050, currency: 'usd' }], pending: [{ amount: 4550, currency: 'usd' }] }));
+  const desde = Number(u.searchParams.get('created[gte]')), lim = Number(u.searchParams.get('limit')), tras = u.searchParams.get('starting_after');
+  let lista = stripeTx.filter((t) => t.created >= desde);
+  if (tras) lista = lista.slice(lista.findIndex((t) => t.id === tras) + 1);
+  r.end(JSON.stringify({ object: 'list', data: lista.slice(0, lim), has_more: lista.length > lim }));
+});
+stripeFalso.listen(0);
+process.env.STRIPE_API_URL = `http://127.0.0.1:${stripeFalso.address().port}`;
+// Tienda del servidor del juego de prueba
+let tiendaConsulta = null;
+const tiendaFalsa = http.createServer((q, r) => {
+  const u = new URL(q.url, 'http://x');
+  tiendaConsulta = Object.fromEntries(u.searchParams);
+  if (q.headers.authorization !== 'Bearer clave-tienda-xyz') { r.writeHead(401); return r.end(); }
+  const f = (d) => new Date(Date.now() - d * 864e5).toISOString();
+  r.writeHead(200, { 'Content-Type': 'application/json' });
+  r.end(JSON.stringify({ moneda_virtual: 'Monedas', ventas: [
+    { id: 'v1', fecha: f(0), producto: 'Paquete 1.000 Monedas', categoria: 'Moneda virtual', precio: 4.99, moneda: 'USD', cantidad: 1, moneda_virtual: 1000, jugador: 'anon-aaa', plataforma: 'android', metodo: 'stripe', estado: 'pagada' },
+    { id: 'v2', fecha: f(1), producto: 'Paquete 1.000 Monedas', categoria: 'Moneda virtual', precio: 4.99, moneda: 'USD', cantidad: 2, moneda_virtual: 1000, jugador: 'anon-bbb', plataforma: 'pc', metodo: 'stripe', estado: 'pagada' },
+    { id: 'v3', fecha: f(2), producto: 'Pase de batalla', categoria: 'Pase', precio: 19900, moneda: 'COP', cantidad: 1, jugador: 'anon-aaa', plataforma: 'android', metodo: 'google_play', estado: 'pagada' },
+    { id: 'v4', fecha: f(3), producto: 'Skin Ceniza', categoria: 'Skin', precio: 2.99, moneda: 'USD', jugador: 'anon-ccc', plataforma: 'pc', metodo: 'stripe', estado: 'reembolsada' },
+    { id: 'v5', fecha: 'no es fecha', producto: 'malo', precio: 1 },
+  ], consumos: [
+    { id: 'c1', fecha: f(0), producto: 'Traje Ceniza', categoria: 'Skin', costo: 750, jugador: 'anon-aaa' },
+    { id: 'c2', fecha: f(1), producto: 'Hacha dorada', categoria: 'Arma', costo: 400, jugador: 'anon-bbb' },
+  ] }));
+});
+tiendaFalsa.listen(0);
 // Telegram y correo de prueba
 const telegramRecibidos = [];
 const telegramFalso = http.createServer((q, r) => {
@@ -69,7 +112,7 @@ async function req(method, url, body, extra = {}) {
 }
 
 before(async () => { ({ port: base, codigo } = await arrancar(0, '127.0.0.1', true)); base = `http://127.0.0.1:${base}`; });
-after(() => { server.close(); unityFalso.close(); google.srv.close(); juegoFalso.close(); telegramFalso.close(); correoFalso.srv.close(); correoFalso.limpiar(); fs.rmSync(TMP, { recursive: true, force: true }); });
+after(() => { server.close(); unityFalso.close(); google.srv.close(); juegoFalso.close(); stripeFalso.close(); tiendaFalsa.close(); telegramFalso.close(); correoFalso.srv.close(); correoFalso.limpiar(); fs.rmSync(TMP, { recursive: true, force: true }); });
 
 test('instalación y acceso', async () => {
   assert.equal((await req('GET', '/api/estado')).data.configurado, false);
@@ -519,6 +562,45 @@ test('detrás de Tailscale Serve (HTTPS por proxy local) y app instalable', asyn
   assert.equal((await m.json()).display, 'standalone');
   assert.equal((await fetch(base + '/sw.js')).status, 200);
   assert.equal((await fetch(base + '/icono-512.png')).headers.get('content-type'), 'image/png');
+});
+
+test('Stripe y tienda del servidor del juego', async () => {
+  assert.equal((await req('PUT', '/api/ventas/config', { stripe_clave: 'pk_live_abcdefghijkl' })).status, 400, 'rechaza la clave pública');
+  assert.equal((await req('PUT', '/api/ventas/config', { stripe_clave: 'cualquier-cosa' })).status, 400);
+  // Clave sin permisos → mensaje claro
+  await req('PUT', '/api/ventas/config', { stripe_clave: 'rk_live_sinpermiso1234' });
+  assert.match((await req('POST', '/api/ventas/sincronizar', {})).data.stripe.error, /solo lectura|permiso de lectura/);
+  // Clave secreta: se acepta pero con aviso
+  assert.match((await req('PUT', '/api/ventas/config', { stripe_clave: 'sk_live_noesbuenaidea123' })).data.aviso, /acceso TOTAL/);
+  await req('PUT', '/api/ventas/config', { stripe_clave: 'rk_live_prueba1234567890', tienda_url: `http://127.0.0.1:${tiendaFalsa.address().port}/tienda/ventas`, tienda_token: 'clave-tienda-xyz' });
+  const s = (await req('POST', '/api/ventas/sincronizar', {})).data;
+  assert.equal(s.stripe.ok, true, JSON.stringify(s.stripe));
+  assert.equal(s.stripe.movimientos, 150, 'lee todas las páginas');
+  assert.ok(stripeConsultas.some((q) => q.includes('starting_after=')), 'paginación');
+  const st = (await req('GET', '/api/ventas/stripe')).data;
+  assert.equal(st.saldo.disponible[0].valor, 1250.5, 'centavos → dólares');
+  assert.equal(st.movimientos.find((m) => m.id === 'txn_c0').comision, 0.44);
+  // Contabilidad: ventas (140 × 4,99 − 4,99 reembolso) y comisiones (140 × 0,44) × TRM 4000; el payout NO es ingreso
+  const movs = (await req('GET', '/api/r/movimientos')).data.filter((m) => m.origen === 'stripe');
+  const ventas = movs.filter((m) => m.tipo === 'Ingreso').reduce((a, m) => a + m.valor, 0);
+  const comis = movs.filter((m) => m.tipo === 'Gasto').reduce((a, m) => a + m.valor, 0);
+  assert.equal(ventas, Math.round(139 * 4.99 * 4000));
+  assert.equal(comis, Math.round(140 * 0.44 * 4000));
+  await req('POST', '/api/ventas/sincronizar', {});
+  assert.equal((await req('GET', '/api/r/movimientos')).data.filter((m) => m.origen === 'stripe').length, movs.length, 'no duplica');
+  // Tienda
+  assert.equal(s.tienda.ok, true, JSON.stringify(s.tienda));
+  assert.equal(s.tienda.ventas, 4); assert.equal(s.tienda.consumos, 2); assert.equal(s.tienda.ignorados, 1);
+  assert.ok(tiendaConsulta.desde && tiendaConsulta.hasta, 'pide el rango de fechas');
+  const t = (await req('GET', '/api/ventas/tienda')).data;
+  assert.equal(t.moneda_virtual, 'Monedas');
+  assert.ok(t.ventas.every((v) => /^[a-f0-9]{16}$/.test(v.jugador)), 'el id del jugador se guarda cifrado');
+  assert.ok(!JSON.stringify(t).includes('anon-aaa'));
+  assert.equal(t.ventas.find((v) => v.id === 'v4').estado, 'reembolsada');
+  assert.deepEqual(t.saldo_virtual, { vendida: 3000, gastada: 1150 });
+  // Las claves no salen del servidor
+  const cfg = JSON.stringify([(await req('GET', '/api/ventas/config')).data, (await req('GET', '/api/config')).data]);
+  assert.ok(!cfg.includes('prueba1234567890') && !cfg.includes('clave-tienda-xyz'));
 });
 
 test('cambio de contraseña y bloqueo por intentos', async () => {
