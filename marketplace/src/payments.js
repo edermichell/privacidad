@@ -1,0 +1,197 @@
+'use strict';
+// Proveedores de pago. Ambos exponen la misma interfaz para que la lógica del
+// marketplace no dependa de Stripe directamente:
+//
+//   createCheckout({ payment, items, buyer })  → { sessionId, url } | { sessionId, immediate: {...} }
+//   retrieveCheckout(sessionId)                → sesión normalizada
+//   expireCheckout(sessionId)
+//   refund({ paymentIntent, amount, idempotencyKey, metadata }) → { id }
+//   transfer({ amount, destination, sourceTransaction, transferGroup, idempotencyKey, metadata }) → { id }
+//   chargeForIntent(paymentIntent)             → id del cargo (para source_transaction)
+//   createAccount({ sellerId, username })      → { id }
+//   accountLink(accountId)                     → url de onboarding (Stripe Connect Express)
+//   retrieveAccount(accountId)                 → estado normalizado de la cuenta conectada
+//   loginLink(accountId)                       → url del panel Express del vendedor
+//   parseWebhook(rawBody, signature)           → evento verificado (lanza si la firma no es válida)
+//
+// Modelo de dinero (Stripe Connect, "separate charges and transfers"):
+//   1. El comprador paga en Stripe Checkout; el cargo queda en la cuenta de la plataforma.
+//   2. Cuando el pedido se entrega, se transfiere `seller_net` (precio − comisión + envío)
+//      a la cuenta conectada del vendedor usando `source_transaction` (no requiere saldo previo).
+//   3. Stripe deposita a la cuenta bancaria del vendedor según su calendario de pagos.
+//   La comisión se queda en la plataforma. Reembolsos y disputas se cobran a la plataforma.
+
+const crypto = require('node:crypto');
+
+const CURRENCY = 'mxn';
+const MIN_CHARGE = 1000; // Stripe exige un mínimo de $10.00 MXN por cargo.
+
+function createStripeProvider({ secretKey, webhookSecret, publicUrl, client, country = 'MX' }) {
+  if (!client && !secretKey) throw new Error('Falta STRIPE_SECRET_KEY');
+  // eslint-disable-next-line global-require
+  const stripe = client || new (require('stripe'))(secretKey, {
+    maxNetworkRetries: 2,
+    timeout: 20000,
+    appInfo: { name: 'Remate Live' },
+  });
+  const base = String(publicUrl || '').replace(/\/+$/, '');
+
+  const normSession = (s) => {
+    const pi = s.payment_intent;
+    return {
+      id: s.id,
+      status: s.status, //            open | complete | expired
+      paymentStatus: s.payment_status, // paid | unpaid | no_payment_required
+      amountTotal: s.amount_total,
+      currency: s.currency,
+      paymentIntent: pi && typeof pi === 'object' ? pi.id : pi || null,
+      chargeId: pi && typeof pi === 'object' && pi.latest_charge
+        ? (typeof pi.latest_charge === 'object' ? pi.latest_charge.id : pi.latest_charge) : null,
+      metadata: s.metadata || {},
+    };
+  };
+
+  return {
+    name: 'stripe',
+    minCharge: MIN_CHARGE,
+
+    async createCheckout({ payment, items, buyer }) {
+      const session = await stripe.checkout.sessions.create({
+        mode: 'payment',
+        locale: 'es-419',
+        client_reference_id: String(payment.id),
+        metadata: { payment_id: String(payment.id), buyer_id: String(buyer.id) },
+        line_items: items.map((i) => ({
+          quantity: i.quantity,
+          price_data: {
+            currency: CURRENCY,
+            unit_amount: i.unitAmount,
+            product_data: { name: i.name.slice(0, 250), ...(i.description ? { description: i.description.slice(0, 500) } : {}) },
+          },
+        })),
+        payment_intent_data: {
+          transfer_group: `payment_${payment.id}`,
+          description: `Remate Live · pago #${payment.id}`,
+          metadata: { payment_id: String(payment.id) },
+        },
+        success_url: `${base}/#/pedidos?pago=${payment.id}`,
+        cancel_url: `${base}/#/pedidos?pago_cancelado=${payment.id}`,
+        expires_at: Math.floor(Date.now() / 1000) + 60 * 60, // 1 h
+      }, { idempotencyKey: `checkout-${payment.id}` });
+      return { sessionId: session.id, url: session.url };
+    },
+
+    async retrieveCheckout(sessionId) {
+      return normSession(await stripe.checkout.sessions.retrieve(sessionId, { expand: ['payment_intent'] }));
+    },
+
+    async expireCheckout(sessionId) {
+      try {
+        await stripe.checkout.sessions.expire(sessionId);
+      } catch (e) {
+        // Ya expirada o completada: no es un error para nosotros.
+        if (!(e && e.type === 'StripeInvalidRequestError')) throw e;
+      }
+    },
+
+    async chargeForIntent(paymentIntent) {
+      const pi = await stripe.paymentIntents.retrieve(paymentIntent);
+      return typeof pi.latest_charge === 'object' && pi.latest_charge ? pi.latest_charge.id : pi.latest_charge;
+    },
+
+    async refund({ paymentIntent, amount, idempotencyKey, metadata }) {
+      const r = await stripe.refunds.create({ payment_intent: paymentIntent, amount, metadata }, { idempotencyKey });
+      return { id: r.id };
+    },
+
+    async transfer({ amount, destination, sourceTransaction, transferGroup, idempotencyKey, metadata }) {
+      const t = await stripe.transfers.create({
+        amount,
+        currency: CURRENCY,
+        destination,
+        ...(sourceTransaction ? { source_transaction: sourceTransaction } : {}),
+        transfer_group: transferGroup,
+        metadata,
+      }, { idempotencyKey });
+      return { id: t.id };
+    },
+
+    async createAccount({ sellerId, username }) {
+      const a = await stripe.accounts.create({
+        type: 'express',
+        country,
+        capabilities: { transfers: { requested: true } },
+        business_profile: { url: `${base}/#/u/${encodeURIComponent(username)}`, product_description: 'Venta de coleccionables en vivo' },
+        metadata: { seller_id: String(sellerId) },
+      }, { idempotencyKey: `account-${sellerId}` });
+      return { id: a.id };
+    },
+
+    async accountLink(accountId) {
+      const link = await stripe.accountLinks.create({
+        account: accountId,
+        type: 'account_onboarding',
+        refresh_url: `${base}/#/tienda/ganancias?stripe=refresh`,
+        return_url: `${base}/#/tienda/ganancias?stripe=return`,
+      });
+      return link.url;
+    },
+
+    async retrieveAccount(accountId) {
+      return normAccount(await stripe.accounts.retrieve(accountId));
+    },
+
+    async loginLink(accountId) {
+      return (await stripe.accounts.createLoginLink(accountId)).url;
+    },
+
+    /** Acepta varios secretos: el del endpoint de la plataforma y el del endpoint de Connect. */
+    parseWebhook(rawBody, signature) {
+      const secrets = [].concat(webhookSecret || []).flatMap((x) => String(x).split(',')).map((x) => x.trim()).filter(Boolean);
+      if (!secrets.length) throw new Error('Falta STRIPE_WEBHOOK_SECRET');
+      let lastError;
+      for (const secret of secrets) {
+        try { return stripe.webhooks.constructEvent(rawBody, signature, secret); } catch (e) { lastError = e; }
+      }
+      throw lastError;
+    },
+  };
+}
+
+function normAccount(a) {
+  return {
+    id: a.id,
+    detailsSubmitted: !!a.details_submitted,
+    payoutsEnabled: !!a.payouts_enabled,
+    transfersActive: !!(a.capabilities && a.capabilities.transfers === 'active'),
+    requirementsDue: (a.requirements && a.requirements.currently_due ? a.requirements.currently_due.length : 0),
+  };
+}
+
+/**
+ * Proveedor simulado para desarrollo y demos: aprueba todo al instante.
+ * El servidor se niega a usarlo en producción salvo que se autorice explícitamente.
+ */
+function createSimulatedProvider({ publicUrl = '' } = {}) {
+  const id = (p) => `${p}_sim_${crypto.randomBytes(6).toString('hex')}`;
+  const base = String(publicUrl).replace(/\/+$/, '');
+  return {
+    name: 'simulated',
+    minCharge: 0,
+    async createCheckout({ payment }) {
+      return { sessionId: id('cs'), immediate: { paymentIntent: id('pi'), chargeId: id('ch'), amountTotal: payment.amount, currency: CURRENCY } };
+    },
+    async retrieveCheckout(sessionId) { return { id: sessionId, status: 'complete', paymentStatus: 'paid', metadata: {} }; },
+    async expireCheckout() {},
+    async chargeForIntent() { return id('ch'); },
+    async refund() { return { id: id('re') }; },
+    async transfer() { return { id: id('tr') }; },
+    async createAccount() { return { id: id('acct') }; },
+    async accountLink() { return `${base}/#/tienda/ganancias?stripe=return`; },
+    async retrieveAccount(accountId) { return { id: accountId, detailsSubmitted: true, payoutsEnabled: true, transfersActive: true, requirementsDue: 0 }; },
+    async loginLink() { return null; },
+    parseWebhook() { throw new Error('Webhooks no disponibles en modo simulado'); },
+  };
+}
+
+module.exports = { createStripeProvider, createSimulatedProvider, normAccount, CURRENCY, MIN_CHARGE };

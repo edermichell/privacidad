@@ -13,16 +13,61 @@ npm run seed      # datos de demo (opcional)
 npm start         # http://localhost:3000
 ```
 
-Cuentas de demo (contraseña `demo1234`): comprador `demo`, vendedor `cartas_del_norte`. Requiere Node ≥ 22.13.
+Cuentas de demo (contraseña `coleccion-2026`): comprador `demo`, vendedor `cartas_del_norte`, administrador `moderador`. Requiere Node ≥ 22.13.
+
+Sin `STRIPE_SECRET_KEY` la app usa **pagos simulados** (solo desarrollo; en producción el servidor se niega a arrancar así).
 
 | Variable | Default | Uso |
 |---|---|---|
-| `PORT` | `3000` | Puerto HTTP |
+| `PUBLIC_URL` | — | URL pública (https en producción). Stripe la usa para regresar al usuario |
+| `STRIPE_SECRET_KEY` | — | Clave secreta `sk_…` (o restringida `rk_…`). Activa Stripe |
+| `STRIPE_WEBHOOK_SECRET` | — | `whsec_…` del endpoint de la plataforma |
+| `STRIPE_CONNECT_WEBHOOK_SECRET` | — | `whsec_…` del endpoint de Connect |
+| `STRIPE_COUNTRY` | `MX` | País de las cuentas de los vendedores |
+| `REQUIRE_SELLER_PAYOUTS` | `1` con Stripe | Exige alta en Stripe antes de transmitir o vender |
 | `COMMISSION_RATE` | `0.05` | Comisión de la plataforma (0.05 = 5 %) |
-| `DATA_DIR` | `./data` | Base de datos e imágenes subidas |
-| `SECURE_COOKIES` | — | `1` en producción con HTTPS |
+| `TRUST_PROXY` | — | `1` si estás detrás de tu propio proxy (para la IP real) |
+| `PORT`, `DATA_DIR` | `3000`, `./data` | Puerto y carpeta de datos |
 
-`npm test` ejecuta las pruebas (lógica de negocio + API HTTP).
+Copia `.env.example` a `.env` (no se sube al repo). `npm test` ejecuta las 22 pruebas.
+
+## Pagos con Stripe
+
+**Modelo:** Stripe Connect con *cargos y transferencias separados*.
+
+1. El comprador paga en **Stripe Checkout** (página oficial de Stripe; tarjeta y OXXO). La app nunca ve datos de tarjeta.
+2. El dinero queda en la cuenta de la plataforma mientras el pedido viaja (protección al comprador).
+3. Al confirmarse la entrega (o 7 días después del envío) se **transfiere al vendedor** su neto (precio − comisión + envío) con `source_transaction`, así no hace falta saldo previo.
+4. Stripe **deposita** a la cuenta bancaria del vendedor según su calendario. El vendedor ve todo en su panel Express.
+
+Además: un solo cargo puede incluir pedidos de varios vendedores; **reembolsos** reales al cancelar un pedido pagado; los pagos con **OXXO** quedan “en proceso” hasta que Stripe los confirma; las **disputas** retienen el depósito de esos pedidos; un cobro con monto que no coincide se manda a **revisión manual** en vez de entregar pedidos; todo con *idempotency keys* para que un reintento nunca cobre ni transfiera dos veces.
+
+### Configuración (una vez)
+
+1. Crea tu cuenta en [dashboard.stripe.com](https://dashboard.stripe.com) y activa **Connect** (Configuración → Connect) con cuentas **Express**.
+2. Copia la clave secreta (de preferencia una **clave restringida** con permisos de Checkout, PaymentIntents, Refunds, Transfers y Accounts) a `STRIPE_SECRET_KEY`.
+3. En Desarrolladores → Webhooks crea **dos** endpoints apuntando a `https://TU-DOMINIO/api/stripe/webhook`:
+   - **Cuenta propia**: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired`, `charge.dispute.created`, `charge.dispute.closed` → su secreto en `STRIPE_WEBHOOK_SECRET`.
+   - **Cuentas conectadas**: `account.updated` → su secreto en `STRIPE_CONNECT_WEBHOOK_SECRET`.
+4. Habilita OXXO en Configuración → Métodos de pago si lo quieres.
+
+**Probar en local:** usa claves `sk_test_…`, la [Stripe CLI](https://docs.stripe.com/stripe-cli) (`stripe listen --forward-to localhost:3000/api/stripe/webhook --forward-connect-to localhost:3000/api/stripe/webhook`) y la tarjeta `4242 4242 4242 4242`. Si el webhook no llega, la app igualmente confirma el pago consultando a Stripe cuando el comprador regresa de Checkout.
+
+## Seguridad
+
+- **Cuentas:** contraseñas con scrypt; se rechazan contraseñas comunes o que contienen el usuario; **bloqueo progresivo** tras 5 intentos fallidos (15 min, 30, 60… hasta 24 h); respuesta en tiempo constante para no revelar qué usuarios existen; cambio de contraseña cierra las demás sesiones; lista de sesiones activas.
+- **Sesiones:** cookie `HttpOnly`, `SameSite=Lax`, `Secure` y prefijo `__Host-` con HTTPS; en la base solo se guarda el **hash SHA-256** del token; expiran a los 30 días.
+- **CSRF / secuestro de WebSocket:** las peticiones que modifican datos exigen JSON **y** que el `Origin` sea el propio sitio; el WebSocket rechaza conexiones de otros orígenes.
+- **Cabeceras:** Content-Security-Policy estricta (sin scripts externos ni en línea), `X-Frame-Options: DENY`, HSTS, `Permissions-Policy`, `nosniff`, COOP/CORP.
+- **Límites de tasa** por IP y por usuario (login, pagos, pujas, subidas, mensajes, acciones sensibles) con `Retry-After`.
+- **Imágenes:** se verifica el tipo real por *magic bytes* (no el declarado), máximo 4 MB, nombre aleatorio, y se **elimina el EXIF de los JPEG** (incluida la ubicación GPS de la casa del vendedor).
+- **Pagos:** firma de webhooks verificada, eventos idempotentes, verificación de monto y moneda, redirección solo a dominios de Stripe.
+- **Compradores morosos:** pedidos sin pagar a las 48 h bloquean nuevas pujas/compras; a las 72 h se cancelan, se repone el inventario y se suma una falta; con 3 faltas la cuenta no puede comprar.
+- **Moderación:** el vendedor puede bloquear usuarios de sus shows (chat, pujas, compras, sorteos); cualquiera puede reportar usuarios y transmisiones; los administradores revisan reportes y suspenden cuentas (se cierran sus sesiones y sus shows en vivo).
+- **Bitácora de auditoría** de inicios de sesión, intentos fallidos, cambios de contraseña, reembolsos, transferencias, disputas y acciones de administración.
+- **Configuración segura:** en producción el servidor no arranca sin HTTPS, sin Stripe o sin el secreto del webhook.
+
+Los administradores se nombran desde el servidor (nunca desde la app): `npm run admin -- <usuario>`.
 
 ## Funciones
 
@@ -40,7 +85,7 @@ Cuentas de demo (contraseña `demo1234`): comprador `demo`, vendedor `cartas_del
 - En vivo: cámara del teléfono, **subastas** desde inventario o “subasta rápida”, duración 15–90 s, **anti-francotirador** (una puja en los últimos 5 s extiende el reloj) o **muerte súbita**, cerrar antes de tiempo, **sorteos** con elección aleatoria del ganador.
 - Publicaciones con foto, condición, precio “comprar ahora”, puja inicial y cantidad; se muestra lo que recibes después de comisión.
 - **Mis ventas** agrupadas por paquete (mismo comprador + mismo show) con dirección, marcar enviado con guía, entregas en persona y reembolsos (el inventario se repone).
-- **Ganancias**: ventas brutas, comisión pagada, saldo por liberar y disponible, retiros a CLABE. El saldo se libera al confirmar la entrega o 7 días después del envío.
+- **Ganancias con Stripe Connect**: alta guiada en Stripe, ventas brutas, comisión, saldo por liberar, depósitos automáticos al entregar y acceso al panel de Stripe.
 
 ## Arquitectura
 
@@ -50,19 +95,19 @@ src/market.js        Lógica de negocio (subastas, pedidos, comisiones, ganancia
 src/realtime.js      Salas por transmisión, avisos por usuario, señalización WebRTC
 src/db.js            Esquema SQLite (node:sqlite) y transacciones
 src/money.js         Centavos, incrementos de puja, comisión
+src/payments.js      Proveedor Stripe (Checkout, Connect, transferencias, reembolsos, webhooks) y simulado
+src/security.js      Límites de tasa, cabeceras, origen, detección de imágenes
+scripts/make-admin.js  Otorga el rol de administrador
 public/              Cliente móvil (HTML/CSS/JS sin framework) + manifest PWA
 scripts/seed.js      Datos e ilustraciones de demostración
 ```
 
 - Montos en **centavos** (enteros). La comisión se calcula sobre el precio del artículo, no sobre el envío.
 - Las subastas se cierran en el servidor con temporizadores que se reanudan si el proceso reinicia.
-- Seguridad: contraseñas con scrypt, cookie de sesión `HttpOnly` + `SameSite=Lax`, la API exige `Content-Type: application/json` (bloquea CSRF por formularios), imágenes validadas por tipo y tamaño (4 MB), rutas estáticas confinadas a `public/`.
 
 ## Antes de producción
 
-Esto es una base funcional completa; para operar con dinero y audiencias reales faltan piezas que dependen de contratos con terceros:
-
-1. **Pagos reales.** `payOrders` en `src/market.js` hoy aprueba un pago simulado (`SIM-…`). Conéctalo a Stripe, Mercado Pago o Conekta (cobro con tarjeta guardada al ganar, webhooks de confirmación) y a su API de dispersión para los retiros.
-2. **Video a escala.** El video usa WebRTC directo del vendedor a cada espectador: funciona bien para decenas de personas. Para cientos o miles usa un SFU/servicio (LiveKit, Mux, Amazon IVS, Cloudflare Stream) y un servidor TURN para redes restrictivas.
-3. **HTTPS** obligatorio para la cámara fuera de `localhost` (usa un proxy como Caddy o Nginx y `SECURE_COOKIES=1`).
-4. Guías de paquetería automáticas (Skydropx, Envía.com), verificación de identidad de vendedores, moderación del chat, términos y aviso de privacidad, y respaldos de la base de datos.
+1. **Video a escala.** El video usa WebRTC directo del vendedor a cada espectador: bien para decenas de personas. Para cientos o miles usa un servicio (LiveKit, Mux, Amazon IVS, Cloudflare Stream) y un servidor TURN.
+2. **Un solo proceso.** SQLite y los límites de tasa viven en el proceso: para varias instancias migra a PostgreSQL y Redis.
+3. **Stripe en México:** revisa con Stripe que tu plataforma quede aprobada para Connect con cargos y transferencias separados, y considera que su comisión por cobro sale de tu 5 %.
+4. Respaldos de `data/`, guías de paquetería automáticas, términos y aviso de privacidad del marketplace, y verificación de correo/teléfono.

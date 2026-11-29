@@ -8,7 +8,7 @@ const { createApp } = require('../server');
 
 test('API HTTP: sesión, permisos, CSRF y subida de imágenes', async (t) => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'remate-'));
-  const { server } = createApp({ dataDir, commissionRate: 0.05 });
+  const { server } = createApp({ dataDir, commissionRate: 0.05, rateLimits: false });
   await new Promise((r) => server.listen(0, r));
   t.after(() => { server.close(); fs.rmSync(dataDir, { recursive: true, force: true }); });
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -16,7 +16,7 @@ test('API HTTP: sesión, permisos, CSRF y subida de imágenes', async (t) => {
   const call = async (method, url, body, headers = {}) => {
     const res = await fetch(base + url, {
       method,
-      headers: { ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { Cookie: cookie } : {}), ...headers },
+      headers: { Origin: base, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { Cookie: cookie } : {}), ...headers },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
     const set = res.headers.get('set-cookie');
@@ -27,7 +27,7 @@ test('API HTTP: sesión, permisos, CSRF y subida de imágenes', async (t) => {
   assert.equal((await call('GET', '/api/me')).data, null);
   assert.equal((await call('POST', '/api/listings', {})).status, 401);
 
-  const reg = await call('POST', '/api/auth/register', { username: 'vendedor', password: 'password123' });
+  const reg = await call('POST', '/api/auth/register', { username: 'vendedor', password: 'clave-segura-1' });
   assert.equal(reg.status, 200);
   assert.match(cookie, /^rl_session=/);
   assert.equal((await call('GET', '/api/me')).data.username, 'vendedor');

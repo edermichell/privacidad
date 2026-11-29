@@ -7,6 +7,8 @@ const { open } = require('./src/db');
 const { createMarket, AppError } = require('./src/market');
 const { createHub } = require('./src/realtime');
 const { parseCookies } = require('./src/auth');
+const { createStripeProvider, createSimulatedProvider } = require('./src/payments');
+const { rateLimiter, securityHeaders, clientIp, isSameOrigin, sniffImage } = require('./src/security');
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const MIME = {
@@ -14,50 +16,109 @@ const MIME = {
   '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.ico': 'image/x-icon',
 };
-const IMAGE_TYPES = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp', 'image/gif': '.gif' };
-const SESSION_COOKIE = 'rl_session';
+const IMAGE_EXT = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp', 'image/gif': '.gif' };
+const JSON_LIMIT = 64 * 1024;
+const UPLOAD_LIMIT = 6 * 1024 * 1024;
+const WEBHOOK_LIMIT = 1024 * 1024;
 
-function createApp({ dataDir = path.join(__dirname, 'data'), dbFile, commissionRate, secureCookies = false } = {}) {
+/** Quita los segmentos APP1 (EXIF/XMP, incluida la ubicación GPS) de un JPEG. */
+function stripJpegMetadata(buf) {
+  if (buf[0] !== 0xff || buf[1] !== 0xd8) return buf;
+  const parts = [buf.subarray(0, 2)];
+  let i = 2;
+  while (i + 4 <= buf.length && buf[i] === 0xff) {
+    const marker = buf[i + 1];
+    if (marker === 0xda) break; // inicio de los datos de imagen
+    const len = buf.readUInt16BE(i + 2);
+    if (len < 2 || i + 2 + len > buf.length) return buf;
+    if (marker !== 0xe1) parts.push(buf.subarray(i, i + 2 + len));
+    i += 2 + len;
+  }
+  parts.push(buf.subarray(i));
+  return Buffer.concat(parts);
+}
+
+function createApp({
+  dataDir = path.join(__dirname, 'data'),
+  dbFile,
+  commissionRate = 0.05,
+  publicUrl = '',
+  secureCookies = false,
+  trustProxy = false,
+  payments,
+  requireSellerPayouts = false,
+  rateLimits = true,
+} = {}) {
   const uploadsDir = path.join(dataDir, 'uploads');
   fs.mkdirSync(uploadsDir, { recursive: true });
   const db = open(dbFile || path.join(dataDir, 'remate.db'));
+  const provider = payments || createSimulatedProvider({ publicUrl });
+  // Con HTTPS se usa el prefijo __Host-: el navegador exige Secure, Path=/ y sin Domain.
+  const SESSION_COOKIE = secureCookies ? '__Host-rl_session' : 'rl_session';
+  const allowedOrigins = new Set(publicUrl ? [new URL(publicUrl).origin] : []);
+  const ipOf = (req) => clientIp(req, trustProxy);
 
   let market;
   const hub = createHub({
     resolveUser: (req) => market.userByToken(parseCookies(req.headers.cookie)[SESSION_COOKIE]),
     showSeller: (id) => market.showSeller(id),
   });
-  market = createMarket({ db, hub, commissionRate });
+  market = createMarket({ db, hub, commissionRate, payments: provider, requireSellerPayouts });
   market.resumeAuctions();
-  market.autoRelease();
-  const releaseTimer = setInterval(() => market.autoRelease(), 60 * 60 * 1000);
-  releaseTimer.unref();
+  const sweep = () => {
+    try { market.autoRelease(); market.cancelUnpaid(); } catch (e) { console.error('Error en tareas periódicas', e); }
+  };
+  sweep();
+  const sweepTimer = setInterval(sweep, 15 * 60 * 1000);
+  sweepTimer.unref();
+
+  // ───────────────────────── Límites de tasa ─────────────────────────
+  const limits = {
+    api: rateLimiter({ windowMs: 60_000, max: 600 }), //            por IP
+    auth: rateLimiter({ windowMs: 15 * 60_000, max: 20 }), //      por IP (login + registro)
+    upload: rateLimiter({ windowMs: 60 * 60_000, max: 40 }), //    por usuario
+    pay: rateLimiter({ windowMs: 10 * 60_000, max: 20 }), //       por usuario
+    bid: rateLimiter({ windowMs: 10_000, max: 15 }), //            por usuario
+    dm: rateLimiter({ windowMs: 60_000, max: 30 }), //             por usuario
+    sensitive: rateLimiter({ windowMs: 60 * 60_000, max: 20 }), // contraseña, retiros, alta en Stripe
+  };
+  const limit = (name, key) => {
+    if (!rateLimits) return;
+    const wait = limits[name].hit(key);
+    if (wait) { const e = new AppError(429, `Demasiadas solicitudes. Intenta en ${wait} s.`); e.retryAfter = wait; throw e; }
+  };
 
   // ───────────────────────── Rutas ─────────────────────────
   const routes = [];
-  const route = (method, pattern, handler, { auth = true } = {}) => {
+  const route = (method, pattern, handler, { auth = true, rate } = {}) => {
     const keys = [];
     const re = new RegExp('^' + pattern.replace(/:(\w+)/g, (_, k) => { keys.push(k); return '([^/]+)'; }) + '$');
-    routes.push({ method, re, keys, handler, auth });
+    routes.push({ method, re, keys, handler, auth, rate });
   };
   const pub = { auth: false };
+  const meta = (req) => ({ ip: ipOf(req), userAgent: String(req.headers['user-agent'] || '') });
 
+  route('GET', '/api/health', () => ({ ok: true }), pub);
   route('GET', '/api/config', () => market.config(), pub);
-  route('POST', '/api/auth/register', ({ body, res }) => withSession(res, market.register(body)), pub);
-  route('POST', '/api/auth/login', ({ body, res }) => withSession(res, market.login(body)), pub);
+  route('POST', '/api/auth/register', ({ body, res, req }) => { limit('auth', ipOf(req)); return withSession(res, market.register(body, meta(req))); }, pub);
+  route('POST', '/api/auth/login', ({ body, res, req }) => { limit('auth', ipOf(req)); return withSession(res, market.login(body, meta(req))); }, pub);
   route('POST', '/api/auth/logout', ({ token, res }) => {
-    if (token) market.logout(token);
+    market.logout(token);
     res.setHeader('Set-Cookie', cookie('', 0));
     return { ok: true };
   }, pub);
   route('GET', '/api/me', ({ user }) => (user ? market.me(user.id) : null), pub);
   route('PATCH', '/api/me', ({ user, body }) => market.updateMe(user.id, body));
-  route('POST', '/api/uploads', ({ body }) => ({ url: saveImage(body && body.dataUrl) }));
+  route('POST', '/api/me/password', ({ user, body, token, req }) => market.changePassword(user.id, body, token, meta(req)), { rate: 'sensitive' });
+  route('POST', '/api/me/logout-others', ({ user, token }) => market.logoutOthers(user.id, token));
+  route('GET', '/api/me/sessions', ({ user, token }) => market.listSessions(user.id, token));
+  route('POST', '/api/uploads', ({ body }) => ({ url: saveImage(body && body.dataUrl) }), { rate: 'upload' });
 
   route('GET', '/api/search', ({ query }) => market.search(query.get('q')), pub);
   route('GET', '/api/users/:username', ({ user, params }) => market.profile(params.username, user && user.id), pub);
   route('POST', '/api/users/:id/follow', ({ user, params }) => market.follow(user.id, params.id, true));
   route('DELETE', '/api/users/:id/follow', ({ user, params }) => market.follow(user.id, params.id, false));
+  route('POST', '/api/reports', ({ user, body }) => market.report(user.id, body));
 
   route('GET', '/api/shows', ({ user, query }) => market.listShows({
     status: query.get('status') || 'live',
@@ -74,7 +135,7 @@ function createApp({ dataDir = path.join(__dirname, 'data'), dbFile, commissionR
   route('POST', '/api/shows/:id/remind', ({ user, params, body }) => market.remind(user.id, params.id, body.on !== false));
   route('POST', '/api/shows/:id/chat', ({ user, params, body }) => market.chat(user.id, params.id, body.body));
   route('POST', '/api/shows/:id/auctions', ({ user, params, body }) => market.startAuction(user.id, params.id, body));
-  route('POST', '/api/auctions/:id/bid', ({ user, params, body }) => market.bid(user.id, params.id, body.amount));
+  route('POST', '/api/auctions/:id/bid', ({ user, params, body }) => market.bid(user.id, params.id, body.amount), { rate: 'bid' });
   route('POST', '/api/auctions/:id/finish', ({ user, params }) => {
     const a = db.get('SELECT seller_id FROM auctions WHERE id = ?', Number(params.id));
     if (!a || a.seller_id !== user.id) throw new AppError(403, 'No autorizado');
@@ -95,10 +156,13 @@ function createApp({ dataDir = path.join(__dirname, 'data'), dbFile, commissionR
   route('GET', '/api/listings/:id', ({ params }) => market.getListing(params.id), pub);
   route('PATCH', '/api/listings/:id', ({ user, params, body }) => market.updateListing(user.id, params.id, body));
   route('DELETE', '/api/listings/:id', ({ user, params }) => market.archiveListing(user.id, params.id));
-  route('POST', '/api/listings/:id/buy', ({ user, params, body }) => market.buyNow(user.id, params.id, body));
+  route('POST', '/api/listings/:id/buy', ({ user, params, body }) => market.buyNow(user.id, params.id, body), { rate: 'bid' });
 
   route('GET', '/api/orders', ({ user }) => market.buyerOrders(user.id));
-  route('POST', '/api/orders/pay', ({ user, body }) => market.payOrders(user.id, body));
+  route('POST', '/api/orders/checkout', ({ user, body }) => market.checkout(user.id, body), { rate: 'pay' });
+  route('POST', '/api/orders/pay', ({ user, body }) => market.checkout(user.id, body), { rate: 'pay' });
+  route('POST', '/api/payments/:id/sync', ({ user, params }) => market.syncPayment(user.id, params.id), { rate: 'pay' });
+  route('POST', '/api/payments/:id/cancel', ({ user, params }) => market.cancelPayment(user.id, params.id), { rate: 'pay' });
   route('POST', '/api/orders/:id/ship', ({ user, params, body }) => market.shipOrder(user.id, params.id, body));
   route('POST', '/api/orders/:id/deliver', ({ user, params }) => market.deliverOrder(user.id, params.id));
   route('POST', '/api/orders/:id/cancel', ({ user, params }) => market.cancelOrder(user.id, params.id));
@@ -107,51 +171,67 @@ function createApp({ dataDir = path.join(__dirname, 'data'), dbFile, commissionR
   route('GET', '/api/seller/dashboard', ({ user }) => market.dashboard(user.id));
   route('GET', '/api/seller/orders', ({ user, query }) => market.sellerOrders(user.id, query.get('status') || undefined));
   route('GET', '/api/seller/earnings', ({ user }) => market.earnings(user.id));
-  route('POST', '/api/seller/withdraw', ({ user, body }) => market.withdraw(user.id, body));
+  route('POST', '/api/seller/payout', ({ user }) => market.payout(user.id), { rate: 'sensitive' });
+  route('POST', '/api/seller/withdraw', ({ user }) => market.payout(user.id), { rate: 'sensitive' });
+  route('POST', '/api/seller/stripe/onboard', ({ user, req }) => market.connectOnboarding(user.id, meta(req)), { rate: 'sensitive' });
+  route('GET', '/api/seller/stripe/status', ({ user }) => market.connectStatus(user.id));
+  route('POST', '/api/seller/stripe/dashboard', ({ user }) => market.connectDashboard(user.id), { rate: 'sensitive' });
+  route('GET', '/api/seller/bans', ({ user }) => market.listBans(user.id));
+  route('POST', '/api/seller/bans', ({ user, body }) => market.banUser(user.id, body.userId, body.on !== false));
 
   route('GET', '/api/notifications', ({ user }) => market.listNotifications(user.id));
   route('POST', '/api/notifications/read', ({ user }) => market.readNotifications(user.id));
   route('GET', '/api/messages', ({ user }) => market.conversations(user.id));
   route('GET', '/api/messages/:userId', ({ user, params }) => market.thread(user.id, params.userId));
-  route('POST', '/api/messages/:userId', ({ user, params, body }) => market.sendMessage(user.id, params.userId, body.body));
+  route('POST', '/api/messages/:userId', ({ user, params, body }) => market.sendMessage(user.id, params.userId, body.body), { rate: 'dm' });
+
+  route('GET', '/api/admin/overview', ({ user }) => market.adminOverview(user.id));
+  route('GET', '/api/admin/reports', ({ user }) => market.adminReports(user.id));
+  route('POST', '/api/admin/reports/:id/resolve', ({ user, params }) => market.resolveReport(user.id, params.id));
+  route('POST', '/api/admin/users/:id/suspend', ({ user, params, body }) => market.suspendUser(user.id, params.id, body.on !== false));
+  route('GET', '/api/admin/audit', ({ user, query }) => market.adminAudit(user.id, query.get('limit')));
 
   // ───────────────────────── Utilidades HTTP ─────────────────────────
   function cookie(value, maxAge) {
     return `${SESSION_COOKIE}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secureCookies ? '; Secure' : ''}`;
   }
   function withSession(res, { user, token }) {
-    res.setHeader('Set-Cookie', cookie(token, 60 * 24 * 60 * 60));
+    res.setHeader('Set-Cookie', cookie(token, 30 * 24 * 60 * 60));
     return { user };
   }
 
   function saveImage(dataUrl) {
     const m = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl || ''));
     if (!m) throw new AppError(400, 'Imagen inválida (usa PNG, JPG, WEBP o GIF)');
-    const buf = Buffer.from(m[2], 'base64');
+    let buf = Buffer.from(m[2], 'base64');
     if (buf.length > 4 * 1024 * 1024) throw new AppError(413, 'La imagen supera 4 MB');
-    const name = crypto.randomBytes(12).toString('hex') + IMAGE_TYPES[m[1]];
-    fs.writeFileSync(path.join(uploadsDir, name), buf);
+    const real = sniffImage(buf); // el tipo declarado no se usa: se verifica el contenido
+    if (!real) throw new AppError(400, 'El archivo no es una imagen válida');
+    if (real === 'image/jpeg') buf = stripJpegMetadata(buf);
+    const name = crypto.randomBytes(12).toString('hex') + IMAGE_EXT[real];
+    fs.writeFileSync(path.join(uploadsDir, name), buf, { flag: 'wx' });
     return `/uploads/${name}`;
   }
 
-  function readBody(req, limit = 6 * 1024 * 1024) {
+  function readBody(req, limitBytes) {
     return new Promise((resolve, reject) => {
+      const declared = Number(req.headers['content-length'] || 0);
+      if (declared > limitBytes) { reject(new AppError(413, 'Solicitud demasiado grande')); req.resume(); return; }
       let size = 0;
       const chunks = [];
       req.on('data', (c) => {
         size += c.length;
-        if (size > limit) { reject(new AppError(413, 'Solicitud demasiado grande')); req.destroy(); return; }
+        if (size > limitBytes) { reject(new AppError(413, 'Solicitud demasiado grande')); req.destroy(); return; }
         chunks.push(c);
       });
-      req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+      req.on('end', () => resolve(Buffer.concat(chunks)));
       req.on('error', reject);
     });
   }
 
   function sendJson(res, status, data) {
-    const body = JSON.stringify(data === undefined ? null : data);
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-    res.end(body);
+    res.end(JSON.stringify(data === undefined ? null : data));
   }
 
   function serveFile(res, file, cache) {
@@ -170,32 +250,57 @@ function createApp({ dataDir = path.join(__dirname, 'data'), dbFile, commissionR
     });
   }
 
+  async function handleWebhook(req, res) {
+    const raw = await readBody(req, WEBHOOK_LIMIT);
+    let event;
+    try {
+      event = provider.parseWebhook(raw, req.headers['stripe-signature']);
+    } catch (e) {
+      return sendJson(res, 400, { error: 'Firma de webhook inválida' });
+    }
+    try {
+      await market.handleStripeEvent(event);
+      return sendJson(res, 200, { received: true });
+    } catch (e) {
+      console.error('Error procesando webhook', event.type, e);
+      return sendJson(res, 500, { error: 'Error procesando el evento' }); // Stripe lo reintentará
+    }
+  }
+
   async function handleApi(req, res, url) {
+    if (rateLimits) {
+      const wait = limits.api.hit(ipOf(req));
+      if (wait) { res.setHeader('Retry-After', wait); return sendJson(res, 429, { error: 'Demasiadas solicitudes' }); }
+    }
+    if (req.method === 'POST' && url.pathname === '/api/stripe/webhook') return handleWebhook(req, res);
     const r = routes.find((x) => x.method === req.method && x.re.test(url.pathname));
     if (!r) return sendJson(res, 404, { error: 'Ruta no encontrada' });
     const m = r.re.exec(url.pathname);
     const params = {};
-    r.keys.forEach((k, i) => { params[k] = decodeURIComponent(m[i + 1]); });
+    try {
+      r.keys.forEach((k, i) => { params[k] = decodeURIComponent(m[i + 1]); });
+    } catch { return sendJson(res, 400, { error: 'Ruta inválida' }); }
     const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
     const user = market.userByToken(token);
-    if (r.auth && !user) return sendJson(res, 401, { error: 'Inicia sesión para continuar' });
     let body = {};
     if (req.method !== 'GET' && req.method !== 'HEAD') {
-      // Exigir JSON evita envíos de formularios entre sitios (CSRF).
+      // Defensa CSRF: solo JSON y solo desde nuestro propio origen.
+      if (!isSameOrigin(req, allowedOrigins)) return sendJson(res, 403, { error: 'Origen no permitido' });
       if (!String(req.headers['content-type'] || '').startsWith('application/json')) {
         return sendJson(res, 415, { error: 'Content-Type debe ser application/json' });
       }
-      const raw = await readBody(req);
+      const raw = (await readBody(req, url.pathname === '/api/uploads' ? UPLOAD_LIMIT : JSON_LIMIT)).toString('utf8');
       try { body = raw ? JSON.parse(raw) : {}; } catch { return sendJson(res, 400, { error: 'JSON inválido' }); }
       if (!body || typeof body !== 'object' || Array.isArray(body)) body = {};
     }
+    if (r.auth && !user) return sendJson(res, 401, { error: 'Inicia sesión para continuar' });
+    if (r.rate && user) limit(r.rate, user.id);
     const out = await r.handler({ req, res, params, query: url.searchParams, body, user, token });
     sendJson(res, 200, out);
   }
 
   const server = http.createServer(async (req, res) => {
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Referrer-Policy', 'same-origin');
+    securityHeaders(res, { secure: secureCookies });
     let url;
     try { url = new URL(req.url, 'http://localhost'); } catch { res.writeHead(400); res.end(); return; }
     try {
@@ -204,45 +309,100 @@ function createApp({ dataDir = path.join(__dirname, 'data'), dbFile, commissionR
       if (url.pathname.startsWith('/uploads/')) {
         const name = path.basename(url.pathname);
         if (!/^[a-f0-9]{24}\.(png|jpg|webp|gif)$/.test(name)) { res.writeHead(404); res.end(); return; }
+        res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; sandbox");
         return serveFile(res, path.join(uploadsDir, name), 'public, max-age=31536000, immutable');
       }
-      const rel = path.normalize(decodeURIComponent(url.pathname)).replace(/^([/\\])+/, '');
+      let rel;
+      try { rel = path.normalize(decodeURIComponent(url.pathname)).replace(/^([/\\])+/, ''); } catch { res.writeHead(400); res.end(); return; }
       const file = path.join(PUBLIC_DIR, rel || 'index.html');
-      if (!file.startsWith(PUBLIC_DIR)) { res.writeHead(403); res.end(); return; }
+      if (!file.startsWith(PUBLIC_DIR + path.sep) && file !== PUBLIC_DIR) { res.writeHead(403); res.end(); return; }
       const target = fs.existsSync(file) && fs.statSync(file).isFile() ? file : path.join(PUBLIC_DIR, 'index.html');
       return serveFile(res, target, target.endsWith('index.html') ? 'no-cache' : 'public, max-age=300');
     } catch (e) {
-      if (e instanceof AppError) return sendJson(res, e.status, { error: e.message });
+      if (e instanceof AppError) {
+        if (e.retryAfter) res.setHeader('Retry-After', e.retryAfter);
+        return sendJson(res, e.status, { error: e.message });
+      }
       console.error(e);
       if (!res.headersSent) sendJson(res, 500, { error: 'Error interno' });
     }
   });
+  server.requestTimeout = 30_000;
+  server.headersTimeout = 15_000;
 
   server.on('upgrade', (req, socket, head) => {
-    if (new URL(req.url, 'http://localhost').pathname !== '/ws') return socket.destroy();
+    let pathname = '';
+    try { pathname = new URL(req.url, 'http://localhost').pathname; } catch { /* inválida */ }
+    // Evita el secuestro de WebSocket entre sitios: la cookie viaja sola, así que se exige nuestro origen.
+    if (pathname !== '/ws' || !req.headers.origin || !isSameOrigin(req, allowedOrigins)) return socket.destroy();
     hub.handleUpgrade(req, socket, head);
   });
 
   server.on('close', () => {
     market.stop();
     hub.close();
-    clearInterval(releaseTimer);
+    clearInterval(sweepTimer);
+    Object.values(limits).forEach((l) => l.stop());
     db.close();
   });
 
   return { server, market, db, hub };
 }
 
-if (require.main === module) {
-  const port = Number(process.env.PORT) || 3000;
-  const rate = process.env.COMMISSION_RATE !== undefined ? Number(process.env.COMMISSION_RATE) : 0.05;
+/** Lee y valida la configuración del entorno. Falla al arrancar si algo inseguro queda mal configurado. */
+function configFromEnv(env = process.env) {
+  const prod = env.NODE_ENV === 'production';
+  const publicUrl = (env.PUBLIC_URL || '').replace(/\/+$/, '');
+  const rate = env.COMMISSION_RATE !== undefined ? Number(env.COMMISSION_RATE) : 0.05;
   if (!(rate >= 0 && rate < 1)) throw new Error('COMMISSION_RATE debe estar entre 0 y 1 (ej. 0.05)');
-  const { server } = createApp({
-    dataDir: process.env.DATA_DIR || path.join(__dirname, 'data'),
+  if (publicUrl) new URL(publicUrl); // valida formato
+  if (prod && !publicUrl.startsWith('https://')) throw new Error('En producción define PUBLIC_URL con https:// (ej. https://remate.mx)');
+
+  let payments;
+  const key = env.STRIPE_SECRET_KEY || '';
+  if (key) {
+    if (!/^(sk|rk)_(test|live)_/.test(key)) throw new Error('STRIPE_SECRET_KEY no parece una clave secreta de Stripe (sk_… o rk_…)');
+    if (key.includes('_live_') && !prod) console.warn('⚠️  Usando una clave LIVE de Stripe fuera de producción.');
+    if (!publicUrl) throw new Error('Define PUBLIC_URL: Stripe necesita URLs de regreso absolutas');
+    if (!env.STRIPE_WEBHOOK_SECRET) {
+      if (prod) throw new Error('En producción define STRIPE_WEBHOOK_SECRET (whsec_…)');
+      console.warn('⚠️  Sin STRIPE_WEBHOOK_SECRET: los pagos se confirman al volver de Checkout, pero no llegarán eventos (OXXO, disputas, cuentas).');
+    }
+    payments = createStripeProvider({
+      secretKey: key,
+      webhookSecret: [env.STRIPE_WEBHOOK_SECRET, env.STRIPE_CONNECT_WEBHOOK_SECRET].filter(Boolean),
+      publicUrl,
+      country: env.STRIPE_COUNTRY || 'MX',
+    });
+  } else {
+    if (prod && env.ALLOW_SIMULATED_PAYMENTS !== '1') {
+      throw new Error('En producción configura STRIPE_SECRET_KEY (o ALLOW_SIMULATED_PAYMENTS=1 solo para demos)');
+    }
+    payments = createSimulatedProvider({ publicUrl });
+  }
+  return {
+    port: Number(env.PORT) || 3000,
+    dataDir: env.DATA_DIR || path.join(__dirname, 'data'),
     commissionRate: rate,
-    secureCookies: process.env.SECURE_COOKIES === '1',
-  });
-  server.listen(port, () => console.log(`Remate Live escuchando en http://localhost:${port} · comisión ${(rate * 100).toFixed(1)}%`));
+    publicUrl,
+    secureCookies: env.SECURE_COOKIES ? env.SECURE_COOKIES === '1' : publicUrl.startsWith('https://'),
+    trustProxy: env.TRUST_PROXY === '1',
+    requireSellerPayouts: env.REQUIRE_SELLER_PAYOUTS ? env.REQUIRE_SELLER_PAYOUTS === '1' : payments.name === 'stripe',
+    payments,
+  };
 }
 
-module.exports = { createApp };
+if (require.main === module) {
+  const envFile = path.join(__dirname, '.env');
+  if (fs.existsSync(envFile)) process.loadEnvFile(envFile);
+  const cfg = configFromEnv();
+  const { server } = createApp(cfg);
+  server.listen(cfg.port, () => {
+    console.log(`Remate Live en ${cfg.publicUrl || `http://localhost:${cfg.port}`} · comisión ${(cfg.commissionRate * 100).toFixed(1)}% · pagos: ${cfg.payments.name}`);
+  });
+  const shutdown = () => server.close(() => process.exit(0));
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
+}
+
+module.exports = { createApp, configFromEnv, stripJpegMetadata };

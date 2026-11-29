@@ -61,6 +61,7 @@
     cal: '<svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>',
     plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
     photo: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 8"/></svg>',
+    flag: '<svg viewBox="0 0 24 24"><path d="M5 21V4M5 4h11l-2 4 2 4H5"/></svg>',
     live: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8 8a6 6 0 0 0 0 8M16 8a6 6 0 0 1 0 8M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/></svg>',
   };
 
@@ -106,7 +107,10 @@
     setTimeout(() => el.remove(), ms);
     return el;
   }
-  const fail = (e) => toast(e.message || String(e), 'err');
+  const fail = (e) => {
+    const t = toast(e.message || String(e), 'err', e.status === 402 ? 6000 : 3200);
+    if (e.status === 402) { t.style.cursor = 'pointer'; t.onclick = () => go('#/pedidos'); }
+  };
 
   /** Hoja inferior (modal). Devuelve { el, close }. */
   function sheet(html, { onClose } = {}) {
@@ -209,6 +213,12 @@
 
   function onGlobal(msg) {
     if (!state.me) return;
+    if (msg.type === 'suspended') {
+      state.me = null; updateBadges(); rtReconnect();
+      toast('Tu cuenta fue suspendida. Contacta a soporte.', 'err', 8000);
+      go('#/');
+      return;
+    }
     if (msg.type === 'notification') {
       state.me.counts.notifications++;
       const onShow = rt.show && msg.notification.link === `#/show/${rt.show}`;
@@ -419,6 +429,7 @@
         <button class="side-btn" id="b-shop"><span class="c">${I.bag}</span>Tienda</button>
         <button class="side-btn" id="b-sold"><span class="c">${I.list}</span>Vendidos</button>
         <button class="side-btn" id="b-share"><span class="c">${I.share}</span>Compartir</button>
+        ${isOwner ? '' : `<button class="side-btn" id="b-report"><span class="c">${I.flag}</span>Reportar</button>`}
         <button class="side-btn" id="b-sound" hidden><span class="c">${I.mute}</span>Sonido</button>
       </div></div>
         <div id="gws" class="stack" style="gap:8px"></div>
@@ -435,12 +446,19 @@
     const addChat = (m) => {
       const div = document.createElement('div');
       div.className = `m ${m.kind === 'system' ? 'sys' : ''}`;
-      div.innerHTML = m.user ? `${avatar(m.user, 'sm')}<div><b>${esc(m.user.username)}</b>${esc(m.body)}</div>` : `<div>${esc(m.body)}</div>`;
+      div.innerHTML = m.user ? `${avatar(m.user, 'sm')}<div><b data-u="${m.user.id}" data-n="${esc(m.user.username)}" style="cursor:pointer">${esc(m.user.username)}</b>${esc(m.body)}</div>` : `<div>${esc(m.body)}</div>`;
       chatEl.append(div);
       while (chatEl.children.length > 120) chatEl.firstChild.remove();
       chatEl.scrollTop = chatEl.scrollHeight;
     };
     data.chat.forEach(addChat);
+    chatEl.addEventListener('click', (ev) => {
+      const b = ev.target.closest('[data-u]');
+      if (!b || !state.me || Number(b.dataset.u) === state.me.id) return;
+      userSheet(Number(b.dataset.u), b.dataset.n, isOwner);
+    });
+    const rb = $('#b-report');
+    if (rb) rb.onclick = () => reportSheet('show', showId, 'esta transmisión');
     $('#chatf').onsubmit = async (e) => {
       e.preventDefault();
       if (!requireLogin()) return;
@@ -842,6 +860,32 @@
     };
   }
 
+  function reportSheet(targetType, targetId, label) {
+    if (!requireLogin()) return;
+    const reasons = ['Artículos falsos o engañosos', 'No envió mi pedido', 'Acoso o lenguaje ofensivo', 'Contenido inapropiado', 'Otro'];
+    const s = sheet(`<h3>Reportar ${esc(label)}</h3><form class="stack" id="rpf">
+      <select class="in" name="r">${reasons.map((r) => `<option>${esc(r)}</option>`).join('')}</select>
+      <textarea class="in" name="d" maxlength="400" placeholder="Cuéntanos qué pasó (opcional)"></textarea>
+      <button class="btn live block">Enviar reporte</button></form>`);
+    $('#rpf', s.el).onsubmit = async (e) => {
+      e.preventDefault();
+      const reason = [e.target.r.value, e.target.d.value.trim()].filter(Boolean).join(': ');
+      try { await api('POST', '/api/reports', { targetType, targetId, reason }); s.close(); toast('Gracias. Nuestro equipo revisará el reporte.', 'ok'); } catch (err) { fail(err); }
+    };
+  }
+
+  function userSheet(userId, username, canBan) {
+    const s = sheet(`<h3>@${esc(username)}</h3><div class="list">
+      <a class="item" href="#/u/${esc(username)}">${I.home}<span class="grow">Ver perfil</span>${I.chev}</a>
+      ${canBan ? `<button class="item" id="ban" style="border:0;cursor:pointer;color:#ff8090;text-align:left">⛔<span class="grow">Bloquear de mis transmisiones</span></button>` : ''}
+      <button class="item" id="rep" style="border:0;cursor:pointer;text-align:left">${I.flag}<span class="grow">Reportar usuario</span></button></div>`);
+    $('#rep', s.el).onclick = () => { s.close(); reportSheet('user', userId, `a @${username}`); };
+    const b = $('#ban', s.el);
+    if (b) b.onclick = async () => {
+      try { await api('POST', '/api/seller/bans', { userId, on: true }); s.close(); toast(`@${username} ya no podrá comentar, pujar ni comprar en tus shows`, 'ok'); } catch (err) { fail(err); }
+    };
+  }
+
   /** Flujo de compra directa (con cantidad). */
   function buyFlow(l, showId) {
     if (!requireLogin()) return;
@@ -897,7 +941,7 @@
         <div class="profile-stats"><div><b>${d.stats.followers}</b><span class="small muted">Seguidores</span></div><div><b>${d.stats.sales}</b><span class="small muted">Ventas</span></div><div><b>${d.stats.rating ? `★ ${d.stats.rating}` : '—'}</b><span class="small muted">${d.stats.reviews} reseñas</span></div></div>
         ${d.pickupLocation ? `<div class="meta" style="justify-content:center">${I.home}<span>Entrega en ${esc(d.pickupLocation)}</span></div>` : ''}
         <div class="btns" style="margin-top:12px">${mine ? '<a class="btn ghost" href="#/cuenta">Editar perfil</a><a class="btn primary" href="#/tienda">Mi tienda</a>'
-          : `<button class="btn ${d.isFollowing ? 'ghost' : 'primary'}" id="fol">${d.isFollowing ? 'Siguiendo' : 'Seguir'}</button><a class="btn ghost" href="#/mensajes/${u.id}">Mensaje</a>`}</div>
+          : `<button class="btn ${d.isFollowing ? 'ghost' : 'primary'}" id="fol">${d.isFollowing ? 'Siguiendo' : 'Seguir'}</button><a class="btn ghost" href="#/mensajes/${u.id}">Mensaje</a><button class="btn ghost" id="rep" style="flex:0 0 46px" aria-label="Reportar">${I.flag}</button>`}</div>
       </div>
       <div class="section"><h2>Transmisiones</h2></div>
       ${d.shows.length ? `<div class="grid">${d.shows.map(showCard).join('')}</div>` : `<div class="section">${empty('Sin transmisiones próximas', I.cal)}</div>`}
@@ -905,6 +949,8 @@
       ${d.listings.length ? `<div class="pgrid">${d.listings.map(productCard).join('')}</div>` : `<div class="section">${empty('Sin artículos a la venta')}</div>`}
       ${d.reviews.length ? `<div class="section"><h2>Reseñas</h2><div class="list">${d.reviews.map((r) => `<div class="item"><div class="grow"><div class="stars">${'★'.repeat(r.rating)}${'☆'.repeat(5 - r.rating)}</div>${r.comment ? `<div>${esc(r.comment)}</div>` : ''}<div class="small muted">@${esc(r.username)} · ${ago(r.createdAt)}</div></div></div>`).join('')}</div></div>` : ''}`;
     bindBack();
+    const rp = $('#rep');
+    if (rp) rp.onclick = () => reportSheet('user', u.id, `a @${u.username}`);
     const f = $('#fol');
     if (f) f.onclick = async () => {
       if (!requireLogin()) return;
@@ -915,8 +961,26 @@
 
   // ─────────── Pedidos (comprador) ───────────
   let ordersTab = 'pay';
-  async function pageOrders() {
+  async function pageOrders({ query } = {}) {
     if (!requireLogin()) return;
+    const paid = query && query.get('pago');
+    const cancelled = query && query.get('pago_cancelado');
+    if (paid || cancelled) {
+      history.replaceState(null, '', '#/pedidos');
+      try {
+        if (paid) {
+          const p = await api('POST', `/api/payments/${encodeURIComponent(paid)}/sync`);
+          if (p.status === 'paid') { toast('✅ ¡Pago confirmado! El vendedor ya está preparando tu pedido.', 'ok', 6000); ordersTab = 'active'; }
+          else if (p.status === 'processing') toast('🧾 Pago pendiente: se confirmará cuando pagues en OXXO.', '', 7000);
+          else if (p.status === 'review') toast('Tu pago está en revisión. Te avisaremos.', '', 7000);
+          else toast('El pago no se completó. Puedes intentarlo de nuevo.', 'err');
+        } else {
+          await api('POST', `/api/payments/${encodeURIComponent(cancelled)}/cancel`);
+          toast('Pago cancelado. Tus pedidos siguen guardados.');
+        }
+        await refreshMe();
+      } catch (e) { fail(e); }
+    }
     const orders = await api('GET', '/api/orders');
     const groups = {
       pay: orders.filter((o) => o.status === 'pending_payment'),
@@ -929,6 +993,9 @@
       <div class="chips">${Object.keys(labels).map((k) => `<button class="chip ${k === ordersTab ? 'on' : ''}" data-t="${k}">${labels[k]}${groups[k].length ? ` · ${groups[k].length}` : ''}</button>`).join('')}</div>
       <div class="section" id="ol"></div>`;
     $$('.chips .chip').forEach((b) => { b.onclick = () => { ordersTab = b.dataset.t; pageOrders(); }; });
+    if (state.me.strikes) {
+      $('#ol').insertAdjacentHTML('beforebegin', `<div class="section" style="padding-bottom:0"><div class="item" style="border:1px solid #6b2a33"><span class="pill bad">${state.me.strikes} falta${state.me.strikes > 1 ? 's' : ''}</span><div class="grow small">Pedidos cancelados por falta de pago. Con ${3} faltas tu cuenta ya no puede pujar ni comprar.</div></div></div>`);
+    }
     const list = groups[ordersTab];
     const el = $('#ol');
     if (!list.length) { el.innerHTML = empty(ordersTab === 'pay' ? 'No tienes pagos pendientes' : 'Nada por aquí'); return; }
@@ -941,14 +1008,14 @@
           ${g.map((o) => orderRow(o, true)).join('')}</div>`).join('')}</div>
         <div style="height:12px"></div><button class="btn primary block" id="paysel">Pagar seleccionados</button>`;
       const sync = () => {
-        const sel = list.filter((o) => $(`[data-sel="${o.id}"]`).checked);
+        const sel = list.filter((o) => { const c = $(`[data-sel="${o.id}"]`); return c && c.checked && !c.disabled; });
         const sub = sel.reduce((t, o) => t + o.subtotal, 0);
         $('#paysel').textContent = sel.length ? `Pagar ${sel.length} · ${money(sub)} + envío` : 'Selecciona pedidos';
         $('#paysel').disabled = !sel.length;
       };
       $$('[data-sel]').forEach((c) => { c.onchange = sync; });
       sync();
-      $('#paysel').onclick = () => checkout(list.filter((o) => $(`[data-sel="${o.id}"]`).checked));
+      $('#paysel').onclick = () => checkout(list.filter((o) => { const c = $(`[data-sel="${o.id}"]`); return c && c.checked && !c.disabled; }));
     } else {
       el.innerHTML = `<div class="stack">${list.map((o) => orderRow(o)).join('')}</div>`;
     }
@@ -971,12 +1038,15 @@
       ? (o.shippingCovered ? 'Envío ya cubierto en este show' : `Envío ${money(o.shippingRate)} (combinado por show)`)
       : o.fulfillment === 'pickup' ? `Entrega en persona: ${o.pickupLocation}` : `Envío ${money(o.shippingCost)}`;
     return `<div class="order"><div class="top">
-        ${selectable ? `<input type="checkbox" class="check" data-sel="${o.id}" checked style="margin-top:20px">` : ''}
+        ${selectable ? `<input type="checkbox" class="check" data-sel="${o.id}" ${o.paymentPending === 'processing' ? 'disabled' : 'checked'} style="margin-top:20px">` : ''}
         <div class="thumb" style="width:60px;height:60px;border-radius:10px;overflow:hidden;background:var(--card-2);flex-shrink:0;display:grid;place-items:center">${thumb(o.image)}</div>
         <div class="grow"><div class="t" style="font-weight:600">${esc(o.title)}${o.quantity > 1 ? ` ×${o.quantity}` : ''}</div>
           <div class="small muted">#${o.id} · ${SOURCE[o.source]} · ${asBuyer ? '@' + esc(o.seller.username) : 'Comprador @' + esc(o.buyer.username)} · ${ago(o.createdAt)}</div>
           <div class="small muted">${esc(shipLine)}</div>
           ${o.tracking ? `<div class="small">📦 ${esc(o.carrier)} · <b>${esc(o.tracking)}</b></div>` : ''}
+          ${o.paymentPending === 'processing' ? '<div class="small" style="color:var(--warn)">🧾 Pago en OXXO pendiente de confirmación</div>' : ''}
+          ${o.paymentPending === 'open' ? '<div class="small" style="color:var(--warn)">Pago iniciado sin terminar · puedes reintentarlo</div>' : ''}
+          ${o.refunded ? '<div class="small" style="color:var(--ok)">↩︎ Reembolsado</div>' : ''}
           ${o.review ? `<div class="stars small">${'★'.repeat(o.review.rating)}</div>` : ''}
         </div>
         <div style="text-align:right"><b>${o.source === 'giveaway' ? 'Gratis' : money(o.subtotal)}</b><br><span class="pill ${kind}">${label}</span></div>
@@ -1030,13 +1100,14 @@
 
   function checkout(sel) {
     const pickupOk = sel.every((o) => o.pickupLocation);
+    const stripe = state.config.payments === 'stripe';
     let mode = 'ship';
     const subtotal = sel.reduce((t, o) => t + o.subtotal, 0);
     const shipEstimate = () => {
       if (mode === 'pickup') return 0;
       const seen = new Set();
       let t = 0;
-      sel.forEach((o) => { const k = `${o.seller.id}:${o.showId || 'o' + o.id}`; if (!seen.has(k) && !o.shippingCovered) { seen.add(k); t += o.shippingRate; } else seen.add(k); });
+      sel.forEach((o) => { const k = `${o.seller.id}:${o.showId || 'o' + o.id}`; if (!seen.has(k) && !o.shippingCovered) t += o.shippingRate; seen.add(k); });
       return t;
     };
     const s = sheet(`<h3>Pagar ${sel.length} pedido${sel.length > 1 ? 's' : ''}</h3>
@@ -1047,7 +1118,9 @@
         <div class="stat"><div class="row"><span class="grow muted">Artículos</span><b>${money(subtotal)}</b></div>
           <div class="row"><span class="grow muted">Envío (combinado)</span><b id="shp"></b></div>
           <div class="row" style="margin-top:8px;font-size:18px"><span class="grow">Total</span><b id="tot"></b></div></div>
-        <p class="small muted">🔒 Pago de demostración: no se realiza ningún cargo real. Configura un proveedor de pagos para producción.</p>
+        <p class="small muted">${stripe
+          ? '🔒 Pagas en la página segura de Stripe con tarjeta o en efectivo en OXXO. Remate Live nunca ve ni guarda los datos de tu tarjeta.'
+          : '🧪 Modo demostración: no se realiza ningún cargo real.'}</p>
         <button class="btn primary block" id="payb">Pagar</button>
       </form>`);
     const paint = () => {
@@ -1057,7 +1130,7 @@
       const sh = shipEstimate();
       $('#shp', s.el).textContent = sh ? money(sh) : 'Gratis';
       $('#tot', s.el).textContent = money(subtotal + sh);
-      $('#payb', s.el).textContent = `Pagar ${money(subtotal + sh)}`;
+      $('#payb', s.el).textContent = `${stripe ? 'Continuar a pago seguro' : 'Pagar'} · ${money(subtotal + sh)}`;
     };
     $$('#fm button', s.el).forEach((b) => { b.onclick = () => { mode = b.dataset.m; paint(); }; });
     paint();
@@ -1065,14 +1138,21 @@
       e.preventDefault();
       const btn = $('#payb', s.el);
       btn.disabled = true;
+      btn.textContent = 'Conectando con el pago…';
       try {
-        const r = await api('POST', '/api/orders/pay', { orderIds: sel.map((o) => o.id), fulfillment: mode, address: mode === 'ship' ? readAddress(e.target) : undefined });
+        const r = await api('POST', '/api/orders/checkout', { orderIds: sel.map((o) => o.id), fulfillment: mode, address: mode === 'ship' ? readAddress(e.target) : undefined });
+        if (r.checkoutUrl) {
+          // Solo se redirige a la página oficial de Stripe.
+          if (!/^https:\/\/checkout\.stripe\.com\//.test(r.checkoutUrl)) throw new Error('URL de pago inesperada');
+          location.href = r.checkoutUrl;
+          return;
+        }
         s.close();
-        toast(`✅ Pago aprobado · ${money(r.total)} · Ref. ${r.paymentRef}`, 'ok', 5000);
+        toast(`✅ Pago aprobado · ${money(r.payment.amount)}`, 'ok', 5000);
         await refreshMe();
         ordersTab = 'active';
-        pageOrders();
-      } catch (err) { fail(err); btn.disabled = false; }
+        pageOrders({ query: new URLSearchParams() });
+      } catch (err) { fail(err); btn.disabled = false; paint(); }
     };
   }
 
@@ -1095,6 +1175,7 @@
           ${s.status === 'live' ? `<a class="btn live sm" href="#/show/${s.id}">Entrar</a>` : `<a class="btn ghost sm" href="#/tienda/evento/${s.id}">Editar</a><a class="btn primary sm" href="#/show/${s.id}">Abrir</a>`}</div>`).join('')}</div>`
           : `<div class="empty">${I.cal}<div>No tienes eventos próximos</div></div>`}
       </div>
+      ${!d.canSell || (!d.stripe.transfersActive && d.provider === 'stripe') ? `<div class="section" style="padding-top:0"><a class="item" href="#/tienda/ganancias" style="border:1px solid #6b5a2a">${I.wallet}<div class="grow"><b>${d.stripe.connected ? 'Termina tu verificación en Stripe' : 'Configura tus depósitos'}</b><div class="small muted">${d.canSell ? 'Para recibir el dinero de tus ventas.' : 'Necesitas Stripe para transmitir y vender.'}</div></div>${I.chev}</a></div>` : ''}
       <div class="commission"><div><b style="font-size:17px;color:var(--text)">Comisión de venta</b><div class="small muted">Sin mensualidades · no se cobra sobre el envío</div></div><b>${rate}%</b></div>
       <div class="section" style="padding-top:0"><div class="btns"><a class="btn primary" href="#/tienda/evento">${I.cal}Programa un evento</a><a class="btn ghost" href="#/tienda/publicar">${I.plus}Nueva publicación</a></div>
         <div style="height:10px"></div><button class="btn live block" id="golive">🔴 Transmitir ahora</button></div>
@@ -1280,30 +1361,74 @@
     };
   }
 
-  async function pageEarnings() {
+  async function pageEarnings({ query } = {}) {
     if (!requireLogin()) return;
+    const back = query && query.get('stripe');
+    if (back) {
+      history.replaceState(null, '', '#/tienda/ganancias');
+      if (back === 'refresh') { // el enlace de alta caducó: se genera uno nuevo
+        const r = await api('POST', '/api/seller/stripe/onboard');
+        return goStripe(r.url);
+      }
+      try { await api('GET', '/api/seller/stripe/status'); } catch (e) { fail(e); }
+      await refreshMe();
+    }
     const e = await api('GET', '/api/seller/earnings');
+    const st = e.stripe;
+    const stripeCard = !st.connected
+      ? `<div class="stat" style="border:1px solid #3a2f6b"><b>Recibe tus ganancias con Stripe</b>
+          <p class="small muted">Stripe verifica tu identidad y deposita directo a tu cuenta bancaria (CLABE). Remate Live no guarda tus datos bancarios.</p>
+          <button class="btn primary block" id="connect">Conectar con Stripe</button></div>`
+      : !st.transfersActive
+        ? `<div class="stat" style="border:1px solid #6b5a2a"><b>⏳ Verificación pendiente</b>
+            <p class="small muted">${st.detailsSubmitted ? 'Stripe está revisando tus datos. Suele tardar unos minutos.' : 'Te faltan datos por completar en Stripe.'}</p>
+            <div class="btns"><button class="btn primary" id="connect">${st.detailsSubmitted ? 'Revisar datos' : 'Completar alta'}</button><button class="btn ghost" id="refresh">Actualizar</button></div></div>`
+        : `<div class="stat" style="border:1px solid #1f5c43"><div class="row"><b class="grow">✅ Stripe conectado</b><span class="pill ok">${st.payoutsEnabled ? 'Depósitos activos' : 'Depósitos en revisión'}</span></div>
+            <p class="small muted">Cada pedido entregado se transfiere automáticamente a tu cuenta de Stripe, y Stripe lo deposita a tu banco según tu calendario de pagos.</p>
+            ${e.provider === 'stripe' ? '<button class="btn ghost block" id="dash">Abrir mi panel de Stripe</button>' : ''}</div>`;
     view.innerHTML = `${pageHead('Ganancias')}
       <div class="section"><div class="statgrid">
-        <div class="stat hero"><div class="muted">Saldo disponible</div><div class="v">${money(e.available)}</div><div class="small muted">Listo para retirar</div></div>
-        <div class="stat"><div class="small muted">Por liberar</div><div class="v">${money(e.pending)}</div><div class="small muted">Pedidos pagados en tránsito</div></div>
+        <div class="stat hero"><div class="muted">Saldo por transferir</div><div class="v">${money(e.available)}</div><div class="small muted">Pedidos entregados aún no depositados</div></div>
+        <div class="stat"><div class="small muted">Por liberar</div><div class="v">${money(e.pending)}</div><div class="small muted">Pagados, en tránsito</div></div>
+        <div class="stat"><div class="small muted">Depositado</div><div class="v">${money(e.withdrawn)}</div><div class="small muted">Enviado a Stripe</div></div>
         <div class="stat"><div class="small muted">Ventas brutas</div><div class="v">${money(e.gross)}</div></div>
         <div class="stat"><div class="small muted">Comisión (${(e.commissionRate * 100).toLocaleString('es-MX', { maximumFractionDigits: 1 })}%)</div><div class="v">${money(e.commission)}</div></div>
-        <div class="stat"><div class="small muted">Retirado</div><div class="v">${money(e.withdrawn)}</div></div>
       </div>
-      <p class="small muted">El saldo se libera cuando el comprador confirma que recibió su pedido, o automáticamente 7 días después de marcarlo como enviado. Las entregas en persona se liberan al marcarlas como entregadas.</p>
-      <h2>Retirar a tu cuenta</h2>
-      <form class="stack" id="wf"><label class="f">Monto<div class="money-in"><input class="in" name="amount" inputmode="decimal" value="${esc(centsToInput(e.available))}"></div></label>
-        <label class="f">Cuenta CLABE (18 dígitos)<input class="in" name="account" inputmode="numeric" maxlength="22" placeholder="000000000000000000"></label>
-        <button class="btn primary block" ${e.available < 100 ? 'disabled' : ''}>Solicitar retiro</button></form>
-      <h2>Historial de retiros</h2>
-      ${e.withdrawals.length ? `<div class="list">${e.withdrawals.map((w) => `<div class="item"><div class="grow"><b>${money(w.amount)}</b><div class="small muted">${esc(w.account)} · ${ago(w.createdAt)}</div></div><span class="pill ${w.status === 'paid' ? 'ok' : 'warn'}">${w.status === 'paid' ? 'Pagado' : 'En proceso'}</span></div>`).join('')}</div>` : empty('Sin retiros todavía', I.wallet)}
+      <div style="height:12px"></div>${stripeCard}
+      ${e.available > 0 && st.transfersActive ? '<div style="height:10px"></div><button class="btn primary block" id="payout">Transferir saldo a Stripe</button>' : ''}
+      <p class="small muted">El dinero se libera cuando el comprador confirma que recibió su pedido, o automáticamente 7 días después de marcarlo como enviado. Si hay una disputa, ese pedido se retiene hasta que se resuelva.</p>
+      <h2>Historial de depósitos</h2>
+      ${e.withdrawals.length ? `<div class="list">${e.withdrawals.map((w) => `<div class="item"><div class="grow"><b>${money(w.amount)}</b><div class="small muted">${w.ordersCount} pedido${w.ordersCount === 1 ? '' : 's'} · ${ago(w.createdAt)}</div></div><span class="pill ok">Transferido</span></div>`).join('')}</div>` : empty('Tus depósitos aparecerán aquí', I.wallet)}
       </div>`;
     bindBack();
-    $('#wf').onsubmit = async (ev) => {
-      ev.preventDefault();
-      try { await api('POST', '/api/seller/withdraw', { amount: toCents(ev.target.amount.value), account: ev.target.account.value }); toast('Retiro solicitado ✅', 'ok'); pageEarnings(); } catch (err) { fail(err); }
+    const c = $('#connect');
+    if (c) c.onclick = async () => {
+      c.disabled = true;
+      try { goStripe((await api('POST', '/api/seller/stripe/onboard')).url); } catch (err) { fail(err); c.disabled = false; }
     };
+    const r = $('#refresh');
+    if (r) r.onclick = async () => { try { await api('GET', '/api/seller/stripe/status'); pageEarnings(); } catch (err) { fail(err); } };
+    const d = $('#dash');
+    if (d) d.onclick = async () => { try { goStripe((await api('POST', '/api/seller/stripe/dashboard')).url); } catch (err) { fail(err); } };
+    const po = $('#payout');
+    if (po) po.onclick = async () => {
+      po.disabled = true;
+      try {
+        const res = await api('POST', '/api/seller/payout');
+        toast(res.count ? `💸 Transferimos ${money(res.transferred)} a tu cuenta de Stripe` : 'No se pudo transferir', res.count ? 'ok' : 'err', 5000);
+        if (res.errors.length) toast(res.errors[0], 'err');
+        pageEarnings();
+      } catch (err) { fail(err); po.disabled = false; }
+    };
+  }
+
+  /** Solo navega a dominios oficiales de Stripe (o a la propia app en modo simulado). */
+  function goStripe(url) {
+    if (!url) return;
+    const u = new URL(url, location.href);
+    if (u.origin === location.origin) { location.hash = u.hash; router(); return; }
+    if (!/^https:\/\/([a-z0-9-]+\.)*stripe\.com$/.test(u.origin)) throw new Error('URL de Stripe inesperada');
+    location.href = u.href;
   }
 
   // ─────────── Notificaciones y mensajes ───────────
@@ -1400,6 +1525,9 @@
       <div class="section"><div class="list">
         <a class="item" href="#/notificaciones">${I.bell}<span class="grow">Notificaciones</span>${I.chev}</a>
         <a class="item" href="#/mensajes">${I.chat}<span class="grow">Mensajes</span>${I.chev}</a>
+        <button class="item" id="pw" style="border:0;cursor:pointer;text-align:left">🔐<span class="grow">Cambiar contraseña</span>${I.chev}</button>
+        <button class="item" id="ses" style="border:0;cursor:pointer;text-align:left">📱<span class="grow">Sesiones activas</span>${I.chev}</button>
+        ${me.role === 'admin' ? `<a class="item" href="#/admin">🛡️<span class="grow">Administración</span>${I.chev}</a>` : ''}
         <button class="item" id="lo" style="border:0;cursor:pointer;color:#ff8090;text-align:left">${I.close}<span class="grow">Cerrar sesión</span></button>
       </div></div>`;
     $('#avb').onclick = async () => { const url = await pickImage(512); if (url) { av = url; $('#avb').innerHTML = avatar({ ...me, avatar: av }, 'lg'); } };
@@ -1413,6 +1541,23 @@
         toast('Guardado ✅', 'ok');
       } catch (err) { fail(err); }
     };
+    $('#pw').onclick = () => {
+      const s = sheet(`<h3>Cambiar contraseña</h3><form class="stack" id="cpf">
+        <label class="f">Contraseña actual<input class="in" type="password" name="current" autocomplete="current-password" required></label>
+        <label class="f">Nueva contraseña<input class="in" type="password" name="next" autocomplete="new-password" minlength="8" required></label>
+        <p class="small muted">Al cambiarla se cerrarán tus sesiones en otros dispositivos.</p>
+        <button class="btn primary block">Guardar</button></form>`);
+      $('#cpf', s.el).onsubmit = async (e) => {
+        e.preventDefault();
+        try { await api('POST', '/api/me/password', { current: e.target.current.value, next: e.target.next.value }); s.close(); toast('Contraseña actualizada 🔐', 'ok'); } catch (err) { fail(err); }
+      };
+    };
+    $('#ses').onclick = async () => {
+      const list = await api('GET', '/api/me/sessions');
+      const s = sheet(`<h3>Sesiones activas</h3><div class="list">${list.map((x) => `<div class="item"><div class="grow"><div class="t ellipsis">${esc((x.device || 'Dispositivo').slice(0, 60))}</div><div class="small muted">${esc(x.ip || '')} · ${ago(x.lastSeen || x.createdAt)}</div></div>${x.current ? '<span class="pill ok">Esta</span>' : ''}</div>`).join('')}</div>
+        <div style="height:12px"></div><button class="btn ghost block" id="lo-all">Cerrar las demás sesiones</button>`);
+      $('#lo-all', s.el).onclick = async () => { try { const r = await api('POST', '/api/me/logout-others'); s.close(); toast(`Se cerraron ${r.closed} sesiones`, 'ok'); } catch (err) { fail(err); } };
+    };
     $('#lo').onclick = async () => {
       await api('POST', '/api/auth/logout');
       state.me = null;
@@ -1420,6 +1565,41 @@
       rtReconnect();
       go('#/');
     };
+  }
+
+  // ─────────── Administración ───────────
+  async function pageAdmin() {
+    if (!requireLogin()) return;
+    const [o, reports, auditLog] = await Promise.all([api('GET', '/api/admin/overview'), api('GET', '/api/admin/reports'), api('GET', '/api/admin/audit?limit=60')]);
+    const st = o.ordersByStatus;
+    view.innerHTML = `${pageHead('Administración')}
+      <div class="section"><div class="statgrid">
+        <div class="stat hero"><div class="muted">Ventas totales (GMV)</div><div class="v">${money(o.gmv)}</div><div class="small muted">Comisión: ${money(o.commission)} · Pagos: ${esc(o.provider)}</div></div>
+        <div class="stat"><div class="small muted">Usuarios</div><div class="v">${o.users}</div><div class="small muted">${o.suspended} suspendidos</div></div>
+        <div class="stat"><div class="small muted">En vivo ahora</div><div class="v">${o.liveShows}</div></div>
+        <div class="stat"><div class="small muted">Por pagar / por enviar</div><div class="v">${st.pending_payment || 0} / ${st.paid || 0}</div></div>
+        <div class="stat"><div class="small muted">Reportes abiertos</div><div class="v">${o.openReports}</div></div>
+      </div>
+      ${o.paymentsInReview.length || o.disputed.length ? `<h2>⚠️ Pagos que requieren atención</h2><div class="list">${[...o.paymentsInReview.map((p) => ({ ...p, k: 'En revisión' })), ...o.disputed.map((p) => ({ ...p, k: 'Disputa' }))].map((p) => `<div class="item"><div class="grow"><b>Pago #${p.id} · ${money(p.amount)}</b><div class="small muted">${esc(p.paymentIntent || 'sin referencia')}</div></div><span class="pill bad">${p.k}</span></div>`).join('')}</div><p class="small muted">Resuélvelos en el panel de Stripe (reembolso o respuesta a la disputa).</p>` : ''}
+      <h2>Reportes</h2>
+      ${reports.length ? `<div class="list">${reports.map((r) => `<div class="item" style="align-items:flex-start"><div class="grow">
+          <div class="row"><span class="pill ${r.status === 'open' ? 'warn' : ''}">${r.status === 'open' ? 'Abierto' : 'Resuelto'}</span><span class="small muted">${esc(r.type)} · por @${esc(r.reporter)} · ${ago(r.createdAt)}</span></div>
+          ${r.target ? `<a href="${esc(r.target.link)}"><b>${esc(r.target.label)}</b></a>` : '<i class="muted">Eliminado</i>'}
+          <div class="small">${esc(r.reason)}</div>
+          <div class="actions" style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+            ${r.status === 'open' ? `<button class="btn ghost sm" data-res="${r.id}">Marcar resuelto</button>` : ''}
+            ${r.target ? `<button class="btn ${r.target.suspended ? 'ghost' : 'live'} sm" data-sus="${r.target.userId}" data-on="${r.target.suspended ? 0 : 1}">${r.target.suspended ? 'Reactivar cuenta' : 'Suspender cuenta'}</button>` : ''}
+          </div></div></div>`).join('')}</div>` : empty('Sin reportes')}
+      <h2>Bitácora de seguridad</h2>
+      <div class="list">${auditLog.map((a) => `<div class="item small"><div class="grow"><b>${esc(a.action)}</b> ${a.username ? `@${esc(a.username)}` : ''}<div class="muted ellipsis">${esc(a.detail)}${a.ip ? ` · ${esc(a.ip)}` : ''}</div></div><span class="muted">${ago(a.createdAt)}</span></div>`).join('')}</div>
+      </div>`;
+    bindBack();
+    $$('[data-res]').forEach((b) => { b.onclick = async () => { try { await api('POST', `/api/admin/reports/${b.dataset.res}/resolve`); pageAdmin(); } catch (e) { fail(e); } }; });
+    $$('[data-sus]').forEach((b) => { b.onclick = async () => {
+      const on = b.dataset.on === '1';
+      if (on && !(await confirmSheet('¿Suspender cuenta?', 'Se cerrarán sus sesiones y sus transmisiones en vivo.', 'Suspender', 'live'))) return;
+      try { await api('POST', `/api/admin/users/${b.dataset.sus}/suspend`, { on }); toast(on ? 'Cuenta suspendida' : 'Cuenta reactivada', 'ok'); pageAdmin(); } catch (e) { fail(e); }
+    }; });
   }
 
   // ───────────────────────── Router ─────────────────────────
@@ -1443,6 +1623,7 @@
     [/^\/mensajes\/(\d+)$/, pageThread, ''],
     [/^\/entrar$/, pageAuth, 'account'],
     [/^\/cuenta$/, pageAccount, 'account'],
+    [/^\/admin$/, pageAdmin, 'account'],
   ];
   let cleanup = null;
   let navId = 0;

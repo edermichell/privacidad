@@ -196,10 +196,110 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS messages_pair ON messages(from_id, to_id, id);
 `;
 
+// Migraciones incrementales (PRAGMA user_version). Nunca edites una ya publicada: agrega otra.
+const MIGRATIONS = [
+  `
+  CREATE TABLE payments (
+    id INTEGER PRIMARY KEY,
+    buyer_id INTEGER NOT NULL REFERENCES users(id),
+    provider TEXT NOT NULL,                -- stripe | simulated | free
+    session_id TEXT UNIQUE,                -- Stripe Checkout Session
+    payment_intent TEXT,
+    charge_id TEXT,
+    amount INTEGER NOT NULL,
+    currency TEXT NOT NULL DEFAULT 'mxn',
+    status TEXT NOT NULL DEFAULT 'open',   -- open | processing | paid | failed | expired | review
+    fulfillment TEXT NOT NULL,
+    address TEXT,
+    allocations TEXT NOT NULL,             -- JSON [{ orderId, shipping }]
+    disputed INTEGER NOT NULL DEFAULT 0,
+    checkout_url TEXT,
+    created_at INTEGER NOT NULL,
+    paid_at INTEGER
+  );
+  CREATE INDEX payments_buyer ON payments(buyer_id, status);
+
+  ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user';
+  ALTER TABLE users ADD COLUMN suspended_at INTEGER;
+  ALTER TABLE users ADD COLUMN failed_logins INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE users ADD COLUMN locked_until INTEGER;
+  ALTER TABLE users ADD COLUMN strikes INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE users ADD COLUMN stripe_account_id TEXT;
+  ALTER TABLE users ADD COLUMN stripe_details_submitted INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE users ADD COLUMN stripe_payouts_enabled INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE users ADD COLUMN stripe_transfers_active INTEGER NOT NULL DEFAULT 0;
+
+  -- Los tokens de sesión ahora se guardan como hash SHA-256: se invalidan las sesiones anteriores.
+  DELETE FROM sessions;
+  ALTER TABLE sessions ADD COLUMN last_seen INTEGER;
+  ALTER TABLE sessions ADD COLUMN ip TEXT;
+  ALTER TABLE sessions ADD COLUMN user_agent TEXT;
+
+  ALTER TABLE orders ADD COLUMN payment_id INTEGER REFERENCES payments(id);
+  ALTER TABLE orders ADD COLUMN transfer_id TEXT;
+  ALTER TABLE orders ADD COLUMN transfer_status TEXT;  -- NULL | processing | done
+  ALTER TABLE orders ADD COLUMN refund_id TEXT;
+  CREATE INDEX orders_payment ON orders(payment_id);
+
+  ALTER TABLE withdrawals ADD COLUMN reference TEXT;
+  ALTER TABLE withdrawals ADD COLUMN orders_count INTEGER NOT NULL DEFAULT 0;
+
+  CREATE TABLE stripe_events (
+    id TEXT PRIMARY KEY,
+    type TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE show_bans (
+    seller_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (seller_id, user_id)
+  );
+
+  CREATE TABLE reports (
+    id INTEGER PRIMARY KEY,
+    reporter_id INTEGER NOT NULL REFERENCES users(id),
+    target_type TEXT NOT NULL,             -- user | show | listing
+    target_id INTEGER NOT NULL,
+    reason TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open',   -- open | resolved
+    created_at INTEGER NOT NULL,
+    resolved_at INTEGER
+  );
+
+  CREATE TABLE audit_log (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER,
+    action TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    ip TEXT,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX audit_user ON audit_log(user_id, id);
+  `,
+];
+
+function migrate(raw) {
+  const current = raw.prepare('PRAGMA user_version').get().user_version;
+  for (let v = current; v < MIGRATIONS.length; v++) {
+    raw.exec('BEGIN IMMEDIATE');
+    try {
+      raw.exec(MIGRATIONS[v]);
+      raw.exec(`PRAGMA user_version = ${v + 1}`);
+      raw.exec('COMMIT');
+    } catch (e) {
+      raw.exec('ROLLBACK');
+      throw e;
+    }
+  }
+}
+
 function open(file) {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
   const raw = new DatabaseSync(file);
   raw.exec(SCHEMA);
+  migrate(raw);
   const cache = new Map();
   const stmt = (sql) => {
     let s = cache.get(sql);

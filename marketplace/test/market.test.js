@@ -10,9 +10,9 @@ function setup(opts = {}) {
   let clock = 1_800_000_000_000;
   const db = open(':memory:');
   const market = createMarket({ db, hub: nullHub(), commissionRate: 0.05, now: () => clock, randomInt: () => 0, ...opts });
-  const seller = market.register({ username: 'tienda', password: 'password123' }).user;
-  const ana = market.register({ username: 'ana', password: 'password123' }).user;
-  const beto = market.register({ username: 'beto', password: 'password123' }).user;
+  const seller = market.register({ username: 'tienda', password: 'clave-segura-1' }).user;
+  const ana = market.register({ username: 'ana', password: 'clave-segura-1' }).user;
+  const beto = market.register({ username: 'beto', password: 'clave-segura-1' }).user;
   const show = market.createShow(seller.id, { title: 'Show', category: 'Pokémon', shippingCost: 10000, goLive: true });
   const listing = market.createListing(seller.id, { title: 'Charizard', category: 'Pokémon', price: 50000, startBid: 10000, quantity: 1 });
   const address = { name: 'Ana', street: 'Calle 1', city: 'CDMX', state: 'CDMX', zip: '01000', phone: '5512345678' };
@@ -30,10 +30,10 @@ test('incrementos y conversión de dinero', () => {
 
 test('registro, login y contraseñas', () => {
   const { market } = setup();
-  assert.throws(() => market.register({ username: 'ana', password: 'password123' }), /ya existe/);
-  assert.throws(() => market.register({ username: 'x y', password: 'password123' }), /Usuario/);
+  assert.throws(() => market.register({ username: 'ana', password: 'clave-segura-1' }), /ya existe/);
+  assert.throws(() => market.register({ username: 'x y', password: 'clave-segura-1' }), /Usuario/);
   assert.throws(() => market.login({ username: 'ana', password: 'mala-clave' }), /incorrectos/);
-  const { token } = market.login({ username: 'ANA', password: 'password123' });
+  const { token } = market.login({ username: 'ANA', password: 'clave-segura-1' });
   assert.equal(market.userByToken(token).username, 'ana');
   market.logout(token);
   assert.equal(market.userByToken(token), null);
@@ -87,7 +87,7 @@ test('muerte súbita no extiende el tiempo; sin pujas queda sin vender', (t) => 
   assert.equal(s.market.getListing(l2.id).listing.status, 'available');
 });
 
-test('pago con envío combinado, envío, entrega, ganancias y retiro', (t) => {
+test('pago con envío combinado, envío, entrega, depósito al vendedor y reseña', async (t) => {
   const s = setup();
   t.after(() => s.market.stop());
   const l2 = s.market.createListing(s.seller.id, { title: 'Sobre', category: 'Pokémon', price: 10000, quantity: 5 });
@@ -96,46 +96,50 @@ test('pago con envío combinado, envío, entrega, ganancias y retiro', (t) => {
   assert.equal(o1.subtotal, 20000);
   assert.equal(s.market.getListing(l2.id).listing.quantity, 2);
 
-  const paid = s.market.payOrders(s.ana.id, { orderIds: [o1.id, o2.id], fulfillment: 'ship', address: s.address });
-  assert.equal(paid.total, 30000 + 10000); // un solo envío para el show
+  const paid = await s.market.checkout(s.ana.id, { orderIds: [o1.id, o2.id], fulfillment: 'ship', address: s.address });
+  assert.equal(paid.paid, true);
+  assert.equal(paid.payment.amount, 30000 + 10000); // un solo envío para el show
   const o3 = s.market.buyNow(s.ana.id, l2.id, { showId: s.show.id });
-  const paid2 = s.market.payOrders(s.ana.id, { orderIds: [o3.id], fulfillment: 'ship' }); // usa dirección guardada
+  const paid2 = await s.market.checkout(s.ana.id, { orderIds: [o3.id], fulfillment: 'ship' }); // dirección guardada
   assert.equal(paid2.orders[0].shippingCost, 0); // ya pagó envío en este show
 
   let e = s.market.earnings(s.seller.id);
   assert.equal(e.pending, 40000 - 2000 + 10000);
   assert.equal(e.available, 0);
 
-  assert.throws(() => s.market.deliverOrder(s.ana.id, o1.id), /aún no se envía/);
+  await assert.rejects(s.market.deliverOrder(s.ana.id, o1.id), /aún no se envía/);
   s.market.shipOrder(s.seller.id, o1.id, { carrier: 'Estafeta', tracking: 'ABC123' });
-  s.market.deliverOrder(s.ana.id, o1.id);
+  await s.market.deliverOrder(s.ana.id, o1.id);
   e = s.market.earnings(s.seller.id);
-  assert.equal(e.available, 20000 - 1000 + 10000);
+  assert.equal(e.available, 20000 - 1000 + 10000); // sin Stripe conectado, el saldo queda retenido
+  await assert.rejects(s.market.payout(s.seller.id), /Conecta tu cuenta/);
 
-  assert.throws(() => s.market.withdraw(s.seller.id, { amount: e.available + 1, account: '012345678901234567' }), /insuficiente/);
-  e = s.market.withdraw(s.seller.id, { amount: 10000, account: '012345678901234567' });
-  assert.equal(e.available, 19000);
-  assert.equal(e.withdrawals[0].account, '•••• 4567');
+  await s.market.connectOnboarding(s.seller.id); // en modo simulado la cuenta queda activa
+  await new Promise((r) => setImmediate(r)); // el alta dispara el depósito pendiente
+  e = s.market.earnings(s.seller.id);
+  assert.equal(e.available, 0);
+  assert.equal(e.withdrawn, 29000);
+  assert.equal(e.stripe.transfersActive, true);
 
   s.market.reviewOrder(s.ana.id, o1.id, { rating: 5, comment: 'Excelente' });
   assert.throws(() => s.market.reviewOrder(s.ana.id, o1.id, { rating: 4 }), /Ya calificaste/);
   assert.equal(s.market.profile('tienda').stats.rating, 5);
 });
 
-test('entrega en persona y cancelación con reposición de inventario', (t) => {
+test('entrega en persona y cancelación con reposición de inventario', async (t) => {
   const s = setup();
   t.after(() => s.market.stop());
   const o = s.market.buyNow(s.ana.id, s.listing.id);
-  assert.throws(() => s.market.payOrders(s.ana.id, { orderIds: [o.id], fulfillment: 'pickup' }), /no ofrece/);
+  await assert.rejects(s.market.checkout(s.ana.id, { orderIds: [o.id], fulfillment: 'pickup' }), /no ofrece/);
   s.market.updateMe(s.seller.id, { pickupLocation: 'Metro Insurgentes' });
-  const p = s.market.payOrders(s.ana.id, { orderIds: [o.id], fulfillment: 'pickup' });
-  assert.equal(p.total, 50000);
-  s.market.deliverOrder(s.seller.id, o.id);
+  const p = await s.market.checkout(s.ana.id, { orderIds: [o.id], fulfillment: 'pickup' });
+  assert.equal(p.payment.amount, 50000);
+  await s.market.deliverOrder(s.seller.id, o.id);
 
   const l2 = s.market.createListing(s.seller.id, { title: 'Funko', category: 'Funko', price: 30000 });
   const o2 = s.market.buyNow(s.beto.id, l2.id);
   assert.equal(s.market.getListing(l2.id).listing.status, 'sold');
-  s.market.cancelOrder(s.beto.id, o2.id);
+  await s.market.cancelOrder(s.beto.id, o2.id);
   const back = s.market.getListing(l2.id).listing;
   assert.equal(back.status, 'available');
   assert.equal(back.quantity, 1);
@@ -156,14 +160,14 @@ test('sorteos: participar sigue la tienda y el ganador recibe un pedido', (t) =>
   assert.equal(o.price, 0);
 });
 
-test('permisos: solo el dueño controla su transmisión y publicaciones', (t) => {
+test('permisos: solo el dueño controla su transmisión y publicaciones', async (t) => {
   const s = setup();
   t.after(() => s.market.stop());
   assert.throws(() => s.market.startAuction(s.ana.id, s.show.id, { listingId: s.listing.id }), /no es tuya/);
   assert.throws(() => s.market.updateListing(s.ana.id, s.listing.id, { price: 1 }), /no es tuya/);
   assert.throws(() => s.market.endShow(s.ana.id, s.show.id), /no es tuya/);
   const o = s.market.buyNow(s.ana.id, s.listing.id);
-  assert.throws(() => s.market.payOrders(s.beto.id, { orderIds: [o.id], fulfillment: 'pickup' }), /no es tuyo/);
+  await assert.rejects(s.market.checkout(s.beto.id, { orderIds: [o.id], fulfillment: 'pickup' }), /no es tuyo/);
   assert.throws(() => s.market.shipOrder(s.ana.id, o.id, { carrier: 'x', tracking: 'y' }), /no es tuyo/);
 });
 

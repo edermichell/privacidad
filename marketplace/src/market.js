@@ -4,6 +4,8 @@
 const crypto = require('node:crypto');
 const { hashPassword, verifyPassword, newToken } = require('./auth');
 const { commissionFor, minNextBid } = require('./money');
+const { createSimulatedProvider, normAccount } = require('./payments');
+const { sha256, COMMON_PASSWORDS } = require('./security');
 
 const CATEGORIES = [
   'Pokémon', 'Deportes', 'Yu-Gi-Oh!', 'One Piece', 'Magic', 'Lorcana', 'Funko',
@@ -12,6 +14,9 @@ const CATEGORIES = [
 const CONDITIONS = ['Nuevo', 'Sellado', 'Como nuevo', 'Usado', 'Graduado (PSA/BGS/CGC)'];
 const AVATAR_COLORS = ['#7c5cff', '#ff6b4a', '#18b892', '#f5a524', '#3b82f6', '#e64980', '#12b5cb'];
 const DAY = 24 * 60 * 60 * 1000;
+const HOUR = 60 * 60 * 1000;
+const SESSION_TTL = 30 * DAY;
+const REPORT_TARGETS = ['user', 'show', 'listing'];
 
 class AppError extends Error {
   constructor(status, message) {
@@ -53,6 +58,11 @@ function createMarket({
   antiSnipeMs = 5000,
   autoReleaseMs = 7 * DAY,
   randomInt = crypto.randomInt,
+  payments = createSimulatedProvider(),
+  requireSellerPayouts = false, //  exige Stripe Connect verificado para vender
+  unpaidGraceMs = 48 * HOUR, //       tras este plazo, un pedido sin pagar bloquea nuevas pujas/compras
+  unpaidCancelMs = 72 * HOUR, //      y tras este, se cancela automáticamente con una falta (strike)
+  maxStrikes = 3,
 }) {
   const timers = new Map();
   const chatRate = new Map();
@@ -150,6 +160,7 @@ function createMarket({
     const buyer = userById(o.buyer_id);
     const seller = userById(o.seller_id);
     const review = db.get('SELECT rating, comment FROM reviews WHERE order_id = ?', o.id);
+    const payment = o.payment_id ? db.get('SELECT status FROM payments WHERE id = ?', o.payment_id) : null;
     const show = o.show_id ? db.get('SELECT title, pickup_location, shipping_cost FROM shows WHERE id = ?', o.show_id) : null;
     // Para pedidos por pagar: tarifa de envío y si ya se cubrió en ese show (envío combinado).
     const shippingRate = show ? show.shipping_cost : seller.shipping_cost;
@@ -188,6 +199,9 @@ function createMarket({
       shippedAt: o.shipped_at,
       deliveredAt: o.delivered_at,
       review: review ? { rating: review.rating, comment: review.comment } : null,
+      paymentPending: payment && ['open', 'processing'].includes(payment.status) && o.status === 'pending_payment' ? payment.status : null,
+      refunded: !!o.refund_id,
+      transferred: o.transfer_status === 'done',
     };
   }
 
@@ -209,13 +223,30 @@ function createMarket({
     hub.toShow(showId, { type: 'chat', message: { id, kind: 'system', body, createdAt, user: null } });
   }
 
+  // ───────────────────────── Auditoría ─────────────────────────
+  function audit(userId, action, detail = '', ip = null) {
+    db.run('INSERT INTO audit_log (user_id, action, detail, ip, created_at) VALUES (?, ?, ?, ?, ?)',
+      userId || null, action, String(detail).slice(0, 500), ip, now());
+  }
+  const admins = () => db.all("SELECT id FROM users WHERE role = 'admin' AND suspended_at IS NULL").map((r) => r.id);
+  const notifyAdmins = (body, link = '#/admin') => admins().forEach((id) => notify(id, body, link));
+
   // ───────────────────────── Usuarios y sesiones ─────────────────────────
-  function register({ username, password, displayName }) {
-    username = str(username, 24, 'Usuario', { min: 3 });
-    if (!/^[a-zA-Z0-9_.]+$/.test(username)) fail(400, 'Usuario: solo letras, números, punto y guion bajo');
+  function checkPassword(password, username) {
     password = typeof password === 'string' ? password : '';
     if (password.length < 8) fail(400, 'La contraseña debe tener al menos 8 caracteres');
     if (password.length > 200) fail(400, 'Contraseña demasiado larga');
+    const lower = password.toLowerCase();
+    if (COMMON_PASSWORDS.has(lower) || (username && lower.includes(String(username).toLowerCase()))) {
+      fail(400, 'Esa contraseña es demasiado fácil de adivinar');
+    }
+    return password;
+  }
+
+  function register({ username, password, displayName }, meta = {}) {
+    username = str(username, 24, 'Usuario', { min: 3 });
+    if (!/^[a-zA-Z0-9_.]+$/.test(username)) fail(400, 'Usuario: solo letras, números, punto y guion bajo');
+    password = checkPassword(password, username);
     displayName = str(displayName || username, 40, 'Nombre');
     if (db.get('SELECT 1 FROM users WHERE username = ?', username)) fail(409, 'Ese usuario ya existe');
     const color = AVATAR_COLORS[randomInt(AVATAR_COLORS.length)];
@@ -223,34 +254,126 @@ function createMarket({
       'INSERT INTO users (username, display_name, password_hash, avatar_color, created_at) VALUES (?, ?, ?, ?, ?)',
       username, displayName, hashPassword(password), color, now(),
     );
-    return { user: publicUser(userById(id)), token: createSession(id) };
+    audit(id, 'register', '', meta.ip);
+    return { user: publicUser(userById(id)), token: createSession(id, meta) };
   }
 
-  function createSession(userId) {
+  /** El token solo existe en la cookie del usuario; en la base se guarda su hash SHA-256. */
+  function createSession(userId, meta = {}) {
     const token = newToken();
-    db.run('INSERT INTO sessions (token, user_id, created_at) VALUES (?, ?, ?)', token, userId, now());
+    db.run(
+      'INSERT INTO sessions (token, user_id, created_at, last_seen, ip, user_agent) VALUES (?, ?, ?, ?, ?, ?)',
+      sha256(token), userId, now(), now(), meta.ip || null, String(meta.userAgent || '').slice(0, 200),
+    );
     return token;
   }
 
-  function login({ username, password }) {
-    const u = db.get('SELECT * FROM users WHERE username = ?', String(username || '').trim());
-    if (!u || !verifyPassword(String(password || ''), u.password_hash)) fail(401, 'Usuario o contraseña incorrectos');
-    return { user: publicUser(u), token: createSession(u.id) };
+  const DUMMY_HASH = hashPassword('remate-live-dummy-password');
+  function login({ username, password }, meta = {}) {
+    const u = db.get('SELECT * FROM users WHERE username = ?', String(username || '').trim().slice(0, 40));
+    if (u && u.locked_until && u.locked_until > now()) {
+      audit(u.id, 'login_locked', '', meta.ip);
+      fail(429, `Demasiados intentos fallidos. Intenta de nuevo en ${Math.ceil((u.locked_until - now()) / 60000)} min.`);
+    }
+    // Siempre se ejecuta scrypt (aunque el usuario no exista) para no revelar qué cuentas existen por tiempo de respuesta.
+    const valid = verifyPassword(String(password || '').slice(0, 200), u ? u.password_hash : DUMMY_HASH);
+    if (!u || !valid) {
+      if (u) {
+        const n = u.failed_logins + 1;
+        const lockMin = n >= 5 ? Math.min(24 * 60, 15 * 2 ** (n - 5)) : 0; // 15 min, 30, 60… hasta 24 h
+        db.run('UPDATE users SET failed_logins = ?, locked_until = ? WHERE id = ?', n, lockMin ? now() + lockMin * 60000 : null, u.id);
+        audit(u.id, 'login_failed', `intento ${n}`, meta.ip);
+      }
+      fail(401, 'Usuario o contraseña incorrectos');
+    }
+    if (u.suspended_at) fail(403, 'Esta cuenta está suspendida. Contacta a soporte.');
+    db.run('UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = ?', u.id);
+    audit(u.id, 'login', String(meta.userAgent || '').slice(0, 120), meta.ip);
+    return { user: publicUser(u), token: createSession(u.id, meta) };
   }
 
   function userByToken(token) {
-    if (!token) return null;
-    const s = db.get('SELECT user_id, created_at FROM sessions WHERE token = ?', token);
+    if (!token || typeof token !== 'string' || token.length > 100) return null;
+    const h = sha256(token);
+    const s = db.get('SELECT user_id, created_at, last_seen FROM sessions WHERE token = ?', h);
     if (!s) return null;
-    if (now() - s.created_at > 60 * DAY) {
-      db.run('DELETE FROM sessions WHERE token = ?', token);
+    if (now() - s.created_at > SESSION_TTL) {
+      db.run('DELETE FROM sessions WHERE token = ?', h);
       return null;
     }
-    return userById(s.user_id) || null;
+    const u = userById(s.user_id);
+    if (!u || u.suspended_at) return null;
+    if (!s.last_seen || now() - s.last_seen > 5 * 60000) db.run('UPDATE sessions SET last_seen = ? WHERE token = ?', now(), h);
+    return u;
   }
 
   function logout(token) {
-    db.run('DELETE FROM sessions WHERE token = ?', token);
+    if (token) db.run('DELETE FROM sessions WHERE token = ?', sha256(token));
+  }
+
+  /** Cierra todas las sesiones excepto la actual (o todas si no se indica). */
+  function logoutOthers(userId, keepToken) {
+    const n = keepToken
+      ? db.run('DELETE FROM sessions WHERE user_id = ? AND token != ?', userId, sha256(keepToken)).changes
+      : db.run('DELETE FROM sessions WHERE user_id = ?', userId).changes;
+    audit(userId, 'logout_others', `${n} sesiones`);
+    return { closed: n };
+  }
+
+  function listSessions(userId, currentToken) {
+    const cur = currentToken ? sha256(currentToken) : null;
+    return db.all('SELECT token, created_at, last_seen, ip, user_agent FROM sessions WHERE user_id = ? ORDER BY last_seen DESC LIMIT 20', userId)
+      .map((x) => ({ current: x.token === cur, createdAt: x.created_at, lastSeen: x.last_seen, ip: x.ip, device: x.user_agent }));
+  }
+
+  function changePassword(userId, { current, next } = {}, keepToken, meta = {}) {
+    const u = mustUser(userId);
+    if (!verifyPassword(String(current || '').slice(0, 200), u.password_hash)) {
+      audit(userId, 'password_change_failed', '', meta.ip);
+      fail(400, 'La contraseña actual no es correcta');
+    }
+    const pw = checkPassword(next, u.username);
+    db.run('UPDATE users SET password_hash = ? WHERE id = ?', hashPassword(pw), userId);
+    logoutOthers(userId, keepToken);
+    audit(userId, 'password_changed', '', meta.ip);
+    notify(userId, '🔐 Tu contraseña se cambió y se cerraron tus otras sesiones.', '#/cuenta');
+    return { ok: true };
+  }
+
+  const stripeStatus = (u) => ({
+    connected: !!u.stripe_account_id,
+    detailsSubmitted: !!u.stripe_details_submitted,
+    payoutsEnabled: !!u.stripe_payouts_enabled,
+    transfersActive: !!u.stripe_transfers_active,
+  });
+  const canSell = (u) => !u.suspended_at && (!requireSellerPayouts || !!u.stripe_details_submitted);
+
+  function assertSellerReady(sellerId, { asBuyer = false } = {}) {
+    const u = mustUser(sellerId);
+    if (u.suspended_at) fail(403, asBuyer ? 'Este vendedor no está disponible' : 'Tu cuenta está suspendida');
+    if (!canSell(u)) {
+      fail(403, asBuyer ? 'Este vendedor aún no puede recibir pagos'
+        : 'Configura tus depósitos con Stripe antes de vender (Mi tienda → Ganancias).');
+    }
+    return u;
+  }
+
+  /** Compradores con pedidos vencidos sin pagar o con faltas no pueden pujar ni comprar. */
+  function assertCanBuy(userId) {
+    const u = mustUser(userId);
+    if (u.suspended_at) fail(403, 'Tu cuenta está suspendida');
+    if (u.strikes >= maxStrikes) fail(403, 'Tu cuenta no puede pujar ni comprar por pedidos sin pagar. Contacta a soporte.');
+    const overdue = db.get(
+      "SELECT COUNT(*) n FROM orders WHERE buyer_id = ? AND status = 'pending_payment' AND created_at < ?", userId, now() - unpaidGraceMs,
+    ).n;
+    if (overdue) fail(402, `Tienes ${overdue} pedido(s) sin pagar de hace más de ${Math.round(unpaidGraceMs / HOUR)} h. Págalos para seguir comprando.`);
+    return u;
+  }
+
+  function assertNotBanned(sellerId, userId) {
+    if (db.get('SELECT 1 FROM show_bans WHERE seller_id = ? AND user_id = ?', sellerId, userId)) {
+      fail(403, 'El vendedor te bloqueó de sus transmisiones');
+    }
   }
 
   function me(userId) {
@@ -260,6 +383,10 @@ function createMarket({
       address: parseJson(u.address),
       shippingCost: u.shipping_cost,
       pickupLocation: u.pickup_location,
+      role: u.role,
+      strikes: u.strikes,
+      canSell: canSell(u),
+      stripe: stripeStatus(u),
       counts: {
         notifications: db.get('SELECT COUNT(*) n FROM notifications WHERE user_id = ? AND is_read = 0', userId).n,
         messages: db.get('SELECT COUNT(*) n FROM messages WHERE to_id = ? AND is_read = 0', userId).n,
@@ -463,6 +590,7 @@ function createMarket({
     const s = ownShow(sellerId, id);
     if (s.status === 'live') return showOut(s);
     if (s.status === 'ended') fail(400, 'La transmisión ya terminó');
+    assertSellerReady(sellerId);
     db.run("UPDATE shows SET status = 'live', started_at = ? WHERE id = ?", now(), s.id);
     const seller = userById(sellerId);
     const notified = new Set();
@@ -506,7 +634,9 @@ function createMarket({
   function chat(userId, showId, body) {
     const s = mustShow(showId);
     if (s.status !== 'live') fail(400, 'El chat solo está abierto durante la transmisión');
-    body = str(body, 300, 'Mensaje');
+    assertNotBanned(s.seller_id, userId);
+    body = str(body, 300, 'Mensaje').replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e]/g, '');
+    if (!body.trim()) fail(400, 'Mensaje vacío');
     const last = chatRate.get(userId) || 0;
     if (now() - last < 600) fail(429, 'Más despacio 🙂');
     chatRate.set(userId, now());
@@ -535,6 +665,7 @@ function createMarket({
   function startAuction(sellerId, showId, { listingId, startBid, duration = 30, suddenDeath = false } = {}) {
     const s = ownShow(sellerId, showId);
     if (s.status !== 'live') fail(400, 'Inicia la transmisión antes de subastar');
+    assertSellerReady(sellerId);
     const out = db.tx(() => {
       if (db.get("SELECT 1 FROM auctions WHERE show_id = ? AND status = 'running'", s.id)) fail(409, 'Ya hay una subasta en curso');
       const l = db.get('SELECT * FROM listings WHERE id = ?', Number(listingId));
@@ -562,6 +693,8 @@ function createMarket({
       if (!a) fail(404, 'Subasta no encontrada');
       if (a.status !== 'running' || now() >= a.ends_at) fail(400, 'La subasta ya cerró');
       if (a.seller_id === userId) fail(400, 'No puedes pujar en tu propia subasta');
+      assertNotBanned(a.seller_id, userId);
+      assertCanBuy(userId);
       if (a.leader_id === userId) fail(400, 'Ya vas ganando esta subasta');
       const min = minNextBid(a);
       const value = amount === undefined || amount === null ? min : cents(amount, 'Puja');
@@ -648,6 +781,8 @@ function createMarket({
     const g = db.get('SELECT * FROM giveaways WHERE id = ?', Number(giveawayId)) || fail(404, 'Sorteo no encontrado');
     if (g.status !== 'open') fail(400, 'El sorteo ya cerró');
     if (g.seller_id === userId) fail(400, 'No puedes participar en tu propio sorteo');
+    assertNotBanned(g.seller_id, userId);
+    if (mustUser(userId).suspended_at) fail(403, 'Tu cuenta está suspendida');
     db.run('INSERT OR IGNORE INTO giveaway_entries (giveaway_id, user_id) VALUES (?, ?)', g.id, userId);
     // Participar implica seguir a la tienda (práctica común en sorteos en vivo).
     db.run('INSERT OR IGNORE INTO follows (follower_id, seller_id, created_at) VALUES (?, ?, ?)', userId, g.seller_id, now());
@@ -779,6 +914,9 @@ function createMarket({
     const order = db.tx(() => {
       const l = db.get('SELECT * FROM listings WHERE id = ?', Number(listingId)) || fail(404, 'Publicación no encontrada');
       if (l.seller_id === userId) fail(400, 'No puedes comprar tu propia publicación');
+      assertCanBuy(userId);
+      assertNotBanned(l.seller_id, userId);
+      assertSellerReady(l.seller_id, { asBuyer: true });
       if (l.status !== 'available' || !l.allow_buy_now) fail(400, 'No está disponible para compra directa');
       const qty = intIn(quantity, 1, 100, 'Cantidad');
       if (qty > l.quantity) fail(400, `Solo quedan ${l.quantity}`);
@@ -825,30 +963,84 @@ function createMarket({
     ).map(orderOut);
   }
 
+  // ───────────────────────── Pagos (Stripe Checkout) ─────────────────────────
+  const mustPayment = (id) => db.get('SELECT * FROM payments WHERE id = ?', Number(id)) || fail(404, 'Pago no encontrado');
+  const paymentOut = (p) => p && { id: p.id, status: p.status, amount: p.amount, provider: p.provider, createdAt: p.created_at, paidAt: p.paid_at };
+
+  /** Libera los pedidos de un pago que no se completó para que puedan pagarse de nuevo. */
+  function releasePayment(paymentId, status) {
+    db.tx(() => {
+      const r = db.run("UPDATE payments SET status = ? WHERE id = ? AND status IN ('open','processing')", status, paymentId);
+      if (r.changes) db.run("UPDATE orders SET payment_id = NULL WHERE payment_id = ? AND status = 'pending_payment'", paymentId);
+    });
+  }
+
   /**
-   * Pago (simulado) de uno o varios pedidos. El envío se cobra una sola vez por
-   * vendedor y transmisión: si ya pagaste envío en ese show, lo demás va combinado.
+   * Consulta a Stripe el estado real de un pago abierto y lo aplica. Se usa al volver
+   * de Checkout (por si el webhook aún no llega) y antes de reemplazar un pago abierto.
    */
-  function payOrders(userId, { orderIds, fulfillment = 'ship', address } = {}) {
+  async function reconcile(p) {
+    if (!p.session_id || !['open', 'processing'].includes(p.status)) return mustPayment(p.id);
+    const s = await payments.retrieveCheckout(p.session_id);
+    if (s.paymentStatus === 'paid') {
+      completePayment(p.id, { amountTotal: s.amountTotal, currency: s.currency, paymentIntent: s.paymentIntent, chargeId: s.chargeId });
+    } else if (s.status === 'expired') {
+      releasePayment(p.id, 'expired');
+    } else if (s.status === 'complete') {
+      db.run("UPDATE payments SET status = 'processing', payment_intent = COALESCE(?, payment_intent) WHERE id = ? AND status = 'open'", s.paymentIntent, p.id);
+    }
+    return mustPayment(p.id);
+  }
+
+  /**
+   * Inicia el pago de uno o varios pedidos. El envío se cobra una sola vez por
+   * vendedor y transmisión: si ya pagaste envío en ese show, lo demás va combinado.
+   * Con Stripe devuelve { checkoutUrl } para redirigir al comprador.
+   */
+  async function checkout(userId, { orderIds, fulfillment = 'ship', address } = {}) {
     if (!Array.isArray(orderIds) || !orderIds.length || orderIds.length > 100) fail(400, 'Selecciona pedidos a pagar');
     if (!['ship', 'pickup'].includes(fulfillment)) fail(400, 'Método de entrega inválido');
+    const ids = [...new Set(orderIds.map(Number))];
+    if (ids.some((x) => !Number.isInteger(x))) fail(400, 'Pedido inválido');
     const buyer = mustUser(userId);
+    if (buyer.suspended_at) fail(403, 'Tu cuenta está suspendida');
     let addr = null;
     if (fulfillment === 'ship') {
       addr = cleanAddress(address || parseJson(buyer.address));
       if (!buyer.address) db.run('UPDATE users SET address = ? WHERE id = ?', JSON.stringify(addr), userId);
     }
-    const paymentRef = `SIM-${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
-    const paid = db.tx(() => {
+
+    // Si algún pedido tiene un pago abierto anterior, se verifica con Stripe y se cancela.
+    const previous = new Set();
+    for (const id of ids) {
+      const o = mustOrder(id);
+      if (o.buyer_id !== userId) fail(403, 'Ese pedido no es tuyo');
+      if (o.payment_id) previous.add(o.payment_id);
+    }
+    for (const pid of previous) {
+      const p = await reconcile(mustPayment(pid));
+      if (p.status === 'processing') fail(409, 'Tienes un pago en proceso (por ejemplo, OXXO) para estos pedidos. Espera a que se confirme.');
+      if (p.status === 'open') {
+        if (p.session_id) await payments.expireCheckout(p.session_id);
+        releasePayment(p.id, 'expired');
+      }
+    }
+
+    const prep = db.tx(() => {
       const charged = new Set();
-      const rows = [...new Set(orderIds.map(Number))].map((id) => {
+      const rows = ids.map((id) => {
         const o = mustOrder(id);
         if (o.buyer_id !== userId) fail(403, 'Ese pedido no es tuyo');
         if (o.status !== 'pending_payment') fail(400, `El pedido #${o.id} ya fue pagado o cancelado`);
+        if (o.payment_id) fail(409, `El pedido #${o.id} tiene un pago en proceso`);
         return o;
       });
+      const allocations = [];
+      const items = [];
+      const shippingBySeller = new Map();
       for (const o of rows) {
         const seller = userById(o.seller_id);
+        if (seller.suspended_at) fail(403, `@${seller.username} no está disponible; cancela ese pedido`);
         const show = o.show_id ? db.get('SELECT * FROM shows WHERE id = ?', o.show_id) : null;
         let shipping = 0;
         if (fulfillment === 'pickup') {
@@ -865,19 +1057,167 @@ function createMarket({
             charged.add(group);
           }
         }
-        db.run(
-          `UPDATE orders SET status = 'paid', fulfillment = ?, address = ?, shipping_cost = ?, seller_net = ?, payment_ref = ?, paid_at = ?
-           WHERE id = ?`,
-          fulfillment, addr ? JSON.stringify(addr) : null, shipping, o.price * o.quantity - o.commission + shipping, paymentRef, now(), o.id,
-        );
+        allocations.push({ orderId: o.id, shipping });
+        if (o.price > 0) items.push({ name: o.title, description: `Pedido #${o.id} · @${seller.username}`, unitAmount: o.price, quantity: o.quantity });
+        if (shipping) shippingBySeller.set(seller.username, (shippingBySeller.get(seller.username) || 0) + shipping);
       }
-      return rows.map((o) => db.get('SELECT * FROM orders WHERE id = ?', o.id));
+      for (const [username, amount] of shippingBySeller) items.push({ name: `Envío · @${username}`, unitAmount: amount, quantity: 1 });
+      const amount = rows.reduce((t, o) => t + o.price * o.quantity, 0) + allocations.reduce((t, a) => t + a.shipping, 0);
+      const provider = amount === 0 ? 'free' : payments.name;
+      if (amount > 0 && amount < payments.minCharge) {
+        fail(400, `El pago mínimo con tarjeta es ${(payments.minCharge / 100).toFixed(2)} MXN. Junta más pedidos o elige entrega en persona.`);
+      }
+      const paymentId = db.insert(
+        `INSERT INTO payments (buyer_id, provider, amount, fulfillment, address, allocations, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        userId, provider, amount, fulfillment, addr ? JSON.stringify(addr) : null, JSON.stringify(allocations), now(),
+      );
+      db.run(`UPDATE orders SET payment_id = ? WHERE id IN (${ids.map(() => '?').join(',')})`, paymentId, ...ids);
+      return { paymentId, amount, items, provider };
     });
-    const bySeller = new Map();
-    for (const o of paid) bySeller.set(o.seller_id, (bySeller.get(o.seller_id) || 0) + 1);
-    for (const [sid, n] of bySeller) notify(sid, `💳 @${buyer.username} pagó ${n} pedido(s). ¡Prepáralos!`, '#/tienda/ventas');
-    return { paymentRef, orders: paid.map(orderOut), total: paid.reduce((t, o) => t + o.price * o.quantity + o.shipping_cost, 0) };
+
+    if (prep.provider === 'free') {
+      completePayment(prep.paymentId, { amountTotal: 0, currency: 'mxn' });
+      return { paid: true, payment: paymentOut(mustPayment(prep.paymentId)), orders: buyerOrders(userId).filter((o) => ids.includes(o.id)) };
+    }
+    let res;
+    try {
+      res = await payments.createCheckout({ payment: { id: prep.paymentId, amount: prep.amount }, items: prep.items, buyer: { id: userId, username: buyer.username } });
+    } catch (e) {
+      releasePayment(prep.paymentId, 'failed');
+      console.error('Error al crear Checkout:', e && e.message);
+      fail(502, 'No se pudo iniciar el pago. Intenta de nuevo en un momento.');
+    }
+    db.run('UPDATE payments SET session_id = ?, checkout_url = ? WHERE id = ?', res.sessionId, res.url || null, prep.paymentId);
+    if (res.immediate) {
+      completePayment(prep.paymentId, res.immediate);
+      return { paid: true, payment: paymentOut(mustPayment(prep.paymentId)), orders: buyerOrders(userId).filter((o) => ids.includes(o.id)) };
+    }
+    return { paymentId: prep.paymentId, checkoutUrl: res.url, amount: prep.amount };
   }
+
+  /** Marca como pagados los pedidos de un pago confirmado. Idempotente. */
+  function completePayment(paymentId, { amountTotal, currency, paymentIntent, chargeId } = {}) {
+    const res = db.tx(() => {
+      const p = db.get('SELECT * FROM payments WHERE id = ?', paymentId);
+      if (!p || p.status === 'paid' || p.status === 'review') return null;
+      const mismatch = amountTotal != null && (amountTotal !== p.amount || String(currency || 'mxn').toLowerCase() !== p.currency);
+      if (mismatch || !['open', 'processing'].includes(p.status)) {
+        // Cobro que no cuadra o que llegó tarde: no se entregan pedidos; requiere revisión manual (y reembolso).
+        db.run("UPDATE payments SET status = 'review', payment_intent = COALESCE(?, payment_intent) WHERE id = ?", paymentIntent || null, p.id);
+        audit(p.buyer_id, 'payment_review', `pago #${p.id}: esperado ${p.amount}, cobrado ${amountTotal}, estado ${p.status}`);
+        return { review: p };
+      }
+      const ref = paymentIntent || `#${p.id}`;
+      const paid = [];
+      const skipped = [];
+      for (const a of JSON.parse(p.allocations)) {
+        const o = db.get('SELECT * FROM orders WHERE id = ?', a.orderId);
+        if (!o || o.status !== 'pending_payment' || o.payment_id !== p.id) { skipped.push(a.orderId); continue; }
+        db.run(
+          `UPDATE orders SET status = 'paid', fulfillment = ?, address = ?, shipping_cost = ?, seller_net = ?, payment_ref = ?, paid_at = ? WHERE id = ?`,
+          p.fulfillment, p.address, a.shipping, o.price * o.quantity - o.commission + a.shipping, ref, now(), o.id,
+        );
+        paid.push(o);
+      }
+      db.run(
+        "UPDATE payments SET status = 'paid', payment_intent = COALESCE(?, payment_intent), charge_id = COALESCE(?, charge_id), paid_at = ? WHERE id = ?",
+        paymentIntent || null, chargeId || null, now(), p.id,
+      );
+      if (skipped.length) audit(p.buyer_id, 'payment_orders_skipped', `pago #${p.id}: pedidos ${skipped.join(',')}`);
+      return { p, paid };
+    });
+    if (!res) return null;
+    if (res.review) {
+      notifyAdmins(`⚠️ El pago #${res.review.id} requiere revisión manual (monto o estado no coinciden).`);
+      notify(res.review.buyer_id, 'Tu pago está en revisión. Te contactaremos si es necesario.', '#/pedidos');
+      return null;
+    }
+    const buyer = userById(res.p.buyer_id);
+    const bySeller = new Map();
+    for (const o of res.paid) bySeller.set(o.seller_id, (bySeller.get(o.seller_id) || 0) + 1);
+    for (const [sid, n] of bySeller) notify(sid, `💳 @${buyer.username} pagó ${n} pedido(s). ¡Prepáralos!`, '#/tienda/ventas');
+    if (res.p.provider !== 'simulated' && res.p.provider !== 'free') notify(buyer.id, `✅ Pago confirmado: ${res.paid.length} pedido(s).`, '#/pedidos');
+    return paymentOut(mustPayment(res.p.id));
+  }
+
+  /** Al volver de Stripe Checkout: confirma el estado real del pago. */
+  async function syncPayment(userId, paymentId) {
+    const p = mustPayment(paymentId);
+    if (p.buyer_id !== userId) fail(403, 'Ese pago no es tuyo');
+    return paymentOut(await reconcile(p));
+  }
+
+  /** El comprador abandonó Checkout: se expira la sesión y se liberan sus pedidos. */
+  async function cancelPayment(userId, paymentId) {
+    let p = mustPayment(paymentId);
+    if (p.buyer_id !== userId) fail(403, 'Ese pago no es tuyo');
+    p = await reconcile(p);
+    if (p.status === 'open') {
+      if (p.session_id) await payments.expireCheckout(p.session_id);
+      releasePayment(p.id, 'expired');
+    }
+    return paymentOut(mustPayment(p.id));
+  }
+
+  /** Procesa un evento de webhook de Stripe (ya verificado por firma). Idempotente. */
+  async function handleStripeEvent(event) {
+    const fresh = db.run('INSERT OR IGNORE INTO stripe_events (id, type, created_at) VALUES (?, ?, ?)', event.id, event.type, now()).changes;
+    if (!fresh) return { duplicate: true };
+    try {
+      const obj = event.data && event.data.object ? event.data.object : {};
+      const bySession = () => (obj.id ? db.get('SELECT * FROM payments WHERE session_id = ?', obj.id) : null);
+      switch (event.type) {
+        case 'checkout.session.completed':
+        case 'checkout.session.async_payment_succeeded': {
+          const p = bySession();
+          if (!p) break;
+          if (obj.payment_status === 'paid') {
+            completePayment(p.id, { amountTotal: obj.amount_total, currency: obj.currency, paymentIntent: obj.payment_intent });
+          } else {
+            db.run("UPDATE payments SET status = 'processing', payment_intent = COALESCE(?, payment_intent) WHERE id = ? AND status = 'open'", obj.payment_intent || null, p.id);
+            notify(p.buyer_id, '🧾 Tu pago está pendiente. Se confirmará en cuanto lo recibamos (OXXO puede tardar hasta 1 día hábil).', '#/pedidos');
+          }
+          break;
+        }
+        case 'checkout.session.async_payment_failed': {
+          const p = bySession();
+          if (p) { releasePayment(p.id, 'failed'); notify(p.buyer_id, '❌ Tu pago no se completó. Puedes intentarlo de nuevo.', '#/pedidos'); }
+          break;
+        }
+        case 'checkout.session.expired': {
+          const p = bySession();
+          if (p) releasePayment(p.id, 'expired');
+          break;
+        }
+        case 'account.updated':
+          applyAccount(normAccount(obj));
+          break;
+        case 'charge.dispute.created':
+        case 'charge.dispute.closed': {
+          const p = obj.payment_intent ? db.get('SELECT * FROM payments WHERE payment_intent = ?', obj.payment_intent) : null;
+          if (!p) break;
+          const disputed = event.type === 'charge.dispute.created' || obj.status !== 'won';
+          db.run('UPDATE payments SET disputed = ? WHERE id = ?', disputed ? 1 : 0, p.id);
+          audit(p.buyer_id, 'dispute', `pago #${p.id}: ${obj.status} (${obj.reason || ''})`);
+          if (event.type === 'charge.dispute.created') {
+            const sellers = db.all('SELECT DISTINCT seller_id FROM orders WHERE payment_id = ?', p.id);
+            for (const { seller_id: sid } of sellers) notify(sid, `⚠️ El comprador abrió una disputa por el pago #${p.id}. Los depósitos de esos pedidos quedan retenidos.`, '#/tienda/ventas');
+            notifyAdmins(`⚠️ Disputa abierta en el pago #${p.id} (${obj.reason || 'sin motivo'}).`);
+          }
+          break;
+        }
+        default:
+      }
+      return { ok: true };
+    } catch (e) {
+      // Se borra el registro para que Stripe reintente el evento.
+      db.run('DELETE FROM stripe_events WHERE id = ?', event.id);
+      throw e;
+    }
+  }
+
+  /** Compatibilidad: pagar = iniciar checkout. */
+  const payOrders = checkout;
 
   function shipOrder(sellerId, id, { carrier, tracking } = {}) {
     const o = mustOrder(id);
@@ -891,28 +1231,115 @@ function createMarket({
     return orderOut(mustOrder(o.id));
   }
 
-  function deliverOrder(userId, id) {
+  async function deliverOrder(userId, id) {
     const o = mustOrder(id);
     const isBuyer = o.buyer_id === userId;
     const isSeller = o.seller_id === userId;
     if (!isBuyer && !isSeller) fail(403, 'Ese pedido no es tuyo');
     if (isBuyer && o.status !== 'shipped' && !(o.status === 'paid' && o.fulfillment === 'pickup')) fail(400, 'El pedido aún no se envía');
     if (isSeller && !(o.fulfillment === 'pickup' && o.status === 'paid')) fail(400, 'El comprador debe confirmar la recepción');
-    db.run("UPDATE orders SET status = 'delivered', delivered_at = ? WHERE id = ?", now(), o.id);
-    notify(o.seller_id, `✅ Pedido #${o.id} entregado. Saldo liberado.`, '#/tienda/ganancias');
+    const r = db.run("UPDATE orders SET status = 'delivered', delivered_at = ? WHERE id = ? AND status = ?", now(), o.id, o.status);
+    if (!r.changes) fail(409, 'El pedido cambió; recarga la página');
     if (isSeller) notify(o.buyer_id, `✅ Tu pedido "${o.title}" se marcó como entregado.`, '#/pedidos');
+    await releaseFunds(o.id);
     return orderOut(mustOrder(o.id));
   }
 
-  function cancelOrder(userId, id) {
+  /** Intenta depositar al vendedor; si aún no puede recibir, el saldo queda disponible. */
+  async function releaseFunds(orderId) {
+    const o = mustOrder(orderId);
+    try {
+      const t = await transferOrder(orderId);
+      if (t && t.amount > 0) notify(o.seller_id, `💸 Depositamos $${(t.amount / 100).toFixed(2)} del pedido #${o.id} a tu cuenta de Stripe.`, '#/tienda/ganancias');
+      else if (t) notify(o.seller_id, `✅ Pedido #${o.id} entregado.`, '#/tienda/ganancias');
+    } catch (e) {
+      notify(o.seller_id, `✅ Pedido #${o.id} entregado. Saldo disponible: ${e.message}`, '#/tienda/ganancias');
+    }
+  }
+
+  /** Transfiere el neto de un pedido entregado a la cuenta Stripe Connect del vendedor. */
+  async function transferOrder(orderId) {
+    const claim = db.run(
+      "UPDATE orders SET transfer_status = 'processing' WHERE id = ? AND status = 'delivered' AND transfer_status IS NULL", orderId,
+    );
+    if (!claim.changes) return null;
+    try {
+      const o = mustOrder(orderId);
+      const seller = userById(o.seller_id);
+      const p = o.payment_id ? db.get('SELECT * FROM payments WHERE id = ?', o.payment_id) : null;
+      if (p && p.disputed) throw new AppError(409, 'el pago está en disputa');
+      if (o.seller_net <= 0) {
+        db.run("UPDATE orders SET transfer_status = 'done', transfer_id = 'sin_monto' WHERE id = ?", o.id);
+        return { orderId: o.id, amount: 0, transferId: null };
+      }
+      if (!seller.stripe_account_id || !seller.stripe_transfers_active) throw new AppError(409, 'conecta tu cuenta de Stripe para recibir depósitos');
+      let charge = p ? p.charge_id : null;
+      if (p && !charge && p.payment_intent && p.provider === payments.name) {
+        charge = await payments.chargeForIntent(p.payment_intent);
+        if (charge) db.run('UPDATE payments SET charge_id = ? WHERE id = ?', charge, p.id);
+      }
+      const t = await payments.transfer({
+        amount: o.seller_net,
+        destination: seller.stripe_account_id,
+        sourceTransaction: p && p.provider === payments.name ? charge : undefined,
+        transferGroup: p ? `payment_${p.id}` : `order_${o.id}`,
+        idempotencyKey: `transfer-order-${o.id}`,
+        metadata: { order_id: String(o.id), seller_id: String(seller.id) },
+      });
+      db.run("UPDATE orders SET transfer_status = 'done', transfer_id = ? WHERE id = ?", t.id, o.id);
+      audit(seller.id, 'transfer', `pedido #${o.id}: ${o.seller_net} → ${t.id}`);
+      return { orderId: o.id, amount: o.seller_net, transferId: t.id };
+    } catch (e) {
+      db.run("UPDATE orders SET transfer_status = NULL WHERE id = ? AND transfer_status = 'processing'", orderId);
+      throw e instanceof AppError ? e : new AppError(502, 'Stripe no respondió; se reintentará');
+    }
+  }
+
+  async function cancelOrder(userId, id) {
     const o = mustOrder(id);
     const isBuyer = o.buyer_id === userId;
     const isSeller = o.seller_id === userId;
     if (!isBuyer && !isSeller) fail(403, 'Ese pedido no es tuyo');
     if (isBuyer && o.status !== 'pending_payment') fail(400, 'Contacta al vendedor para cancelar un pedido pagado');
     if (isSeller && !['pending_payment', 'paid'].includes(o.status)) fail(400, 'No se puede cancelar un pedido enviado');
+    if (o.status === 'pending_payment' && o.payment_id) {
+      const p = await reconcile(mustPayment(o.payment_id));
+      if (['open', 'processing'].includes(p.status)) fail(409, 'Hay un pago en proceso para este pedido. Espera a que termine o expire.');
+      if (p.status === 'paid') fail(409, 'Este pedido acaba de pagarse; recarga la página');
+    }
+    // Reembolso: artículo + envío (si nadie más del mismo envío combinado sigue activo).
+    let refundAmount = 0;
+    let moveShippingTo = null;
+    let refundId = null;
+    const p = o.status === 'paid' && o.payment_id ? mustPayment(o.payment_id) : null;
+    if (o.status === 'paid') {
+      refundAmount = o.price * o.quantity;
+      if (o.shipping_cost > 0) {
+        const sibling = db.get(
+          `SELECT id FROM orders WHERE payment_id IS ? AND seller_id = ? AND show_id IS ? AND id != ? AND status IN ('paid','shipped','delivered') ORDER BY id LIMIT 1`,
+          o.payment_id, o.seller_id, o.show_id, o.id,
+        );
+        if (sibling) moveShippingTo = sibling.id; else refundAmount += o.shipping_cost;
+      }
+      if (p && p.disputed) fail(409, 'El pago está en disputa; Stripe resolverá el reembolso');
+      if (p && !['free'].includes(p.provider) && refundAmount > 0) {
+        if (!p.payment_intent && p.provider === 'stripe') fail(409, 'El pago aún no tiene referencia de Stripe; intenta en unos minutos');
+        const r = await payments.refund({
+          paymentIntent: p.payment_intent, amount: refundAmount, idempotencyKey: `refund-order-${o.id}`,
+          metadata: { order_id: String(o.id) },
+        });
+        refundId = r.id;
+      }
+    }
     db.tx(() => {
-      db.run("UPDATE orders SET status = 'cancelled', cancelled_at = ? WHERE id = ?", now(), o.id);
+      const r = db.run("UPDATE orders SET status = 'cancelled', cancelled_at = ?, refund_id = ? WHERE id = ? AND status = ?", now(), refundId, o.id, o.status);
+      if (!r.changes) {
+        if (refundId) audit(userId, 'refund_race', `pedido #${o.id} cambió de estado tras reembolso ${refundId}`);
+        fail(409, 'El pedido cambió; recarga la página');
+      }
+      if (moveShippingTo) {
+        db.run('UPDATE orders SET shipping_cost = shipping_cost + ?, seller_net = seller_net + ? WHERE id = ?', o.shipping_cost, o.shipping_cost, moveShippingTo);
+      }
       if (o.listing_id && o.source !== 'giveaway') {
         db.run(
           "UPDATE listings SET quantity = quantity + ?, status = CASE WHEN status = 'sold' THEN 'available' ELSE status END WHERE id = ?",
@@ -920,8 +1347,9 @@ function createMarket({
         );
       }
     });
-    const refund = o.status === 'paid' ? ' Se reembolsó el pago.' : '';
-    notify(isBuyer ? o.seller_id : o.buyer_id, `Pedido #${o.id} "${o.title}" cancelado.${refund}`, isBuyer ? '#/tienda/ventas' : '#/pedidos');
+    if (refundId || o.status === 'paid') audit(userId, 'refund', `pedido #${o.id}: ${refundAmount} (${refundId || 'sin cargo'})`);
+    const refundTxt = o.status === 'paid' ? ` Se reembolsaron $${(refundAmount / 100).toFixed(2)} a tu método de pago.` : '';
+    notify(isBuyer ? o.seller_id : o.buyer_id, `Pedido #${o.id} "${o.title}" cancelado.${isBuyer ? '' : refundTxt}`, isBuyer ? '#/tienda/ventas' : '#/pedidos');
     return orderOut(mustOrder(o.id));
   }
 
@@ -939,48 +1367,237 @@ function createMarket({
     return orderOut(o);
   }
 
-  /** Marca como entregados los envíos con más de N días sin confirmación (libera el saldo). */
+  /** Marca como entregados los envíos con más de N días sin confirmación y deposita al vendedor. */
   function autoRelease() {
-    const stale = db.all("SELECT id, seller_id FROM orders WHERE status = 'shipped' AND shipped_at < ?", now() - autoReleaseMs);
-    for (const o of stale) db.run("UPDATE orders SET status = 'delivered', delivered_at = ? WHERE id = ?", now(), o.id);
+    const stale = db.all("SELECT id FROM orders WHERE status = 'shipped' AND shipped_at < ?", now() - autoReleaseMs);
+    for (const o of stale) {
+      db.run("UPDATE orders SET status = 'delivered', delivered_at = ? WHERE id = ? AND status = 'shipped'", now(), o.id);
+      releaseFunds(o.id).catch(() => {});
+    }
     return stale.length;
   }
 
-  // ───────────────────────── Vendedor: tablero y ganancias ─────────────────────────
+  /** Cancela pedidos sin pagar vencidos, repone el inventario y suma una falta al comprador. */
+  function cancelUnpaid() {
+    const rows = db.all(
+      `SELECT o.* FROM orders o LEFT JOIN payments p ON p.id = o.payment_id
+       WHERE o.status = 'pending_payment' AND o.created_at < ? AND (p.id IS NULL OR p.status NOT IN ('open','processing'))`,
+      now() - unpaidCancelMs,
+    );
+    const struck = new Set();
+    for (const o of rows) {
+      db.tx(() => {
+        db.run("UPDATE orders SET status = 'cancelled', cancelled_at = ? WHERE id = ? AND status = 'pending_payment'", now(), o.id);
+        if (o.listing_id && o.source !== 'giveaway') {
+          db.run("UPDATE listings SET quantity = quantity + ?, status = CASE WHEN status = 'sold' THEN 'available' ELSE status END WHERE id = ?", o.quantity, o.listing_id);
+        }
+        if (!struck.has(o.buyer_id)) { db.run('UPDATE users SET strikes = strikes + 1 WHERE id = ?', o.buyer_id); struck.add(o.buyer_id); }
+      });
+      notify(o.seller_id, `Pedido #${o.id} cancelado por falta de pago. El artículo regresó a tu inventario.`, '#/tienda/listados');
+      notify(o.buyer_id, `Tu pedido #${o.id} "${o.title}" se canceló por falta de pago. Esto cuenta como una falta.`, '#/pedidos');
+    }
+    for (const uid of struck) audit(uid, 'strike', 'pedido sin pagar cancelado');
+    return rows.length;
+  }
+
+  // ───────────────────────── Vendedor: ganancias y Stripe Connect ─────────────────────────
   function earnings(sellerId) {
-    const sum = (sql, ...p) => db.get(sql, sellerId, ...p).n || 0;
-    const pending = sum("SELECT SUM(seller_net) n FROM orders WHERE seller_id = ? AND status IN ('paid','shipped')");
-    const released = sum("SELECT SUM(seller_net) n FROM orders WHERE seller_id = ? AND status = 'delivered'");
-    const withdrawn = sum('SELECT SUM(amount) n FROM withdrawals WHERE seller_id = ?');
-    const gross = sum("SELECT SUM(price * quantity) n FROM orders WHERE seller_id = ? AND status IN ('paid','shipped','delivered')");
-    const commission = sum("SELECT SUM(commission) n FROM orders WHERE seller_id = ? AND status IN ('paid','shipped','delivered')");
+    const sum = (sql) => db.get(sql, sellerId).n || 0;
+    const live = "('paid','shipped','delivered')";
+    const u = mustUser(sellerId);
     return {
       commissionRate,
-      gross,
-      commission,
-      pending,
-      available: released - withdrawn,
-      withdrawn,
-      withdrawals: db.all('SELECT id, amount, account, status, created_at createdAt FROM withdrawals WHERE seller_id = ? ORDER BY id DESC LIMIT 50', sellerId)
-        .map((w) => ({ ...w, account: `•••• ${String(w.account).slice(-4)}` })),
+      provider: payments.name,
+      stripe: stripeStatus(u),
+      gross: sum(`SELECT SUM(price * quantity) n FROM orders WHERE seller_id = ? AND status IN ${live}`),
+      commission: sum(`SELECT SUM(commission) n FROM orders WHERE seller_id = ? AND status IN ${live}`),
+      pending: sum("SELECT SUM(seller_net) n FROM orders WHERE seller_id = ? AND status IN ('paid','shipped')"),
+      available: sum("SELECT SUM(seller_net) n FROM orders WHERE seller_id = ? AND status = 'delivered' AND transfer_status IS NOT 'done'"),
+      withdrawn: sum("SELECT SUM(seller_net) n FROM orders WHERE seller_id = ? AND status = 'delivered' AND transfer_status = 'done'"),
+      withdrawals: db.all('SELECT id, amount, status, orders_count ordersCount, created_at createdAt FROM withdrawals WHERE seller_id = ? ORDER BY id DESC LIMIT 50', sellerId)
+        .map((w) => ({ ...w })),
     };
   }
 
-  function withdraw(sellerId, { amount, account } = {}) {
-    const value = cents(amount, 'Monto', { min: 100 });
-    account = str(account, 34, 'Cuenta CLABE', { min: 10 });
-    if (!/^[0-9 ]+$/.test(account)) fail(400, 'Cuenta CLABE: solo números');
-    return db.tx(() => {
-      const { available } = earnings(sellerId);
-      if (value > available) fail(400, 'Saldo insuficiente');
-      db.insert('INSERT INTO withdrawals (seller_id, amount, account, created_at) VALUES (?, ?, ?, ?)', sellerId, value, account.replace(/\s/g, ''), now());
-      return earnings(sellerId);
+  /** Transfiere a Stripe todo el saldo liberado que aún no se haya depositado. */
+  async function payout(sellerId) {
+    let seller = mustUser(sellerId);
+    if (seller.suspended_at) fail(403, 'Tu cuenta está suspendida');
+    if (!seller.stripe_account_id) fail(409, 'Conecta tu cuenta de Stripe primero');
+    if (!seller.stripe_transfers_active) {
+      applyAccount(await payments.retrieveAccount(seller.stripe_account_id));
+      seller = mustUser(sellerId);
+      if (!seller.stripe_transfers_active) fail(409, 'Stripe aún está verificando tu cuenta. Revisa tu panel de Stripe.');
+    }
+    const pendingIds = db.all("SELECT id FROM orders WHERE seller_id = ? AND status = 'delivered' AND transfer_status IS NULL", sellerId);
+    if (!pendingIds.length) fail(400, 'No tienes saldo disponible para transferir');
+    let total = 0;
+    const ids = [];
+    const errors = [];
+    for (const { id } of pendingIds) {
+      try {
+        const t = await transferOrder(id);
+        if (t) { total += t.amount; if (t.transferId) ids.push(t.transferId); }
+      } catch (e) { errors.push(`#${id}: ${e.message}`); }
+    }
+    if (ids.length) {
+      db.insert(
+        "INSERT INTO withdrawals (seller_id, amount, account, status, reference, orders_count, created_at) VALUES (?, ?, ?, 'paid', ?, ?, ?)",
+        sellerId, total, seller.stripe_account_id, ids.join(',').slice(0, 1000), ids.length, now(),
+      );
+    }
+    return { transferred: total, count: ids.length, errors, earnings: earnings(sellerId) };
+  }
+  const withdraw = (sellerId) => payout(sellerId);
+
+  function applyAccount(a) {
+    const u = db.get('SELECT * FROM users WHERE stripe_account_id = ?', a.id);
+    if (!u) return;
+    db.run(
+      'UPDATE users SET stripe_details_submitted = ?, stripe_payouts_enabled = ?, stripe_transfers_active = ? WHERE id = ?',
+      a.detailsSubmitted ? 1 : 0, a.payoutsEnabled ? 1 : 0, a.transfersActive ? 1 : 0, u.id,
+    );
+    if (!u.stripe_transfers_active && a.transfersActive) {
+      audit(u.id, 'stripe_ready', a.id);
+      notify(u.id, '✅ Tu cuenta de Stripe está lista: ya puedes vender en vivo y recibir depósitos.', '#/tienda/ganancias');
+      const owed = db.get("SELECT COUNT(*) n FROM orders WHERE seller_id = ? AND status = 'delivered' AND transfer_status IS NULL", u.id).n;
+      if (owed) payout(u.id).catch(() => {});
+    }
+  }
+
+  /** Crea (si hace falta) la cuenta Stripe Connect Express del vendedor y devuelve el enlace de alta. */
+  async function connectOnboarding(sellerId, meta = {}) {
+    const u = mustUser(sellerId);
+    if (u.suspended_at) fail(403, 'Tu cuenta está suspendida');
+    let acct = u.stripe_account_id;
+    if (!acct) {
+      acct = (await payments.createAccount({ sellerId, username: u.username })).id;
+      db.run('UPDATE users SET stripe_account_id = ? WHERE id = ? AND stripe_account_id IS NULL', acct, sellerId);
+      acct = mustUser(sellerId).stripe_account_id;
+      audit(sellerId, 'stripe_account_created', acct, meta.ip);
+    }
+    const url = await payments.accountLink(acct);
+    if (payments.name === 'simulated') applyAccount(await payments.retrieveAccount(acct));
+    return { url };
+  }
+
+  async function connectStatus(sellerId) {
+    const u = mustUser(sellerId);
+    if (u.stripe_account_id) applyAccount(await payments.retrieveAccount(u.stripe_account_id));
+    return stripeStatus(mustUser(sellerId));
+  }
+
+  async function connectDashboard(sellerId) {
+    const u = mustUser(sellerId);
+    if (!u.stripe_account_id) fail(409, 'Conecta tu cuenta de Stripe primero');
+    const url = await payments.loginLink(u.stripe_account_id);
+    if (!url) fail(400, 'El panel de Stripe no está disponible en modo de prueba');
+    return { url };
+  }
+
+  // ───────────────────────── Moderación y administración ─────────────────────────
+  function banUser(sellerId, userId, on = true) {
+    userId = Number(userId);
+    if (userId === sellerId) fail(400, 'No puedes bloquearte a ti mismo');
+    const target = mustUser(userId);
+    if (on) db.run('INSERT OR IGNORE INTO show_bans (seller_id, user_id, created_at) VALUES (?, ?, ?)', sellerId, userId, now());
+    else db.run('DELETE FROM show_bans WHERE seller_id = ? AND user_id = ?', sellerId, userId);
+    audit(sellerId, on ? 'ban' : 'unban', `@${target.username}`);
+    return { banned: !!on, user: publicUser(target) };
+  }
+
+  function listBans(sellerId) {
+    return db.all('SELECT u.* FROM show_bans b JOIN users u ON u.id = b.user_id WHERE b.seller_id = ? ORDER BY b.created_at DESC', sellerId).map(publicUser);
+  }
+
+  function report(userId, { targetType, targetId, reason } = {}) {
+    if (!REPORT_TARGETS.includes(targetType)) fail(400, 'Tipo de reporte inválido');
+    const id = Number(targetId);
+    const table = { user: 'users', show: 'shows', listing: 'listings' }[targetType];
+    if (!db.get(`SELECT 1 FROM ${table} WHERE id = ?`, id)) fail(404, 'No encontrado');
+    reason = str(reason, 500, 'Motivo', { min: 3 });
+    const recent = db.get('SELECT COUNT(*) n FROM reports WHERE reporter_id = ? AND created_at > ?', userId, now() - DAY).n;
+    if (recent >= 20) fail(429, 'Has enviado demasiados reportes hoy');
+    const rid = db.insert('INSERT INTO reports (reporter_id, target_type, target_id, reason, created_at) VALUES (?, ?, ?, ?, ?)', userId, targetType, id, reason, now());
+    notifyAdmins(`🚩 Nuevo reporte #${rid} (${targetType})`);
+    return { id: rid };
+  }
+
+  function assertAdmin(userId) {
+    const u = mustUser(userId);
+    if (u.role !== 'admin') fail(403, 'Solo administradores');
+    return u;
+  }
+
+  function adminOverview(adminId) {
+    assertAdmin(adminId);
+    const n = (sql, ...p) => db.get(sql, ...p).n || 0;
+    return {
+      users: n('SELECT COUNT(*) n FROM users'),
+      suspended: n('SELECT COUNT(*) n FROM users WHERE suspended_at IS NOT NULL'),
+      liveShows: n("SELECT COUNT(*) n FROM shows WHERE status = 'live'"),
+      gmv: n("SELECT SUM(price * quantity) n FROM orders WHERE status IN ('paid','shipped','delivered')"),
+      commission: n("SELECT SUM(commission) n FROM orders WHERE status IN ('paid','shipped','delivered')"),
+      ordersByStatus: Object.fromEntries(db.all('SELECT status, COUNT(*) n FROM orders GROUP BY status').map((r) => [r.status, r.n])),
+      openReports: n("SELECT COUNT(*) n FROM reports WHERE status = 'open'"),
+      paymentsInReview: db.all("SELECT id, buyer_id buyerId, amount, payment_intent paymentIntent, created_at createdAt FROM payments WHERE status = 'review' ORDER BY id DESC LIMIT 50").map((r) => ({ ...r })),
+      disputed: db.all('SELECT id, buyer_id buyerId, amount, payment_intent paymentIntent FROM payments WHERE disputed = 1 ORDER BY id DESC LIMIT 50').map((r) => ({ ...r })),
+      provider: payments.name,
+    };
+  }
+
+  function adminReports(adminId) {
+    assertAdmin(adminId);
+    return db.all(
+      `SELECT r.*, u.username reporter FROM reports r JOIN users u ON u.id = r.reporter_id
+       ORDER BY r.status = 'open' DESC, r.id DESC LIMIT 200`,
+    ).map((r) => {
+      let target = null;
+      if (r.target_type === 'user') { const t = userById(r.target_id); target = t && { id: t.id, label: `@${t.username}`, link: `#/u/${t.username}`, userId: t.id, suspended: !!t.suspended_at }; }
+      if (r.target_type === 'show') { const t = db.get('SELECT * FROM shows WHERE id = ?', r.target_id); const su = t && userById(t.seller_id); target = t && { id: t.id, label: t.title, link: `#/show/${t.id}`, userId: t.seller_id, suspended: !!(su && su.suspended_at) }; }
+      if (r.target_type === 'listing') { const t = db.get('SELECT * FROM listings WHERE id = ?', r.target_id); const su = t && userById(t.seller_id); target = t && { id: t.id, label: t.title, link: `#/p/${t.id}`, userId: t.seller_id, suspended: !!(su && su.suspended_at) }; }
+      return { id: r.id, type: r.target_type, reason: r.reason, status: r.status, reporter: r.reporter, createdAt: r.created_at, target };
     });
   }
 
+  function resolveReport(adminId, reportId) {
+    assertAdmin(adminId);
+    db.run("UPDATE reports SET status = 'resolved', resolved_at = ? WHERE id = ?", now(), Number(reportId));
+    audit(adminId, 'report_resolved', `#${reportId}`);
+    return { ok: true };
+  }
+
+  function suspendUser(adminId, userId, on = true) {
+    const admin = assertAdmin(adminId);
+    const u = mustUser(Number(userId));
+    if (u.id === admin.id) fail(400, 'No puedes suspenderte a ti mismo');
+    if (u.role === 'admin' && on) fail(400, 'No puedes suspender a otro administrador');
+    db.run('UPDATE users SET suspended_at = ? WHERE id = ?', on ? now() : null, u.id);
+    if (on) {
+      db.run('DELETE FROM sessions WHERE user_id = ?', u.id);
+      for (const s of db.all("SELECT id FROM shows WHERE seller_id = ? AND status = 'live'", u.id)) endShow(u.id, s.id);
+      hub.toUser(u.id, { type: 'suspended' });
+    }
+    audit(adminId, on ? 'suspend' : 'unsuspend', `@${u.username}`);
+    return { suspended: !!on };
+  }
+
+  function adminAudit(adminId, limit = 100) {
+    assertAdmin(adminId);
+    return db.all(
+      'SELECT a.id, a.action, a.detail, a.ip, a.created_at createdAt, u.username FROM audit_log a LEFT JOIN users u ON u.id = a.user_id ORDER BY a.id DESC LIMIT ?',
+      Math.min(500, Number(limit) || 100),
+    ).map((r) => ({ ...r }));
+  }
+
   function dashboard(sellerId) {
+    const u = mustUser(sellerId);
     return {
-      user: publicUser(mustUser(sellerId)),
+      user: publicUser(u),
+      stripe: stripeStatus(u),
+      canSell: canSell(u),
+      requireSellerPayouts,
+      provider: payments.name,
       stats: sellerStats(sellerId),
       toShip: db.get("SELECT COUNT(*) n FROM orders WHERE seller_id = ? AND status = 'paid'", sellerId).n,
       awaitingPayment: db.get("SELECT COUNT(*) n FROM orders WHERE seller_id = ? AND status = 'pending_payment'", sellerId).n,
@@ -1054,7 +1671,10 @@ function createMarket({
   }
 
   function config() {
-    return { commissionRate, categories: CATEGORIES, conditions: CONDITIONS, currency: 'MXN', antiSnipeSeconds: antiSnipeMs / 1000 };
+    return {
+      commissionRate, categories: CATEGORIES, conditions: CONDITIONS, currency: 'MXN', antiSnipeSeconds: antiSnipeMs / 1000,
+      payments: payments.name, minCharge: payments.minCharge, requireSellerPayouts, unpaidGraceHours: unpaidGraceMs / HOUR,
+    };
   }
 
   function stop() {
@@ -1068,8 +1688,11 @@ function createMarket({
     startAuction, bid, finishAuction, resumeAuctions,
     createGiveaway, enterGiveaway, drawGiveaway,
     createListing, updateListing, archiveListing, getListing, listListings, buyNow,
-    buyerOrders, sellerOrders, payOrders, shipOrder, deliverOrder, cancelOrder, reviewOrder, autoRelease,
-    earnings, withdraw, dashboard,
+    buyerOrders, sellerOrders, payOrders, checkout, completePayment, syncPayment, cancelPayment, handleStripeEvent,
+    shipOrder, deliverOrder, cancelOrder, reviewOrder, autoRelease, cancelUnpaid,
+    earnings, withdraw, payout, transferOrder, dashboard, connectOnboarding, connectStatus, connectDashboard,
+    changePassword, logoutOthers, listSessions, audit,
+    banUser, listBans, report, adminOverview, adminReports, resolveReport, suspendUser, adminAudit,
     listNotifications, readNotifications, conversations, thread, sendMessage, search, stop,
     showSeller: (id) => { const s = db.get('SELECT seller_id FROM shows WHERE id = ?', Number(id)); return s ? s.seller_id : null; },
   };

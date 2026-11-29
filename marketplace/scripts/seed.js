@@ -42,7 +42,7 @@ if (db.get('SELECT COUNT(*) n FROM users').n > 0) {
   process.exit(0);
 }
 const market = createMarket({ db, hub: nullHub(), commissionRate: Number(process.env.COMMISSION_RATE || 0.05) });
-const PASS = 'demo1234';
+const PASS = 'coleccion-2026';
 const mk = (username, displayName, bio, extra = {}) => {
   const { user } = market.register({ username, password: PASS, displayName });
   market.updateMe(user.id, { bio, ...extra });
@@ -135,11 +135,16 @@ const sleepless = () => new Promise((r) => setTimeout(r, 620));
   market.createGiveaway(sellers.fut.id, live[1].id, { title: 'Sobre Prizm WC' });
   for (const b of buyers.slice(1)) market.enterGiveaway(b.id, g1.id);
 
+  // Los vendedores de demo completan su alta (simulada) en Stripe Connect.
+  for (const s of Object.values(sellers)) await market.connectOnboarding(s.id);
+  const mod = mk('moderador', 'Moderación', 'Cuenta de administración de demo');
+  db.run("UPDATE users SET role = 'admin' WHERE id = ?", mod.id);
+
   // Historial: una venta entregada con reseña para que los perfiles tengan reputación
   const o = market.buyNow(buyers[1].id, inv.cartas[0].id, { quantity: 2 });
-  market.payOrders(buyers[1].id, { orderIds: [o.id], fulfillment: 'ship', address: { name: 'Lucía', street: 'Av. Juárez 100', city: 'Guadalajara', state: 'Jalisco', zip: '44100', phone: '3312345678' } });
+  await market.checkout(buyers[1].id, { orderIds: [o.id], fulfillment: 'ship', address: { name: 'Lucía', street: 'Av. Juárez 100', city: 'Guadalajara', state: 'Jalisco', zip: '44100', phone: '3312345678' } });
   market.shipOrder(sellers.cartas.id, o.id, { carrier: 'Estafeta', tracking: 'EST123456789' });
-  market.deliverOrder(buyers[1].id, o.id);
+  await market.deliverOrder(buyers[1].id, o.id);
   market.reviewOrder(buyers[1].id, o.id, { rating: 5, comment: 'Llegó rapidísimo y bien protegido.' });
 
   market.stop();
@@ -147,4 +152,5 @@ const sleepless = () => new Promise((r) => setTimeout(r, 620));
   console.log('Datos de demo listos.');
   console.log(`  Comprador: demo / ${PASS}`);
   console.log(`  Vendedor:  cartas_del_norte / ${PASS}  (tiene una transmisión en vivo)`);
+  console.log(`  Admin:     moderador / ${PASS}`);
 })();
