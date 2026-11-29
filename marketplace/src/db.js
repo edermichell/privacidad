@@ -316,6 +316,31 @@ const MIGRATIONS = [
   );
   CREATE INDEX ticket_messages_ticket ON ticket_messages(ticket_id, id);
   `,
+  `
+  -- Galería de fotos, portada de tienda, referidos, favoritos y ofertas relámpago
+  ALTER TABLE listings ADD COLUMN images TEXT;            -- JSON con hasta 6 rutas de imagen
+  ALTER TABLE users ADD COLUMN banner TEXT;
+  ALTER TABLE users ADD COLUMN referred_by INTEGER REFERENCES users(id);
+  CREATE TABLE favorites (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    listing_id INTEGER NOT NULL REFERENCES listings(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, listing_id)
+  );
+  CREATE TABLE flash_sales (
+    id INTEGER PRIMARY KEY,
+    show_id INTEGER NOT NULL REFERENCES shows(id) ON DELETE CASCADE,
+    listing_id INTEGER NOT NULL REFERENCES listings(id),
+    seller_id INTEGER NOT NULL REFERENCES users(id),
+    price INTEGER NOT NULL,
+    quantity INTEGER NOT NULL,
+    sold INTEGER NOT NULL DEFAULT 0,
+    ends_at INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',   -- active | ended
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX flash_show ON flash_sales(show_id, status);
+  `,
 ];
 
 function migrate(raw) {

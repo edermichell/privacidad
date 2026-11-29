@@ -184,7 +184,18 @@ function createApp({
     status: query.get('status') || undefined,
   }), pub);
   route('POST', '/api/listings', ({ user, body }) => market.createListing(user.id, body));
-  route('GET', '/api/listings/:id', ({ params }) => market.getListing(params.id), pub);
+  route('GET', '/api/listings/:id', ({ params, user }) => market.getListing(params.id, user && user.id), pub);
+  route('POST', '/api/listings/:id/favorite', ({ user, params, body }) => market.setFavorite(user.id, params.id, body.on !== false));
+  route('GET', '/api/favorites', ({ user }) => market.listFavorites(user.id));
+  route('POST', '/api/shows/:id/react', ({ user, params, body }) => market.react(user.id, params.id, body.emoji));
+  route('POST', '/api/shows/:id/flash', ({ user, params, body }) => market.startFlash(user.id, params.id, body));
+  route('POST', '/api/flash/:id/buy', ({ user, params }) => market.buyFlash(user.id, params.id), { rate: 'bid' });
+  route('POST', '/api/flash/:id/end', ({ user, params }) => {
+    const f = db.get('SELECT seller_id FROM flash_sales WHERE id = ?', Number(params.id));
+    if (!f || f.seller_id !== user.id) throw new AppError(403, 'No autorizado');
+    market.endFlash(Number(params.id));
+    return { ok: true };
+  });
   route('PATCH', '/api/listings/:id', ({ user, params, body }) => market.updateListing(user.id, params.id, body));
   route('DELETE', '/api/listings/:id', ({ user, params }) => market.archiveListing(user.id, params.id));
   route('POST', '/api/listings/:id/buy', ({ user, params, body }) => market.buyNow(user.id, params.id, body), { rate: 'bid' });

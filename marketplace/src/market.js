@@ -18,6 +18,7 @@ const DAY = 24 * 60 * 60 * 1000;
 const HOUR = 60 * 60 * 1000;
 const SESSION_TTL = 30 * DAY;
 const REPORT_TARGETS = ['user', 'show', 'listing'];
+const REACTIONS = ['❤️', '🔥', '😮', '👏', '💰', '😂'];
 const SHIP_BY_MS = 5 * DAY; //             plazo para enviar un pedido pagado
 const NEW_SELLER_HOLD_MS = 72 * HOUR; //   retención extra para vendedores nuevos
 const NEW_SELLER_SALES = 3; //             ventas depositadas para dejar de ser "nuevo"
@@ -83,7 +84,8 @@ function createMarket({
   unpaidGraceMs = 48 * HOUR, //       tras este plazo, un pedido sin pagar bloquea nuevas pujas/compras
   unpaidCancelMs = 72 * HOUR, //      y tras este, se cancela automáticamente con una falta (strike)
   maxStrikes = 3,
-  newSellerHoldMs = NEW_SELLER_HOLD_MS, // retención para vendedores con menos de 3 ventas depositadas
+  newSellerHoldMs = NEW_SELLER_HOLD_MS,
+  referralZeroFee = true, //               0 % de comisión con compradores referidos por el vendedor // retención para vendedores con menos de 3 ventas depositadas
 }) {
   const timers = new Map();
   const chatRate = new Map();
@@ -108,6 +110,7 @@ function createMarket({
     category: l.category,
     condition: l.condition,
     image: l.image,
+    images: (() => { try { const a = JSON.parse(l.images || 'null'); if (Array.isArray(a) && a.length) return a; } catch { /* sin galería */ } return l.image ? [l.image] : []; })(),
     price: l.price,
     startBid: l.start_bid,
     allowBuyNow: !!l.allow_buy_now,
@@ -270,7 +273,7 @@ function createMarket({
     return password;
   }
 
-  function register({ username, password, displayName }, meta = {}) {
+  function register({ username, password, displayName, ref }, meta = {}) {
     username = str(username, 24, 'Usuario', { min: 3 });
     if (!/^[a-zA-Z0-9_.]+$/.test(username)) fail(400, 'Usuario: solo letras, números, punto y guion bajo');
     password = checkPassword(password, username);
@@ -278,8 +281,9 @@ function createMarket({
     if (db.get('SELECT 1 FROM users WHERE username = ?', username)) fail(409, 'Ese usuario ya existe');
     const color = AVATAR_COLORS[randomInt(AVATAR_COLORS.length)];
     const id = db.insert(
-      'INSERT INTO users (username, display_name, password_hash, avatar_color, created_at) VALUES (?, ?, ?, ?, ?)',
+      'INSERT INTO users (username, display_name, password_hash, avatar_color, created_at, referred_by) VALUES (?, ?, ?, ?, ?, ?)',
       username, displayName, hashPassword(password), color, now(),
+      ref ? ((db.get('SELECT id FROM users WHERE username = ? AND deleted_at IS NULL', String(ref).slice(0, 40)) || {}).id || null) : null,
     );
     audit(id, 'register', '', meta.ip);
     return { user: publicUser(userById(id)), token: createSession(id, meta) };
@@ -590,13 +594,14 @@ function createMarket({
     const displayName = patch.displayName !== undefined ? str(patch.displayName, 40, 'Nombre') : u.display_name;
     const bio = patch.bio !== undefined ? str(patch.bio, 300, 'Bio', { required: false }) : u.bio;
     const avatar = patch.avatar !== undefined ? imagePath(patch.avatar, 'Avatar') : u.avatar;
+    const banner = patch.banner !== undefined ? imagePath(patch.banner, 'Portada') : u.banner;
     const shipping = patch.shippingCost !== undefined ? cents(patch.shippingCost, 'Envío') : u.shipping_cost;
     const pickup = patch.pickupLocation !== undefined
       ? str(patch.pickupLocation, 120, 'Punto de entrega', { required: false }) : u.pickup_location;
     const address = patch.address !== undefined ? (patch.address ? JSON.stringify(cleanAddress(patch.address)) : null) : u.address;
     db.run(
-      'UPDATE users SET display_name = ?, bio = ?, avatar = ?, shipping_cost = ?, pickup_location = ?, address = ? WHERE id = ?',
-      displayName, bio, avatar, shipping, pickup, address, userId,
+      'UPDATE users SET display_name = ?, bio = ?, avatar = ?, banner = ?, shipping_cost = ?, pickup_location = ?, address = ? WHERE id = ?',
+      displayName, bio, avatar, banner, shipping, pickup, address, userId,
     );
     return me(userId);
   }
@@ -630,6 +635,7 @@ function createMarket({
     if (!u) fail(404, 'Usuario no encontrado');
     return {
       user: publicUser(u),
+      banner: u.banner || null,
       stats: sellerStats(u.id),
       pickupLocation: u.pickup_location,
       isFollowing: viewerId ? !!db.get('SELECT 1 FROM follows WHERE follower_id = ? AND seller_id = ?', viewerId, u.id) : false,
@@ -761,6 +767,8 @@ function createMarket({
       reminded: viewerId ? !!db.get('SELECT 1 FROM show_reminders WHERE show_id = ? AND user_id = ?', s.id, viewerId) : false,
       isOwner,
       auction: auctionOut(lastAuction),
+      flash: flashOut(db.get("SELECT * FROM flash_sales WHERE show_id = ? AND status = 'active' ORDER BY id DESC LIMIT 1", s.id)),
+      reactions: REACTIONS,
       giveaways: db.all("SELECT * FROM giveaways WHERE show_id = ? AND status = 'open' ORDER BY id", s.id).map((g) => giveawayOut(g, viewerId)),
       chat,
       // Artículos del vendedor: compra directa para espectadores, inventario completo para el dueño.
@@ -805,6 +813,7 @@ function createMarket({
       const running = db.get("SELECT id FROM auctions WHERE show_id = ? AND status = 'running'", s.id);
       if (running) finishAuction(running.id, { force: true });
       db.run("UPDATE giveaways SET status = 'cancelled' WHERE show_id = ? AND status = 'open'", s.id);
+      db.run("UPDATE flash_sales SET status = 'ended' WHERE show_id = ? AND status = 'active'", s.id);
       db.run("UPDATE shows SET status = 'ended', ended_at = ? WHERE id = ?", now(), s.id);
     });
     systemChat(s.id, 'La transmisión terminó. ¡Gracias por acompañarnos!');
@@ -942,7 +951,96 @@ function createMarket({
     return payload;
   }
 
+  // ───────────────────────── Reacciones en vivo ─────────────────────────
+  const reactRate = new Map();
+  function react(userId, showId, emoji) {
+    const s = mustShow(showId);
+    if (s.status !== 'live') fail(400, 'La transmisión no está en vivo');
+    if (!REACTIONS.includes(emoji)) fail(400, 'Reacción inválida');
+    const r = reactRate.get(userId) || { n: 0, t: 0 };
+    if (now() - r.t > 1000) { r.n = 0; r.t = now(); }
+    if (++r.n > 6) fail(429, 'Más despacio 🙂');
+    reactRate.set(userId, r);
+    hub.toShow(s.id, { type: 'reaction', emoji });
+    return { ok: true };
+  }
+
+  // ───────────────────────── Ofertas relámpago ─────────────────────────
+  const flashTimers = new Map();
+  function flashOut(f) {
+    if (!f) return null;
+    const l = db.get('SELECT * FROM listings WHERE id = ?', f.listing_id);
+    return {
+      id: f.id, showId: f.show_id, listingId: f.listing_id, title: l ? l.title : '', image: l ? l.image : null,
+      price: f.price, originalPrice: l ? l.price : f.price, quantity: f.quantity, sold: f.sold, left: f.quantity - f.sold,
+      endsAt: f.ends_at, status: f.status, serverNow: now(),
+    };
+  }
+  function scheduleFlash(f) {
+    clearTimeout(flashTimers.get(f.id));
+    const t = setTimeout(() => endFlash(f.id), Math.max(0, f.ends_at - now()) + 30);
+    if (t.unref) t.unref();
+    flashTimers.set(f.id, t);
+  }
+  function endFlash(id) {
+    const r = db.run("UPDATE flash_sales SET status = 'ended' WHERE id = ? AND status = 'active'", id);
+    clearTimeout(flashTimers.get(id));
+    flashTimers.delete(id);
+    if (r.changes) {
+      const f = db.get('SELECT * FROM flash_sales WHERE id = ?', id);
+      hub.toShow(f.show_id, { type: 'flash', flash: flashOut(f) });
+    }
+  }
+  function startFlash(sellerId, showId, { listingId, price, duration = 60, quantity = 1 } = {}) {
+    const s = ownShow(sellerId, showId);
+    if (s.status !== 'live') fail(400, 'Inicia la transmisión antes de lanzar una oferta');
+    assertSellerReady(sellerId);
+    const f = db.tx(() => {
+      if (db.get("SELECT 1 FROM flash_sales WHERE show_id = ? AND status = 'active'", s.id)) fail(409, 'Ya hay una oferta relámpago activa');
+      const l = db.get('SELECT * FROM listings WHERE id = ?', Number(listingId));
+      if (!l || l.seller_id !== sellerId || l.status !== 'available') fail(400, 'Publicación no disponible');
+      const qty = intIn(quantity, 1, 1000, 'Unidades');
+      if (qty > l.quantity) fail(400, `Solo tienes ${l.quantity} en inventario`);
+      const p = cents(price, 'Precio de oferta', { min: 100 });
+      const dur = intIn(duration, 10, 600, 'Duración (segundos)');
+      const id = db.insert(
+        'INSERT INTO flash_sales (show_id, listing_id, seller_id, price, quantity, ends_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        s.id, l.id, sellerId, p, qty, now() + dur * 1000, now(),
+      );
+      return db.get('SELECT * FROM flash_sales WHERE id = ?', id);
+    });
+    scheduleFlash(f);
+    const out = flashOut(f);
+    hub.toShow(s.id, { type: 'flash', flash: out });
+    systemChat(s.id, `⚡ ¡Oferta relámpago! ${out.title} a $${(out.price / 100).toFixed(2)} · ${out.quantity} disponibles`);
+    return out;
+  }
+  function buyFlash(userId, flashId) {
+    const res = db.tx(() => {
+      const f = db.get('SELECT * FROM flash_sales WHERE id = ?', Number(flashId)) || fail(404, 'Oferta no encontrada');
+      if (f.status !== 'active' || now() >= f.ends_at) fail(400, 'La oferta ya terminó');
+      if (f.sold >= f.quantity) fail(400, 'Se agotó la oferta');
+      if (f.seller_id === userId) fail(400, 'No puedes comprar tu propia oferta');
+      assertCanBuy(userId);
+      assertNotBanned(f.seller_id, userId);
+      const l = db.get('SELECT * FROM listings WHERE id = ?', f.listing_id);
+      if (!l || l.quantity < 1) fail(400, 'Se agotó la oferta');
+      const left = l.quantity - 1;
+      db.run('UPDATE listings SET quantity = ?, status = ? WHERE id = ?', left, left > 0 ? l.status : 'sold', l.id);
+      db.run('UPDATE flash_sales SET sold = sold + 1 WHERE id = ?', f.id);
+      const oid = createOrder({ buyerId: userId, sellerId: f.seller_id, showId: f.show_id, listing: l, price: f.price, quantity: 1, source: 'buy_now' });
+      return { f: db.get('SELECT * FROM flash_sales WHERE id = ?', f.id), order: db.get('SELECT * FROM orders WHERE id = ?', oid) };
+    });
+    const buyer = userById(userId);
+    if (res.f.sold >= res.f.quantity) endFlash(res.f.id);
+    else hub.toShow(res.f.show_id, { type: 'flash', flash: flashOut(res.f) });
+    systemChat(res.f.show_id, `⚡ @${buyer.username} aprovechó la oferta relámpago`);
+    notify(res.f.seller_id, `⚡ @${buyer.username} compró "${res.order.title}" en oferta relámpago`, '#/tienda/ventas');
+    return orderOut(res.order);
+  }
+
   function resumeAuctions() {
+    for (const f of db.all("SELECT * FROM flash_sales WHERE status = 'active'")) scheduleFlash(f);
     for (const a of db.all("SELECT * FROM auctions WHERE status = 'running'")) schedule(a);
   }
 
@@ -1023,7 +1121,13 @@ function createMarket({
       description: data.description !== undefined ? str(data.description, 2000, 'Descripción', { required: false }) : base.description,
       category,
       condition,
-      image: data.image !== undefined ? imagePath(data.image, 'Imagen') : base.image,
+      image: data.images !== undefined ? (Array.isArray(data.images) && data.images.length ? imagePath(data.images[0], 'Imagen') : null)
+        : data.image !== undefined ? imagePath(data.image, 'Imagen') : base.image,
+      images: data.images !== undefined ? (() => {
+        if (!Array.isArray(data.images)) fail(400, 'Fotos inválidas');
+        if (data.images.length > 6) fail(400, 'Máximo 6 fotos por publicación');
+        return JSON.stringify(data.images.map((x) => imagePath(x, 'Imagen')));
+      })() : data.image !== undefined ? (data.image ? JSON.stringify([imagePath(data.image, 'Imagen')]) : null) : base.images ?? null,
       price,
       startBid,
       allowBuyNow: data.allowBuyNow !== undefined ? (data.allowBuyNow ? 1 : 0) : base.allow_buy_now ?? 1,
@@ -1036,9 +1140,9 @@ function createMarket({
     const v = listingInput({ description: '', image: null, ...data });
     if (v.quantity < 1) fail(400, 'Cantidad: al menos 1');
     const id = db.insert(
-      `INSERT INTO listings (seller_id, title, description, category, condition, image, price, start_bid, allow_buy_now, quantity, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      sellerId, v.title, v.description, v.category, v.condition, v.image, v.price, v.startBid, v.allowBuyNow, v.quantity, now(),
+      `INSERT INTO listings (seller_id, title, description, category, condition, image, images, price, start_bid, allow_buy_now, quantity, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      sellerId, v.title, v.description, v.category, v.condition, v.image, v.images, v.price, v.startBid, v.allowBuyNow, v.quantity, now(),
     );
     return listingOut(db.get('SELECT * FROM listings WHERE id = ?', id));
   }
@@ -1055,9 +1159,9 @@ function createMarket({
     const v = listingInput(data, l);
     const status = l.status === 'archived' ? 'archived' : v.quantity > 0 ? 'available' : 'sold';
     db.run(
-      `UPDATE listings SET title = ?, description = ?, category = ?, condition = ?, image = ?, price = ?, start_bid = ?,
+      `UPDATE listings SET title = ?, description = ?, category = ?, condition = ?, image = ?, images = ?, price = ?, start_bid = ?,
        allow_buy_now = ?, quantity = ?, status = ? WHERE id = ?`,
-      v.title, v.description, v.category, v.condition, v.image, v.price, v.startBid, v.allowBuyNow, v.quantity, status, l.id,
+      v.title, v.description, v.category, v.condition, v.image, v.images, v.price, v.startBid, v.allowBuyNow, v.quantity, status, l.id,
     );
     return listingOut(db.get('SELECT * FROM listings WHERE id = ?', l.id));
   }
@@ -1069,7 +1173,7 @@ function createMarket({
     return { ok: true };
   }
 
-  function getListing(id) {
+  function getListing(id, viewerId) {
     const l = db.get('SELECT * FROM listings WHERE id = ?', Number(id)) || fail(404, 'Publicación no encontrada');
     const seller = userById(l.seller_id);
     const live = db.get("SELECT id, title FROM shows WHERE seller_id = ? AND status = 'live' LIMIT 1", l.seller_id);
@@ -1080,7 +1184,24 @@ function createMarket({
       shippingCost: seller.shipping_cost,
       pickupLocation: seller.pickup_location,
       liveShow: live ? { id: live.id, title: live.title } : null,
+      favorited: viewerId ? !!db.get('SELECT 1 FROM favorites WHERE user_id = ? AND listing_id = ?', viewerId, l.id) : false,
+      favorites: db.get('SELECT COUNT(*) n FROM favorites WHERE listing_id = ?', l.id).n,
     };
+  }
+
+  // ───────────────────────── Favoritos ─────────────────────────
+  function setFavorite(userId, listingId, on = true) {
+    const l = db.get('SELECT id FROM listings WHERE id = ?', Number(listingId)) || fail(404, 'Publicación no encontrada');
+    if (on) {
+      if (db.get('SELECT COUNT(*) n FROM favorites WHERE user_id = ?', userId).n >= 500) fail(400, 'Tienes demasiados favoritos');
+      db.run('INSERT OR IGNORE INTO favorites (user_id, listing_id, created_at) VALUES (?, ?, ?)', userId, l.id, now());
+    } else db.run('DELETE FROM favorites WHERE user_id = ? AND listing_id = ?', userId, l.id);
+    return { favorited: !!on, favorites: db.get('SELECT COUNT(*) n FROM favorites WHERE listing_id = ?', l.id).n };
+  }
+  function listFavorites(userId) {
+    return db.all(
+      `SELECT l.* FROM favorites f JOIN listings l ON l.id = f.listing_id WHERE f.user_id = ? AND l.status != 'archived' ORDER BY f.created_at DESC LIMIT 200`, userId,
+    ).map(listingOut);
   }
 
   function listListings({ category, q, sellerId, mine, status } = {}) {
@@ -1128,7 +1249,9 @@ function createMarket({
   // ───────────────────────── Pedidos ─────────────────────────
   function createOrder({ buyerId, sellerId, showId, listing, price, quantity, source }) {
     const subtotal = price * quantity;
-    const commission = commissionFor(subtotal, commissionRate);
+    // Como Palmstreet: sin comisión en ventas a compradores que el vendedor trajo con su enlace.
+    const referred = referralZeroFee && (userById(buyerId) || {}).referred_by === sellerId;
+    const commission = referred ? 0 : commissionFor(subtotal, commissionRate);
     return db.insert(
       `INSERT INTO orders (buyer_id, seller_id, show_id, listing_id, title, image, source, price, quantity, commission, seller_net, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -2027,6 +2150,14 @@ function createMarket({
       awaitingPayment: db.get("SELECT COUNT(*) n FROM orders WHERE seller_id = ? AND status = 'pending_payment'", sellerId).n,
       listings: db.get("SELECT COUNT(*) n FROM listings WHERE seller_id = ? AND status = 'available'", sellerId).n,
       earnings: earnings(sellerId),
+      referral: {
+        zeroFee: referralZeroFee,
+        buyers: db.get('SELECT COUNT(*) n FROM users WHERE referred_by = ?', sellerId).n,
+        saved: db.get(
+          "SELECT COALESCE(SUM(o.price * o.quantity), 0) n FROM orders o JOIN users b ON b.id = o.buyer_id WHERE o.seller_id = ? AND b.referred_by = ? AND o.status IN ('paid','shipped','delivered')",
+          sellerId, sellerId,
+        ).n,
+      },
       upcoming: db.all("SELECT * FROM shows WHERE seller_id = ? AND status IN ('scheduled','live') ORDER BY status = 'live' DESC, scheduled_at", sellerId).map(showOut),
       pastShows: db.all(
         `SELECT s.*, (SELECT COUNT(*) FROM orders o WHERE o.show_id = s.id AND o.status != 'cancelled') sold,
@@ -2104,6 +2235,8 @@ function createMarket({
   function stop() {
     for (const t of timers.values()) clearTimeout(t);
     timers.clear();
+    for (const t of flashTimers.values()) clearTimeout(t);
+    flashTimers.clear();
   }
 
   return {
@@ -2112,6 +2245,7 @@ function createMarket({
     startAuction, bid, finishAuction, resumeAuctions,
     createGiveaway, enterGiveaway, drawGiveaway,
     createListing, updateListing, archiveListing, getListing, listListings, buyNow,
+    setFavorite, listFavorites, react, startFlash, buyFlash, endFlash,
     buyerOrders, sellerOrders, payOrders, checkout, completePayment, syncPayment, cancelPayment, handleStripeEvent,
     shipOrder, deliverOrder, cancelOrder, reviewOrder, autoRelease, cancelUnpaid,
     earnings, withdraw, payout, transferOrder, dashboard, connectOnboarding, connectStatus, connectDashboard,
