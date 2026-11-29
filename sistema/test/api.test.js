@@ -357,6 +357,49 @@ test('cuentas por pagar, banco y presupuesto', async () => {
   assert.equal((await req('POST', '/api/r/presupuestos', { anio: 2026, categoria: '5195 Publicidad y marketing', valor_mensual: 2000000 })).status, 200);
 });
 
+test('portal del empleado: solo sus propios datos', async () => {
+  const admin = cookie;
+  const yo = (await req('POST', '/api/r/empleados', { nombres: 'Sofía', apellidos: 'Díaz', documento: '555', cargo: 'Diseñadora', fecha_ingreso: '2024-01-01', tipo_contrato: 'Término indefinido', salario: 2800000, riesgo_arl: '1', estado: 'Activo', banco: 'Bancolombia', numero_cuenta: '12345678901' })).data;
+  const otro = (await req('POST', '/api/r/empleados', { nombres: 'Tomás', apellidos: 'Gil', documento: '556', cargo: 'Programador', fecha_ingreso: '2024-01-01', tipo_contrato: 'Término indefinido', salario: 5000000, riesgo_arl: '1', estado: 'Activo' })).data;
+  const vacOtro = (await req('POST', '/api/r/vacaciones', { empleado_id: otro.id, desde: '2027-02-01', hasta: '2027-02-05', estado: 'Solicitada' })).data;
+  await req('POST', '/api/r/tareas', { titulo: 'Diseñar íconos', responsable_id: yo.id, estado: 'Pendiente' });
+  await req('POST', '/api/usuarios', { nombre: 'Sofía Díaz', usuario: 'sofia', empleado_id: yo.id, rol: 'Personalizado', permisos: {}, clave: 'Temporal123x' });
+  await req('POST', '/api/usuarios', { nombre: 'Externo', usuario: 'externo', rol: 'Consulta', clave: 'Temporal123x' });
+  cookie = '';
+  await req('POST', '/api/login', { numero: '901234567-8', usuario: 'sofia', clave: 'Temporal123x' });
+  await req('POST', '/api/cambiar-clave', { actual: 'Temporal123x', nueva: 'SofiaClave2026' });
+  const d = (await req('GET', '/api/portal')).data;
+  assert.equal(d.empleado.id, yo.id);
+  assert.equal(d.empleado.numero_cuenta, '•••• 8901', 'la cuenta se muestra enmascarada');
+  assert.equal(d.tareas.length, 1);
+  assert.ok(d.vacaciones.saldo.ganados > 0);
+  assert.equal((await req('GET', '/api/r/empleados')).status, 403, 'sin permiso al módulo de empleados');
+  // Solicitar y cancelar vacaciones propias; no las de otro
+  const v = await req('POST', '/api/portal/vacaciones', { desde: '2027-03-01', hasta: '2027-03-05' });
+  assert.equal(v.status, 200); assert.equal(v.data.estado, 'Solicitada'); assert.equal(v.data.empleado_id, yo.id);
+  assert.equal((await req('POST', '/api/portal/vacaciones', { desde: '2020-01-01', hasta: '2020-01-05' })).status, 400, 'no en el pasado');
+  assert.equal((await req('DELETE', `/api/portal/vacaciones/${vacOtro.id}`)).status, 404);
+  assert.equal((await req('DELETE', `/api/portal/vacaciones/${v.data.id}`)).status, 200);
+  // Datos: solo los de contacto
+  await req('PUT', '/api/portal/datos', { telefono: '3001234567', salario: 99999999, cargo: 'Gerente' });
+  // Cambio de cuenta: crea tarea, no cambia la cuenta
+  assert.equal((await req('POST', '/api/portal/cambio-cuenta', { banco: 'Nequi', numero_cuenta: '3009998877' })).status, 200);
+  assert.equal((await req('PUT', `/api/portal/tareas/999999`, { estado: 'Hecha' })).status, 404);
+  cookie = admin;
+  const e2 = (await req('GET', `/api/r/empleados/${yo.id}`)).data;
+  assert.equal(e2.telefono, '3001234567');
+  assert.equal(e2.salario, 2800000, 'no puede cambiar su salario');
+  assert.equal(e2.cargo, 'Diseñadora');
+  assert.equal(e2.numero_cuenta, '12345678901', 'la cuenta no cambia sin verificación');
+  assert.ok((await req('GET', '/api/r/tareas')).data.some((t) => t.titulo.includes('cuenta bancaria de Sofía')));
+  // Usuario sin empleado vinculado
+  cookie = '';
+  await req('POST', '/api/login', { numero: '901234567-8', usuario: 'externo', clave: 'Temporal123x' });
+  await req('POST', '/api/cambiar-clave', { actual: 'Temporal123x', nueva: 'ExternoClave2026' });
+  assert.equal((await req('GET', '/api/portal')).status, 404);
+  cookie = admin;
+});
+
 test('cambio de contraseña y bloqueo por intentos', async () => {
   assert.equal((await req('POST', '/api/cambiar-clave', { actual: 'mala', nueva: 'OtraClave999' })).status, 400);
   assert.equal((await req('POST', '/api/cambiar-clave', { actual: 'Clave12345x', nueva: 'OtraClave999' })).status, 200);

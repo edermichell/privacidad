@@ -412,14 +412,14 @@
 
   // ───────────────────────── Layout y rutas ─────────────────────────
   const MENU = [
-    ['General', [['panel', '📊', 'Panel principal'], ['tareas', '✅', 'Tareas y obligaciones']]],
+    ['General', [['portal', '🙋', 'Mi portal'], ['panel', '📊', 'Panel principal'], ['tareas', '✅', 'Tareas y obligaciones']]],
     ['Finanzas', [['contabilidad', '📒', 'Contabilidad'], ['facturas', '🧾', 'Facturación y cobros'], ['terceros', '🤝', 'Clientes y proveedores']]],
     ['Talento humano', [['empleados', '👥', 'Empleados'], ['nomina', '💵', 'Nómina'], ['contratos', '📝', 'Contratos']]],
     ['Negocio', [['juegos', '🎮', 'Juegos y proyectos'], ['marketing', '📣', 'Marketing'], ['documentos', '📁', 'Documentos']]],
     ['Sistema', [['usuarios', '👤', 'Usuarios y permisos'], ['configuracion', '⚙️', 'Configuración'], ['seguridad', '🔒', 'Mi cuenta y seguridad']]],
   ];
   // Permiso que necesita cada ruta del menú (seguridad: todos; usuarios: solo administradores)
-  const permitida = (ruta) => (ruta === 'seguridad' ? true : ruta === 'usuarios' ? !!(S.yo && S.yo.admin) : puede(ruta));
+  const permitida = (ruta) => (ruta === 'seguridad' ? true : ruta === 'portal' ? !!(S.yo && S.yo.empleado_id) : ruta === 'usuarios' ? !!(S.yo && S.yo.admin) : puede(ruta));
   const VISTAS = {};
   let entrado = false;
 
@@ -453,7 +453,9 @@
     const cont = $('#contenido');
     if (!cont) return;
     clearInterval(refresco);
-    const [ruta = 'panel', ...resto] = location.hash.replace(/^#\/?/, '').split('/');
+    let [ruta, ...resto] = location.hash.replace(/^#\/?/, '').split('/');
+    // Sin ruta: la primera pantalla que la persona puede ver (el panel o su portal)
+    if (!ruta) ruta = permitida('panel') ? 'panel' : MENU.flatMap((g) => g[1]).map((i) => i[0]).find(permitida) || 'seguridad';
     const vista = VISTAS[ruta] ? ruta : 'panel';
     if (!permitida(vista)) {
       $$('#side a').forEach((a) => a.classList.remove('on'));
@@ -1168,6 +1170,84 @@
       <tfoot><tr><td colspan="2">Totales</td><td style="text-align:right">${money(t.devengado)}</td><td style="text-align:right">${money(t.deducciones)}</td><td style="text-align:right">${money(t.neto)}</td><td></td></tr></tfoot></table>
       <br><table><tbody><tr><td>Aportes a cargo de la empresa</td><td style="text-align:right">${money(t.aportes)}</td></tr><tr><td>Total planilla PILA</td><td style="text-align:right">${money(t.pila)}</td></tr><tr><td>Provisiones de prestaciones sociales</td><td style="text-align:right">${money(t.provisiones)}</td></tr><tr><td><b>Costo total para la empresa</b></td><td style="text-align:right"><b>${money(t.costoTotal)}</b></td></tr></tbody></table>`;
   }
+
+  // ───────────────────────── Portal del empleado ─────────────────────────
+  VISTAS.portal = async (el) => {
+    const d = await api('GET', '/api/portal');
+    const e = d.empleado, v = d.vacaciones;
+    const pendTareas = d.tareas.filter((t) => t.estado !== 'Hecha');
+    el.innerHTML = `<div id="portal"><h1>Hola, ${esc(e.nombres.split(' ')[0])} 👋</h1><p class="muted">${esc(e.cargo || '')}${e.area ? ' · ' + esc(e.area) : ''} · ${esc(S.config.razon_social)}</p>
+      <div class="kpis">
+        ${v.saldo ? kpi('Vacaciones disponibles', `${numf(v.saldo.pendientes)} días`, `Ganados ${numf(v.saldo.ganados)} · tomados ${numf(v.saldo.usados)}`, 'ok') : ''}
+        ${kpi('Mis tareas pendientes', String(pendTareas.length), pendTareas.filter((t) => t.fecha_limite && diasHasta(t.fecha_limite) < 0).length ? `${pendTareas.filter((t) => t.fecha_limite && diasHasta(t.fecha_limite) < 0).length} atrasada(s)` : 'Al día')}
+        ${d.nominas.length ? kpi('Último pago', money(d.nominas[0].detalle.calculo.neto), esc(fperiodo(d.nominas[0].periodo))) : ''}
+        ${kpi('En la empresa desde', esc(fdate(e.fecha_ingreso)))}
+      </div>
+      <div class="cols-2">
+        <div class="card"><h2>🏖️ Mis vacaciones</h2>
+          ${v.saldo ? `<form class="form-grid" id="fv">
+            <label><span>Desde</span><input type="date" name="desde" min="${hoy()}" required></label><label><span>Hasta (incluido)</span><input type="date" name="hasta" min="${hoy()}" required></label>
+            <p class="wide small" id="vdias"></p><label class="wide"><span>Nota (opcional)</span><input name="nota" maxlength="300" placeholder="Ej.: viaje familiar"></label>
+            <div class="wide"><button class="primary" type="submit">Solicitar vacaciones</button></div></form>` : '<p class="muted">Su tipo de contrato no tiene vacaciones.</p>'}
+          ${v.registros.length ? `<ul class="lista" style="margin-top:12px">${v.registros.map((x) => `<li><span>${esc(fdate(x.desde))} → ${esc(fdate(x.hasta))} · <b>${numf(x.dias_habiles)}</b> días ${x.tipo !== 'Disfrute' ? `<span class="small muted">(${esc(x.tipo)})</span>` : ''}</span><span>${badge(x.estado)} ${x.estado === 'Solicitada' ? `<button class="sm link" data-cancelar="${x.id}">Cancelar</button>` : ''}</span></li>`).join('')}</ul>` : ''}</div>
+        <div class="card"><h2>✅ Mis tareas</h2>${d.tareas.length ? `<ul class="lista">${d.tareas.map((t) => `<li><span>${t.estado === 'Hecha' ? '<s>' : ''}<b>${esc(t.titulo)}</b>${t.estado === 'Hecha' ? '</s>' : ''}<br><span class="small muted">${esc(t.categoria || '')}${t.fecha_limite ? ` · límite ${esc(fdate(t.fecha_limite))}` : ''}</span>${t.fecha_limite && t.estado !== 'Hecha' ? venceBadge(t.fecha_limite, t) : ''}</span><span>${t.estado === 'Hecha' ? badge('Hecha') : `<button class="sm" data-hecha="${t.id}">✔ Hecha</button>`}</span></li>`).join('')}</ul>` : '<p class="muted">No tiene tareas asignadas.</p>'}</div>
+      </div>
+      <div class="cols-2">
+        <div class="card"><h2>🧾 Mis desprendibles de pago</h2>${d.nominas.length ? `<ul class="lista">${d.nominas.map((n, i) => `<li><span><b>${esc(fperiodo(n.periodo))}</b> · neto ${money(n.detalle.calculo.neto)}</span><button class="sm" data-desp="${i}">Ver / imprimir</button></li>`).join('')}</ul>` : '<p class="muted">Aún no hay nóminas pagadas.</p>'}
+          ${d.prestaciones.length ? `<h3 style="margin-top:16px">Prima, cesantías y otros</h3><ul class="lista">${d.prestaciones.map((x) => `<li><span>${esc(x.tipo)} ${esc(x.periodo)}</span><span>${money(x.valor)} ${badge(x.estado)}</span></li>`).join('')}</ul>` : ''}</div>
+        <div class="card"><h2>📄 Mis datos</h2>
+          <div class="toolbar"><button id="cert">📄 Certificado laboral</button><button id="editar">✏️ Actualizar contacto</button><button id="cuenta">🏦 Cambiar cuenta bancaria</button></div>
+          <ul class="lista">${[['Documento', `${e.tipo_doc || ''} ${e.documento || ''}`], ['Contrato', e.tipo_contrato], ['Correo', e.email], ['Teléfono', e.telefono], ['Dirección', [e.direccion, e.ciudad].filter(Boolean).join(', ')], ['Contacto de emergencia', e.contacto_emergencia], ['EPS', e.eps], ['Pensión', e.afp], ['Cesantías', e.cesantias], ['Cuenta de nómina', [e.banco, e.tipo_cuenta, e.numero_cuenta].filter(Boolean).join(' · ')]].map(([k, x]) => `<li><span class="muted">${esc(k)}</span><span>${esc(x || '—')}</span></li>`).join('')}</ul></div>
+      </div></div>`;
+    const re = () => VISTAS.portal(el);
+    const fv = $('#fv', el);
+    if (fv) {
+      const calc = async () => {
+        const out = $('#vdias', el);
+        if (!fv.desde.value || !fv.hasta.value) { out.textContent = ''; return; }
+        if (fv.hasta.value < fv.desde.value) { out.innerHTML = '<span class="badge bad">La fecha final es anterior a la inicial</span>'; return; }
+        try {
+          const r = await api('GET', `/api/laboral/dias-habiles?desde=${fv.desde.value}&hasta=${fv.hasta.value}`);
+          out.innerHTML = `Son <b>${r.dias} días hábiles</b>${r.festivos.length ? ` (no cuentan los festivos: ${r.festivos.map((f) => esc(fdate(f))).join(', ')})` : ''}.${r.dias > v.saldo.pendientes ? ' <span class="badge warn">Supera su saldo; la empresa puede aprobarlas como anticipadas.</span>' : ''}`;
+        } catch (err) { out.textContent = err.message; }
+      };
+      fv.desde.addEventListener('change', () => { if (!fv.hasta.value || fv.hasta.value < fv.desde.value) fv.hasta.value = fv.desde.value; calc(); });
+      fv.hasta.addEventListener('change', calc);
+      fv.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        try { const r = await api('POST', '/api/portal/vacaciones', { desde: fv.desde.value, hasta: fv.hasta.value, nota: fv.nota.value }); toast(`Solicitud enviada: ${r.dias_habiles} días hábiles. Le avisaremos cuando la aprueben.`); re(); } catch (err) { fallo(err); }
+      });
+    }
+    $('#portal', el).addEventListener('click', async (ev) => {
+      const b = ev.target.closest('[data-cancelar],[data-hecha],[data-desp]');
+      if (!b) return;
+      try {
+        if (b.dataset.cancelar) { if (await confirmar('¿Cancelar esta solicitud de vacaciones?', { ok: 'Cancelar solicitud' })) { await api('DELETE', `/api/portal/vacaciones/${b.dataset.cancelar}`); re(); } }
+        else if (b.dataset.hecha) { await api('PUT', `/api/portal/tareas/${b.dataset.hecha}`, { estado: 'Hecha' }); toast('¡Tarea completada!'); re(); }
+        else { const n = d.nominas[Number(b.dataset.desp)]; vistaPrevia(`Desprendible ${fperiodo(n.periodo)}`, desprendible({ periodo: n.periodo }, n.detalle)); }
+      } catch (err) { fallo(err); }
+    });
+    $('#cert', el).addEventListener('click', () => vistaPrevia('Certificado laboral', certificadoLaboral(e)));
+    $('#editar', el).addEventListener('click', () => {
+      const m = modal('Actualizar mis datos de contacto', `<form class="form-grid" id="fd">${[['telefono', 'Teléfono', 'tel'], ['email', 'Correo', 'email'], ['direccion', 'Dirección', 'text'], ['ciudad', 'Ciudad', 'text'], ['contacto_emergencia', 'Contacto de emergencia (nombre y teléfono)', 'text']].map(([k, l, t]) => `<label class="${k === 'contacto_emergencia' ? 'wide' : ''}"><span>${l}</span><input type="${t}" name="${k}" value="${esc(e[k] || '')}" maxlength="300"></label>`).join('')}</form>`,
+        { pie: '<button data-cerrar>Cancelar</button><button class="primary" id="fd-ok">Guardar</button>' });
+      $('#fd-ok', m.el).addEventListener('click', async () => {
+        const f = $('#fd', m.el), body = {};
+        for (const x of f.elements) if (x.name) body[x.name] = x.value;
+        try { await api('PUT', '/api/portal/datos', body); m.cerrar(); toast('Datos actualizados'); re(); } catch (err) { fallo(err); }
+      });
+    });
+    $('#cuenta', el).addEventListener('click', () => {
+      const m = modal('Cambiar cuenta bancaria', `<p class="small">Por seguridad, el cambio no es inmediato: Recursos Humanos lo verificará con usted antes de aplicarlo, para evitar que alguien desvíe su salario.</p>
+        <form class="form-grid" id="fc"><label><span>Banco <span class="req">*</span></span><input name="banco" required></label><label><span>Tipo de cuenta</span><select name="tipo_cuenta"><option>Ahorros</option><option>Corriente</option><option>Billetera digital</option></select></label>
+        <label class="wide"><span>Número de cuenta <span class="req">*</span></span><input name="numero_cuenta" inputmode="numeric" required></label></form>`,
+        { tam: 'sm', pie: '<button data-cerrar>Cancelar</button><button class="primary" id="fc-ok">Enviar solicitud</button>' });
+      $('#fc-ok', m.el).addEventListener('click', async () => {
+        const f = $('#fc', m.el);
+        try { await api('POST', '/api/portal/cambio-cuenta', { banco: f.banco.value, tipo_cuenta: f.tipo_cuenta.value, numero_cuenta: f.numero_cuenta.value }); m.cerrar(); toast('Solicitud enviada a Recursos Humanos'); } catch (err) { fallo(err); }
+      });
+    });
+  };
 
   // ───────────────────────── Contratos ─────────────────────────
   function plantillaContrato(k) {
