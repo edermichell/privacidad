@@ -455,7 +455,7 @@
     clearInterval(refresco);
     let [ruta, ...resto] = location.hash.replace(/^#\/?/, '').split('/');
     // Sin ruta: la primera pantalla que la persona puede ver (el panel o su portal)
-    if (!ruta) ruta = permitida('panel') ? 'panel' : MENU.flatMap((g) => g[1]).map((i) => i[0]).find(permitida) || 'seguridad';
+    if (!ruta) ruta = S.yo.empleado_id && !S.yo.admin ? 'portal' : permitida('panel') ? 'panel' : MENU.flatMap((g) => g[1]).map((i) => i[0]).find(permitida) || 'seguridad';
     const vista = VISTAS[ruta] ? ruta : 'panel';
     if (!permitida(vista)) {
       $$('#side a').forEach((a) => a.classList.remove('on'));
@@ -1212,7 +1212,7 @@
             <p class="wide small" id="vdias"></p><label class="wide"><span>Nota (opcional)</span><input name="nota" maxlength="300" placeholder="Ej.: viaje familiar"></label>
             <div class="wide"><button class="primary" type="submit">Solicitar vacaciones</button></div></form>` : '<p class="muted">Su tipo de contrato no tiene vacaciones.</p>'}
           ${v.registros.length ? `<ul class="lista" style="margin-top:12px">${v.registros.map((x) => `<li><span>${esc(fdate(x.desde))} → ${esc(fdate(x.hasta))} · <b>${numf(x.dias_habiles)}</b> días ${x.tipo !== 'Disfrute' ? `<span class="small muted">(${esc(x.tipo)})</span>` : ''}</span><span>${badge(x.estado)} ${x.estado === 'Solicitada' ? `<button class="sm link" data-cancelar="${x.id}">Cancelar</button>` : ''}</span></li>`).join('')}</ul>` : ''}</div>
-        <div class="card"><h2>✅ Mis tareas</h2>${d.tareas.length ? `<ul class="lista">${d.tareas.map((t) => `<li><span>${t.estado === 'Hecha' ? '<s>' : ''}<b>${esc(t.titulo)}</b>${t.estado === 'Hecha' ? '</s>' : ''}<br><span class="small muted">${esc(t.categoria || '')}${t.fecha_limite ? ` · límite ${esc(fdate(t.fecha_limite))}` : ''}</span>${t.fecha_limite && t.estado !== 'Hecha' ? venceBadge(t.fecha_limite, t) : ''}</span><span>${t.estado === 'Hecha' ? badge('Hecha') : `<button class="sm" data-hecha="${t.id}">✔ Hecha</button>`}</span></li>`).join('')}</ul>` : '<p class="muted">No tiene tareas asignadas.</p>'}</div>
+        <div class="card"><h2>✅ Mis tareas</h2>${d.tareas.length ? `<ul class="lista">${d.tareas.map((t) => `<li><span>${t.estado === 'Hecha' ? '<s>' : ''}<b>${esc(t.titulo)}</b>${t.estado === 'Hecha' ? '</s>' : ''}<br><span class="small muted">${esc([t.categoria, t.fecha_limite ? `límite ${fdate(t.fecha_limite)}` : ''].filter(Boolean).join(' · '))}</span>${t.fecha_limite && t.estado !== 'Hecha' ? venceBadge(t.fecha_limite, t) : ''}</span><span>${t.estado === 'Hecha' ? badge('Hecha') : `<button class="sm" data-hecha="${t.id}">✔ Hecha</button>`}</span></li>`).join('')}</ul>` : '<p class="muted">No tiene tareas asignadas.</p>'}</div>
       </div>
       <div class="cols-2">
         <div class="card"><h2>🧾 Mis desprendibles de pago</h2>${d.nominas.length ? `<ul class="lista">${d.nominas.map((n, i) => `<li><span><b>${esc(fperiodo(n.periodo))}</b> · neto ${money(n.detalle.calculo.neto)}</span><button class="sm" data-desp="${i}">Ver / imprimir</button></li>`).join('')}</ul>` : '<p class="muted">Aún no hay nóminas pagadas.</p>'}
@@ -2012,4 +2012,8 @@ app.get('/estado', (req, res) => {
   };
 
   iniciar();
+  // App instalable (celular / escritorio). Requiere HTTPS o localhost.
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname))) {
+    navigator.serviceWorker.register('/sw.js').catch(() => { /* sin instalación: la app funciona igual */ });
+  }
 })();

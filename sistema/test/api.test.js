@@ -504,6 +504,23 @@ test('jugadores: Google Analytics y servidor multijugador', async () => {
   assert.ok(!JSON.stringify((await req('GET', '/api/analitica/config')).data).includes('clave-estado'), 'la clave no se devuelve');
 });
 
+test('detrás de Tailscale Serve (HTTPS por proxy local) y app instalable', async () => {
+  const h = { 'X-ICC': '1', 'Content-Type': 'application/json', Origin: 'https://oficina.tailnet.ts.net', 'X-Forwarded-Host': 'oficina.tailnet.ts.net', 'X-Forwarded-Proto': 'https', 'X-Forwarded-For': '100.101.102.103' };
+  const r = await fetch(base + '/api/login', { method: 'POST', headers: h, body: JSON.stringify({ numero: '901234567-8', clave: 'Clave12345x' }) });
+  assert.equal(r.status, 200);
+  assert.match(r.headers.get('set-cookie'), /; Secure/, 'cookie solo por HTTPS');
+  const bit = (await req('GET', '/api/seguridad')).data.bitacora;
+  assert.equal(bit.find((b) => b.accion === 'acceso').ip, '100.101.102.103', 'registra la IP real del celular');
+  // Un sitio ajeno sigue bloqueado
+  const malo = await fetch(base + '/api/login', { method: 'POST', headers: { ...h, Origin: 'https://sitio-malo.com' }, body: '{}' });
+  assert.equal(malo.status, 403);
+  const m = await fetch(base + '/manifest.webmanifest');
+  assert.match(m.headers.get('content-type'), /manifest\+json/);
+  assert.equal((await m.json()).display, 'standalone');
+  assert.equal((await fetch(base + '/sw.js')).status, 200);
+  assert.equal((await fetch(base + '/icono-512.png')).headers.get('content-type'), 'image/png');
+});
+
 test('cambio de contraseña y bloqueo por intentos', async () => {
   assert.equal((await req('POST', '/api/cambiar-clave', { actual: 'mala', nueva: 'OtraClave999' })).status, 400);
   assert.equal((await req('POST', '/api/cambiar-clave', { actual: 'Clave12345x', nueva: 'OtraClave999' })).status, 200);

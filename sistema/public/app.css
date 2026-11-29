@@ -169,7 +169,19 @@ tfoot td { font-weight: 700; background: var(--panel-2); }
   .cols-2, .form-grid { grid-template-columns: 1fr; }
   .toolbar input[type=search] { min-width: 0; width: 100%; }
   #toast-root { left: 16px; right: 16px; }
+  .topbar .quien { display: none; }
+  .topbar .titulo { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .kpi { padding: 12px; } .kpi .v { font-size: 18px; }
+  .tabs { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .tabs a { white-space: nowrap; }
+  .toolbar > button, .toolbar > .btn { flex: 1 1 auto; justify-content: center; }
+  .modal-bg { padding: 0; align-items: end; }
+  .modal { max-height: 92vh; border-radius: 14px 14px 0 0; }
+  .card { padding: 14px; }
+  h1 { font-size: 21px; }
 }
+@media (display-mode: standalone) { .topbar { padding-top: max(10px, env(safe-area-inset-top)); } }
 
 /* ── Gráfico ── (serie 1 = azul, serie 2 = naranja; paleta validada para daltonismo) */
 :root { --series-1: #257de0; --series-2: #f47230; }

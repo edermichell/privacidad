@@ -180,7 +180,7 @@ function crearSesion(res, req, uid = null) {
   const token = crypto.randomBytes(32).toString('hex');
   db.prepare('INSERT INTO sesiones (token, creado, ultimo, ip, agente, usuario_id) VALUES (?, ?, ?, ?, ?, ?)')
     .run(sha256(token), Date.now(), Date.now(), ipDe(req), String(req.headers['user-agent'] || '').slice(0, 200), uid);
-  res.setHeader('Set-Cookie', `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict${COOKIE_SECURE ? '; Secure' : ''}`);
+  res.setHeader('Set-Cookie', `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict${esHttps(req) ? '; Secure' : ''}`);
 }
 function sesionActual(req) {
   const m = String(req.headers.cookie || '').match(new RegExp(`(?:^|;\\s*)${COOKIE}=([a-f0-9]{64})`));
@@ -216,7 +216,16 @@ function usuarioPublico(u) {
   return { id: u.id, usuario: u.usuario, nombre: u.nombre, empleado_id: u.empleado_id, rol: u.rol, activo: u.activo,
     debe_cambiar: u.debe_cambiar, creado: u.creado, ultimo_acceso: u.ultimo_acceso, permisos: normPermisos(u.rol, JSON.parse(u.permisos || '{}')) };
 }
-function ipDe(req) { return String(req.socket.remoteAddress || '').replace(/^::ffff:/, ''); }
+// Detrás de un proxy local (Tailscale Serve, Caddy…) la conexión llega desde esta misma máquina:
+// solo en ese caso se confía en las cabeceras X-Forwarded-*.
+const esLocal = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
+function ipDe(req) {
+  const xff = esLocal(req) && req.headers['x-forwarded-for'];
+  if (xff) return String(xff).split(',')[0].trim().slice(0, 64);
+  return String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+}
+const esHttps = (req) => COOKIE_SECURE || !!req.socket.encrypted || (esLocal(req) && req.headers['x-forwarded-proto'] === 'https');
+const hostDe = (req) => (esLocal(req) && req.headers['x-forwarded-host']) || req.headers.host;
 
 // Código de instalación: impide que alguien con acceso a la red configure el sistema antes que usted.
 let CODIGO_INSTALACION = null;
@@ -564,7 +573,7 @@ async function api(req, res, url) {
     if (origin) {
       let host = null;
       try { host = new URL(origin).host; } catch { /* origen inválido */ }
-      if (host !== req.headers.host) throw new HttpError(403, 'Origen no permitido.');
+      if (host !== req.headers.host && host !== hostDe(req)) throw new HttpError(403, 'Origen no permitido.');
     }
   }
 
@@ -1080,7 +1089,7 @@ async function api(req, res, url) {
 }
 
 // ───────────────────────── Archivos estáticos ─────────────────────────
-const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json' };
+const MIME = { '.webmanifest': 'application/manifest+json', '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json' };
 function estatico(req, res, url) {
   let rel = decodeURIComponent(url.pathname);
   if (rel === '/' || !path.extname(rel)) rel = '/index.html';
