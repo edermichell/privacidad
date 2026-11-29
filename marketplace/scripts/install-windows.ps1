@@ -87,6 +87,10 @@ if (Get-ScheduledTask -TaskName 'RemateLive' -ErrorAction SilentlyContinue) {
   Stop-ScheduledTask -TaskName 'RemateLive' -ErrorAction SilentlyContinue
   Unregister-ScheduledTask -TaskName 'RemateLive' -Confirm:$false
 }
+# Detener la instancia anterior (solo el proceso que escucha en el puerto de Remate Live).
+Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue |
+  ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
+Start-Sleep -Seconds 1
 Register-ScheduledTask -TaskName 'RemateLive' -Action $action -Trigger $trigger -Settings $settings `
   -Description 'Servidor de Remate Live (marketplace en vivo)' | Out-Null
 Start-ScheduledTask -TaskName 'RemateLive'
