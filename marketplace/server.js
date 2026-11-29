@@ -51,6 +51,7 @@ function createApp({
   rateLimits = true,
   backups = true,
   newSellerHoldMs = null,
+  requireCardToBid = null,
 } = {}) {
   const uploadsDir = path.join(dataDir, 'uploads');
   fs.mkdirSync(uploadsDir, { recursive: true });
@@ -66,7 +67,7 @@ function createApp({
     resolveUser: (req) => market.userByToken(parseCookies(req.headers.cookie)[SESSION_COOKIE]),
     showSeller: (id) => market.showSeller(id),
   });
-  market = createMarket({ db, hub, commissionRate, payments: provider, requireSellerPayouts, ...(newSellerHoldMs != null ? { newSellerHoldMs } : {}) });
+  market = createMarket({ db, hub, commissionRate, payments: provider, requireSellerPayouts, requireCardToBid, ...(newSellerHoldMs != null ? { newSellerHoldMs } : {}) });
   market.resumeAuctions();
   // Respaldo diario de la base de datos (se conservan 14 días) en DATA_DIR/backups.
   const backupDir = path.join(dataDir, 'backups');
@@ -143,6 +144,9 @@ function createApp({
     res.setHeader('Set-Cookie', cookie('', 0));
     return r;
   }, { rate: 'sensitive' });
+  route('POST', '/api/me/card/setup', ({ user }) => market.cardSetup(user.id), { rate: 'sensitive' });
+  route('POST', '/api/me/card/confirm', ({ user, body }) => market.cardConfirm(user.id, body), { rate: 'sensitive' });
+  route('DELETE', '/api/me/card', ({ user }) => market.cardRemove(user.id), { rate: 'sensitive' });
   route('POST', '/api/uploads', ({ body }) => ({ url: saveImage(body && body.dataUrl) }), { rate: 'upload' });
 
   route('GET', '/api/search', ({ query }) => market.search(query.get('q')), pub);
@@ -161,6 +165,7 @@ function createApp({
   route('POST', '/api/shows', ({ user, body }) => market.createShow(user.id, body));
   route('GET', '/api/shows/:id', ({ user, params }) => market.getShow(params.id, user && user.id), pub);
   route('PATCH', '/api/shows/:id', ({ user, params, body }) => market.updateShow(user.id, params.id, body));
+  route('PUT', '/api/shows/:id/notes', ({ user, params, body }) => market.setShowNotes(user.id, params.id, body));
   route('POST', '/api/shows/:id/start', ({ user, params }) => market.startShow(user.id, params.id));
   route('POST', '/api/shows/:id/end', ({ user, params }) => market.endShow(user.id, params.id));
   route('POST', '/api/shows/:id/remind', ({ user, params, body }) => market.remind(user.id, params.id, body.on !== false));
@@ -214,6 +219,9 @@ function createApp({
   route('POST', '/api/orders/:id/ship', ({ user, params, body }) => market.shipOrder(user.id, params.id, body));
   route('POST', '/api/orders/:id/deliver', ({ user, params }) => market.deliverOrder(user.id, params.id));
   route('POST', '/api/orders/:id/cancel', ({ user, params }) => market.cancelOrder(user.id, params.id));
+  route('POST', '/api/orders/:id/retry-charge', ({ user, params }) => market.retryCharge(user.id, params.id), { rate: 'pay' });
+  route('GET', '/api/orders/:id/second-chance', ({ user, params }) => market.secondChanceOptions(user.id, params.id));
+  route('POST', '/api/orders/:id/second-chance', ({ user, params, body }) => market.offerSecondChance(user.id, params.id, body), { rate: 'pay' });
   route('POST', '/api/orders/:id/review', ({ user, params, body }) => market.reviewOrder(user.id, params.id, body));
 
   route('GET', '/api/seller/dashboard', ({ user }) => market.dashboard(user.id));
@@ -454,6 +462,8 @@ function configFromEnv(env = process.env) {
     trustProxy: env.TRUST_PROXY === '1',
     stripePublishableKey: payments.name === 'stripe' ? env.STRIPE_PUBLISHABLE_KEY : null,
     requireSellerPayouts: env.REQUIRE_SELLER_PAYOUTS ? env.REQUIRE_SELLER_PAYOUTS === '1' : payments.name === 'stripe',
+    // Tarjeta guardada obligatoria para pujar (por defecto: sí con Stripe real).
+    requireCardToBid: env.REQUIRE_CARD_TO_BID ? env.REQUIRE_CARD_TO_BID === '1' : null,
     payments,
   };
 }

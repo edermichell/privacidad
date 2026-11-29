@@ -656,3 +656,26 @@ a.item.urgent { border-left: 3px solid var(--live); background: linear-gradient(
 .canned::-webkit-scrollbar { display: none; }
 .canned .chip { flex-shrink: 0; cursor: pointer; border: 0; font: inherit; font-size: 13px; }
 .canned .chip:hover { background: var(--accent-soft); color: #fff; }
+
+/* ═════════ Tarjeta para pujar, cobro rechazado y notas del show ═════════ */
+.card-why { display: grid; gap: 8px; margin: 4px 0 14px; }
+.card-why div { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 12px; background: linear-gradient(160deg, rgba(139,108,255,.12), rgba(255,255,255,.02)); border: 1px solid rgba(139,108,255,.2); font-size: 13.5px; }
+.card-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 8px; font-size: 13px; font-variant-numeric: tabular-nums; background: linear-gradient(135deg, #2b2b36, #1c1c24); border: 1px solid rgba(255,255,255,.12); color: var(--text); white-space: nowrap; }
+.card-chip b { font-size: 11px; letter-spacing: .04em; }
+.card-chip.visa b { color: #8fb4ff; }
+.card-chip.mastercard b { color: #ffb36b; }
+.card-chip.amex b { color: #7ee0d8; }
+.btn .card-chip { background: rgba(255,255,255,.16); border-color: rgba(255,255,255,.25); padding: 2px 8px; }
+.saved-card { display: grid; gap: 8px; justify-items: start; padding: 12px; border-radius: 12px; background: var(--card); }
+.or { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; margin: 2px 0; }
+.or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.charge-fail { border-color: rgba(255,59,78,.5) !important; background: linear-gradient(160deg, rgba(255,59,78,.14), rgba(255,59,78,.04)) !important; }
+.btn-item .rank { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--card-2); font-weight: 800; font-size: 12px; flex-shrink: 0; }
+.btn-item:first-child .rank { background: linear-gradient(135deg, #ffc53d, #ff9f1a); color: #2a1a00; }
+.btn-item.disabled { opacity: .5; cursor: not-allowed; }
+.show-notes { border-radius: 14px; background: rgba(12,12,18,.62); backdrop-filter: blur(10px); border: 1px solid rgba(255,197,61,.35); overflow: hidden; box-shadow: 0 6px 18px rgba(0,0,0,.25); }
+.show-notes .sn-head { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; background: linear-gradient(90deg, rgba(255,197,61,.18), transparent); border: 0; color: var(--gold); font: 800 13px/1.2 system-ui; cursor: pointer; }
+.show-notes .sn-edit { font-size: 12px; color: #fff; background: rgba(255,255,255,.14); padding: 3px 8px; border-radius: 8px; }
+.show-notes .sn-body { padding: 4px 12px 10px; font-size: 13.5px; line-height: 1.45; white-space: pre-wrap; max-height: 112px; overflow-y: auto; overflow-wrap: anywhere; }
+.show-notes.flash-in { animation: notes-in .9s ease; }
+@keyframes notes-in { 0% { box-shadow: 0 0 0 0 rgba(255,197,61,.8); transform: scale(.98); } 60% { box-shadow: 0 0 0 10px rgba(255,197,61,0); transform: scale(1.01); } 100% { transform: scale(1); } }

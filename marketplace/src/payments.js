@@ -8,6 +8,11 @@
 //   refund({ paymentIntent, amount, idempotencyKey, metadata }) → { id }
 //   transfer({ amount, destination, sourceTransaction, transferGroup, idempotencyKey, metadata }) → { id }
 //   chargeForIntent(paymentIntent)             → id del cargo (para source_transaction)
+//   ensureCustomer({ userId, username })       → id del cliente de Stripe (para guardar tarjetas)
+//   createCardSetup({ customer, userId })      → { id, clientSecret } del SetupIntent (formulario de tarjeta)
+//   retrieveCardSetup(id)                      → { status, customer, userId, card: { pm, brand, last4, expMonth, expYear } }
+//   chargeSaved({ payment, customer, paymentMethod, description }) → { ok, paymentIntent, chargeId, amount, currency } | { ok: false, code, message, requiresAction }
+//   detachCard(paymentMethod)
 //   createAccount({ sellerId, username })      → { id }
 //   accountLink(accountId)                     → url de onboarding (Stripe Connect Express)
 //   retrieveAccount(accountId)                 → estado normalizado de la cuenta conectada
@@ -120,6 +125,71 @@ function createStripeProvider({
       }
     },
 
+    // ── Tarjetas guardadas (para pujar y cobro automático al ganar) ──
+    async ensureCustomer({ userId, username }) {
+      const c = await stripe.customers.create({
+        description: `Remate Live · @${String(username).slice(0, 40)}`,
+        metadata: { app: APP_TAG, user_id: String(userId), username: String(username).slice(0, 40) },
+      }, { idempotencyKey: key(`customer-${userId}`) });
+      return c.id;
+    },
+
+    async createCardSetup({ customer, userId }) {
+      const si = await stripe.setupIntents.create({
+        customer,
+        payment_method_types: ['card'], // OXXO no se puede cobrar después sin el comprador
+        usage: 'off_session',
+        metadata: { app: APP_TAG, user_id: String(userId) },
+      });
+      return { id: si.id, clientSecret: si.client_secret };
+    },
+
+    async retrieveCardSetup(id) {
+      const si = await stripe.setupIntents.retrieve(id, { expand: ['payment_method'] });
+      const pm = si.payment_method && typeof si.payment_method === 'object' ? si.payment_method : null;
+      return {
+        status: si.status,
+        customer: typeof si.customer === 'object' && si.customer ? si.customer.id : si.customer,
+        userId: si.metadata && si.metadata.user_id,
+        app: si.metadata && si.metadata.app,
+        card: pm && pm.card ? { pm: pm.id, brand: pm.card.brand, last4: pm.card.last4, expMonth: pm.card.exp_month, expYear: pm.card.exp_year } : null,
+      };
+    },
+
+    /** Cobro sin el comprador presente (al ganar una subasta) con su tarjeta guardada. */
+    async chargeSaved({ payment, customer, paymentMethod, description }) {
+      try {
+        const pi = await stripe.paymentIntents.create({
+          amount: payment.amount,
+          currency: CURRENCY,
+          customer,
+          payment_method: paymentMethod,
+          payment_method_types: ['card'],
+          off_session: true,
+          confirm: true,
+          description: description || `${brandName} · pago #${payment.id}`,
+          transfer_group: `payment_${payment.id}`,
+          ...(statementSuffix ? { statement_descriptor_suffix: statementSuffix } : {}),
+          metadata: { app: APP_TAG, payment_id: String(payment.id), kind: 'saved_card' },
+        }, { idempotencyKey: key(`charge-${payment.id}`) });
+        if (pi.status !== 'succeeded') {
+          return { ok: false, code: pi.status, message: 'Tu banco pide confirmar el pago', requiresAction: true, paymentIntent: pi.id };
+        }
+        return {
+          ok: true, paymentIntent: pi.id, amount: pi.amount, currency: pi.currency,
+          chargeId: typeof pi.latest_charge === 'object' && pi.latest_charge ? pi.latest_charge.id : pi.latest_charge,
+        };
+      } catch (e) {
+        if (!e || (e.type !== 'StripeCardError' && e.code !== 'authentication_required')) throw e;
+        const d = declineMessage(e);
+        return { ok: false, ...d, requiresAction: e.code === 'authentication_required' };
+      }
+    },
+
+    async detachCard(paymentMethod) {
+      try { await stripe.paymentMethods.detach(paymentMethod); } catch { /* ya no estaba asociada */ }
+    },
+
     /** Evaluación antifraude de Stripe Radar del cargo de un pago: { level, score } o null. */
     async chargeRisk(paymentIntent) {
       const pi = await stripe.paymentIntents.retrieve(paymentIntent, { expand: ['latest_charge'] });
@@ -221,6 +291,25 @@ function createStripeProvider({
   };
 }
 
+/** Traduce los rechazos de tarjeta de Stripe a mensajes claros para el comprador. */
+const DECLINES = {
+  insufficient_funds: 'Fondos insuficientes',
+  card_declined: 'El banco rechazó el cargo',
+  expired_card: 'La tarjeta está vencida',
+  incorrect_cvc: 'El código de seguridad es incorrecto',
+  lost_card: 'La tarjeta fue reportada como perdida',
+  stolen_card: 'La tarjeta fue reportada como robada',
+  do_not_honor: 'El banco no autorizó el cargo',
+  processing_error: 'Error del banco al procesar; intenta de nuevo',
+  authentication_required: 'Tu banco pide confirmar el pago (3-D Secure)',
+  fraudulent: 'El banco bloqueó el cargo por seguridad',
+  card_velocity_exceeded: 'Superaste el límite de cargos de tu tarjeta',
+};
+function declineMessage(e) {
+  const code = (e && (e.decline_code || e.code)) || 'card_declined';
+  return { code, message: DECLINES[code] || DECLINES[e && e.code] || 'No se pudo cobrar la tarjeta' };
+}
+
 function normAccount(a) {
   return {
     id: a.id,
@@ -255,6 +344,11 @@ function createDisabledProvider() {
     retrieveCheckout: off,
     expireCheckout: async () => {},
     chargeForIntent: off,
+    ensureCustomer: off,
+    createCardSetup: off,
+    retrieveCardSetup: off,
+    chargeSaved: off,
+    detachCard: async () => {},
     refund: off,
     transfer: off,
     createAccount: off,
@@ -283,6 +377,12 @@ function createSimulatedProvider({ publicUrl = '' } = {}) {
     async chargeForIntent() { return id('ch'); },
     async refund() { return { id: id('re') }; },
     async transfer() { return { id: id('tr') }; },
+    async ensureCustomer() { return id('cus'); },
+    // En modo simulado la tarjeta se guarda al instante (Visa de prueba).
+    async createCardSetup() { return { id: id('seti'), clientSecret: null, simulated: true }; },
+    async retrieveCardSetup() { return { status: 'succeeded', customer: null, userId: null, card: { pm: id('pm'), brand: 'visa', last4: '4242', expMonth: 12, expYear: new Date().getFullYear() + 3 } }; },
+    async chargeSaved({ payment }) { return { ok: true, paymentIntent: id('pi'), chargeId: id('ch'), amount: payment.amount, currency: CURRENCY }; },
+    async detachCard() {},
     async createAccount() { return { id: id('acct') }; },
     async accountLink() { return `${base}/#/tienda/ganancias?stripe=return`; },
     async retrieveAccount(accountId) {

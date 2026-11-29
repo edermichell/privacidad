@@ -71,6 +71,7 @@ const imagePath = (v, field) => {
   return s;
 };
 const parseJson = (s) => { try { return s ? JSON.parse(s) : null; } catch { return null; } };
+const money = (c) => `$${(c / 100).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 function createMarket({
   db,
@@ -86,11 +87,14 @@ function createMarket({
   unpaidCancelMs = 72 * HOUR, //      y tras este, se cancela automáticamente con una falta (strike)
   maxStrikes = 3,
   newSellerHoldMs = NEW_SELLER_HOLD_MS,
+  requireCardToBid = null, //            null = solo con Stripe real: para pujar hay que tener tarjeta guardada
   newBuyerLimit = 500000, //              tope (centavos) de compras/pujas sin pagar para cuentas sin compras pagadas
   referralZeroFee = true, //               0 % de comisión con compradores referidos por el vendedor // retención para vendedores con menos de 3 ventas depositadas
 }) {
   const timers = new Map();
   const chatRate = new Map();
+  const cardToBid = requireCardToBid == null ? payments.name === 'stripe' : !!requireCardToBid;
+  const MAX_CHARGE_ATTEMPTS = 5;
 
   // ───────────────────────── Serializadores ─────────────────────────
   const publicUser = (u) => u && {
@@ -176,6 +180,7 @@ function createMarket({
       shippingCost: s.shipping_cost,
       shippingNote: s.shipping_note,
       pickupLocation: s.pickup_location,
+      notes: s.notes || '',
       viewers: s.status === 'live' ? hub.viewers(s.id) : 0,
       giveaway: g ? { title: g.title, more: giveaways - 1 } : null,
     };
@@ -230,6 +235,13 @@ function createMarket({
       refunded: !!o.refund_id,
       transferred: o.transfer_status === 'done',
       hold: !!o.hold,
+      auctionId: o.auction_id || null,
+      chargeStatus: o.status === 'pending_payment' ? o.charge_status || null : null,
+      chargeError: o.status === 'pending_payment' ? o.charge_error || null : null,
+      chargeAttempts: o.charge_attempts || 0,
+      canRetryCharge: o.status === 'pending_payment' && ['failed', 'action_required'].includes(o.charge_status) && (o.charge_attempts || 0) < MAX_CHARGE_ATTEMPTS,
+      canSecondChance: o.status === 'pending_payment' && o.source === 'auction' && !!o.auction_id && !o.payment_id
+        && (['failed', 'action_required'].includes(o.charge_status) || now() - o.created_at > unpaidGraceMs),
       trackingUrl: trackingUrl(o.carrier, o.tracking),
       shipBy: o.status === 'paid' && o.fulfillment === 'ship' && o.paid_at ? o.paid_at + SHIP_BY_MS : null,
       lateShipment: o.status === 'paid' && o.fulfillment === 'ship' && !!o.paid_at && now() - o.paid_at > SHIP_BY_MS,
@@ -473,6 +485,7 @@ function createMarket({
     const u = mustUser(userId);
     if (!verifyPassword(String(password || '').slice(0, 200), u.password_hash)) fail(400, 'Contraseña incorrecta');
     requireSecondFactor(userId, code);
+    if (u.card_pm) payments.detachCard(u.card_pm).catch(() => {});
     const open = (sql) => db.get(sql, userId, userId).n;
     if (open("SELECT COUNT(*) n FROM orders WHERE (buyer_id = ? OR seller_id = ?) AND status IN ('paid','shipped')")) {
       fail(409, 'Tienes pedidos en curso. Espera a que se entreguen o cancélalos antes de eliminar tu cuenta.');
@@ -493,7 +506,7 @@ function createMarket({
       db.run('DELETE FROM messages WHERE from_id = ? OR to_id = ?', userId, userId);
       db.run(
         `UPDATE users SET username = ?, display_name = 'Cuenta eliminada', bio = '', avatar = NULL, address = NULL, pickup_location = '',
-         password_hash = ?, totp_secret = NULL, totp_enabled = 0, recovery_codes = NULL, deleted_at = ? WHERE id = ?`,
+         password_hash = ?, totp_secret = NULL, totp_enabled = 0, recovery_codes = NULL, card_pm = NULL, card_brand = NULL, card_last4 = NULL, card_exp = NULL, deleted_at = ? WHERE id = ?`,
         `eliminado_${userId}`, `deleted$${crypto.randomBytes(16).toString('hex')}`, now(), userId,
       );
     });
@@ -575,6 +588,7 @@ function createMarket({
    */
   function assertBuyerLimit(userId, amount, { exceptAuction = null } = {}) {
     if (!newBuyerLimit) return;
+    if (cardToBid && cardOf(mustUser(userId))) return; // con tarjeta verificada, el cobro automático es la garantía
     if (db.get('SELECT 1 FROM orders WHERE buyer_id = ? AND paid_at IS NOT NULL LIMIT 1', userId)) return;
     const pending = db.get("SELECT COALESCE(SUM(price * quantity), 0) n FROM orders WHERE buyer_id = ? AND status = 'pending_payment'", userId).n;
     const leading = db.get(
@@ -616,6 +630,7 @@ function createMarket({
       canSell: canSell(u),
       stripe: stripeStatus(u),
       twoFactor: !!u.totp_enabled,
+      card: cardOf(u),
       recoveryCodesLeft: u.totp_enabled ? (parseJson(u.recovery_codes) || []).length : 0,
       counts: {
         notifications: db.get('SELECT COUNT(*) n FROM notifications WHERE user_id = ? AND is_read = 0', userId).n,
@@ -746,6 +761,7 @@ function createMarket({
       shippingCost: data.shippingCost !== undefined ? cents(data.shippingCost, 'Costo de envío') : base.shipping_cost,
       shippingNote: data.shippingNote !== undefined ? str(data.shippingNote, 60, 'Nota de envío', { required: false }) : base.shipping_note,
       pickupLocation: data.pickupLocation !== undefined ? str(data.pickupLocation, 120, 'Punto de entrega', { required: false }) : base.pickup_location,
+      notes: data.notes !== undefined ? str(data.notes, 1000, 'Notas', { required: false }) || null : base.notes ?? null,
     };
   }
 
@@ -761,9 +777,9 @@ function createMarket({
       ...data,
     });
     const id = db.insert(
-      `INSERT INTO shows (seller_id, title, description, category, cover, scheduled_at, shipping_cost, shipping_note, pickup_location, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      sellerId, v.title, v.description, v.category, v.cover, v.scheduledAt, v.shippingCost, v.shippingNote || 'Envío nacional', v.pickupLocation, now(),
+      `INSERT INTO shows (seller_id, title, description, category, cover, scheduled_at, shipping_cost, shipping_note, pickup_location, notes, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      sellerId, v.title, v.description, v.category, v.cover, v.scheduledAt, v.shippingCost, v.shippingNote || 'Envío nacional', v.pickupLocation, v.notes, now(),
     );
     if (data.goLive) return startShow(sellerId, id);
     for (const f of db.all('SELECT follower_id FROM follows WHERE seller_id = ?', sellerId)) {
@@ -777,8 +793,8 @@ function createMarket({
     if (s.status === 'ended') fail(400, 'La transmisión ya terminó');
     const v = showInput(data, s);
     db.run(
-      `UPDATE shows SET title = ?, description = ?, category = ?, cover = ?, scheduled_at = ?, shipping_cost = ?, shipping_note = ?, pickup_location = ? WHERE id = ?`,
-      v.title, v.description, v.category, v.cover, v.scheduledAt, v.shippingCost, v.shippingNote, v.pickupLocation, s.id,
+      `UPDATE shows SET title = ?, description = ?, category = ?, cover = ?, scheduled_at = ?, shipping_cost = ?, shipping_note = ?, pickup_location = ?, notes = ? WHERE id = ?`,
+      v.title, v.description, v.category, v.cover, v.scheduledAt, v.shippingCost, v.shippingNote, v.pickupLocation, v.notes, s.id,
     );
     const out = showOut(mustShow(id));
     hub.toShow(s.id, { type: 'show', show: out });
@@ -931,6 +947,7 @@ function createMarket({
       assertNotBanned(a.seller_id, userId);
       assertCanBuy(userId);
       if (a.leader_id === userId) fail(400, 'Ya vas ganando esta subasta');
+      if (cardToBid) assertCardReady(userId);
       const min = minNextBid(a);
       const value = amount === undefined || amount === null ? min : cents(amount, 'Puja');
       if (value < min) fail(400, `La puja mínima es $${(min / 100).toFixed(2)}`);
@@ -967,6 +984,7 @@ function createMarket({
         const orderId = createOrder({
           buyerId: a.leader_id, sellerId: a.seller_id, showId: a.show_id, listing: l, price: a.current_bid, quantity: 1, source: 'auction',
         });
+        db.run('UPDATE orders SET auction_id = ? WHERE id = ?', a.id, orderId);
         return { a: db.get('SELECT * FROM auctions WHERE id = ?', a.id), orderId, l };
       }
       db.run("UPDATE auctions SET status = 'unsold', ends_at = MIN(ends_at, ?) WHERE id = ?", now(), a.id);
@@ -981,8 +999,13 @@ function createMarket({
     if (done.orderId) {
       const winner = userById(done.a.leader_id);
       systemChat(done.a.show_id, `🏆 @${winner.username} ganó "${done.l.title}" por $${(done.a.current_bid / 100).toFixed(2)}`);
-      notify(winner.id, `¡Ganaste "${done.l.title}"! Completa tu pago.`, '#/pedidos');
       notify(done.a.seller_id, `Vendiste "${done.l.title}" a @${winner.username}`, '#/tienda/ventas');
+      if (winner.card_pm) {
+        // Cobro automático a la tarjeta guardada (fuera de la transacción y sin frenar la subasta).
+        setImmediate(() => autoCharge(done.orderId).catch((e) => console.error('Cobro automático', done.orderId, e && e.message)));
+      } else {
+        notify(winner.id, `¡Ganaste "${done.l.title}"! Completa tu pago.`, '#/pedidos');
+      }
     } else {
       systemChat(done.a.show_id, `"${done.l.title}" quedó sin pujas.`);
     }
@@ -1359,7 +1382,57 @@ function createMarket({
    * vendedor y transmisión: si ya pagaste envío en ese show, lo demás va combinado.
    * Con Stripe devuelve { client_secret } para montar el formulario de pago integrado.
    */
-  async function checkout(userId, { orderIds, fulfillment = 'ship', address } = {}) {
+  /** Crea el registro de pago (con envío combinado) y aparta los pedidos. Debe llamarse dentro de db.tx. */
+  function preparePayment(userId, ids, fulfillment, addr) {
+    const charged = new Set();
+    const rows = ids.map((id) => {
+      const o = mustOrder(id);
+      if (o.buyer_id !== userId) fail(403, 'Ese pedido no es tuyo');
+      if (o.status !== 'pending_payment') fail(400, `El pedido #${o.id} ya fue pagado o cancelado`);
+      if (o.payment_id) fail(409, `El pedido #${o.id} tiene un pago en proceso`);
+      return o;
+    });
+    const allocations = [];
+    const items = [];
+    const shippingBySeller = new Map();
+    for (const o of rows) {
+      const seller = userById(o.seller_id);
+      if (seller.suspended_at) fail(403, `@${seller.username} no está disponible; cancela ese pedido`);
+      const show = o.show_id ? db.get('SELECT * FROM shows WHERE id = ?', o.show_id) : null;
+      let shipping = 0;
+      if (fulfillment === 'pickup') {
+        const pickup = (show && show.pickup_location) || seller.pickup_location;
+        if (!pickup) fail(400, `@${seller.username} no ofrece entrega en persona`);
+      } else {
+        const group = `${o.seller_id}:${o.show_id || 'o' + o.id}`;
+        const already = o.show_id && db.get(
+          `SELECT 1 FROM orders WHERE buyer_id = ? AND seller_id = ? AND show_id = ? AND fulfillment = 'ship'
+           AND status IN ('paid','shipped','delivered') AND shipping_cost > 0`, userId, o.seller_id, o.show_id,
+        );
+        if (!already && !charged.has(group)) {
+          shipping = show ? show.shipping_cost : seller.shipping_cost;
+          charged.add(group);
+        }
+      }
+      allocations.push({ orderId: o.id, shipping });
+      if (o.price > 0) items.push({ name: o.title, description: `Pedido #${o.id} · @${seller.username}`, unitAmount: o.price, quantity: o.quantity });
+      if (shipping) shippingBySeller.set(seller.username, (shippingBySeller.get(seller.username) || 0) + shipping);
+    }
+    for (const [username, amount] of shippingBySeller) items.push({ name: `Envío · @${username}`, unitAmount: amount, quantity: 1 });
+    const amount = rows.reduce((t, o) => t + o.price * o.quantity, 0) + allocations.reduce((t, a) => t + a.shipping, 0);
+    const provider = amount === 0 ? 'free' : payments.name;
+    if (amount > 0 && amount < payments.minCharge) {
+      fail(400, `El pago mínimo con tarjeta es ${(payments.minCharge / 100).toFixed(2)} MXN. Junta más pedidos o elige entrega en persona.`);
+    }
+    const paymentId = db.insert(
+      `INSERT INTO payments (buyer_id, provider, amount, fulfillment, address, allocations, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      userId, provider, amount, fulfillment, addr ? JSON.stringify(addr) : null, JSON.stringify(allocations), now(),
+    );
+    db.run(`UPDATE orders SET payment_id = ? WHERE id IN (${ids.map(() => '?').join(',')})`, paymentId, ...ids);
+    return { paymentId, amount, items, provider };
+  }
+
+  async function checkout(userId, { orderIds, fulfillment = 'ship', address, useSavedCard = false } = {}) {
     if (!Array.isArray(orderIds) || !orderIds.length || orderIds.length > 100) fail(400, 'Selecciona pedidos a pagar');
     if (!['ship', 'pickup'].includes(fulfillment)) fail(400, 'Método de entrega inválido');
     const ids = [...new Set(orderIds.map(Number))];
@@ -1388,57 +1461,15 @@ function createMarket({
       }
     }
 
-    const prep = db.tx(() => {
-      const charged = new Set();
-      const rows = ids.map((id) => {
-        const o = mustOrder(id);
-        if (o.buyer_id !== userId) fail(403, 'Ese pedido no es tuyo');
-        if (o.status !== 'pending_payment') fail(400, `El pedido #${o.id} ya fue pagado o cancelado`);
-        if (o.payment_id) fail(409, `El pedido #${o.id} tiene un pago en proceso`);
-        return o;
-      });
-      const allocations = [];
-      const items = [];
-      const shippingBySeller = new Map();
-      for (const o of rows) {
-        const seller = userById(o.seller_id);
-        if (seller.suspended_at) fail(403, `@${seller.username} no está disponible; cancela ese pedido`);
-        const show = o.show_id ? db.get('SELECT * FROM shows WHERE id = ?', o.show_id) : null;
-        let shipping = 0;
-        if (fulfillment === 'pickup') {
-          const pickup = (show && show.pickup_location) || seller.pickup_location;
-          if (!pickup) fail(400, `@${seller.username} no ofrece entrega en persona`);
-        } else {
-          const group = `${o.seller_id}:${o.show_id || 'o' + o.id}`;
-          const already = o.show_id && db.get(
-            `SELECT 1 FROM orders WHERE buyer_id = ? AND seller_id = ? AND show_id = ? AND fulfillment = 'ship'
-             AND status IN ('paid','shipped','delivered') AND shipping_cost > 0`, userId, o.seller_id, o.show_id,
-          );
-          if (!already && !charged.has(group)) {
-            shipping = show ? show.shipping_cost : seller.shipping_cost;
-            charged.add(group);
-          }
-        }
-        allocations.push({ orderId: o.id, shipping });
-        if (o.price > 0) items.push({ name: o.title, description: `Pedido #${o.id} · @${seller.username}`, unitAmount: o.price, quantity: o.quantity });
-        if (shipping) shippingBySeller.set(seller.username, (shippingBySeller.get(seller.username) || 0) + shipping);
-      }
-      for (const [username, amount] of shippingBySeller) items.push({ name: `Envío · @${username}`, unitAmount: amount, quantity: 1 });
-      const amount = rows.reduce((t, o) => t + o.price * o.quantity, 0) + allocations.reduce((t, a) => t + a.shipping, 0);
-      const provider = amount === 0 ? 'free' : payments.name;
-      if (amount > 0 && amount < payments.minCharge) {
-        fail(400, `El pago mínimo con tarjeta es ${(payments.minCharge / 100).toFixed(2)} MXN. Junta más pedidos o elige entrega en persona.`);
-      }
-      const paymentId = db.insert(
-        `INSERT INTO payments (buyer_id, provider, amount, fulfillment, address, allocations, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        userId, provider, amount, fulfillment, addr ? JSON.stringify(addr) : null, JSON.stringify(allocations), now(),
-      );
-      db.run(`UPDATE orders SET payment_id = ? WHERE id IN (${ids.map(() => '?').join(',')})`, paymentId, ...ids);
-      return { paymentId, amount, items, provider };
-    });
+    const prep = db.tx(() => preparePayment(userId, ids, fulfillment, addr));
 
     if (prep.provider === 'free') {
       completePayment(prep.paymentId, { amountTotal: 0, currency: 'mxn' });
+      return { paid: true, payment: paymentOut(mustPayment(prep.paymentId)), orders: buyerOrders(userId).filter((o) => ids.includes(o.id)) };
+    }
+    if (useSavedCard) {
+      const r = await chargeWithCard(prep.paymentId, buyer);
+      if (!r.ok) fail(402, `No se pudo cobrar tu tarjeta: ${r.message}. Prueba con otra tarjeta.`, 'card_declined');
       return { paid: true, payment: paymentOut(mustPayment(prep.paymentId)), orders: buyerOrders(userId).filter((o) => ids.includes(o.id)) };
     }
     let res;
@@ -1522,6 +1553,195 @@ function createMarket({
     audit(p.buyer_id, 'payment_risk', `pago #${p.id}: riesgo ${r.level}${r.score != null ? ` (${r.score})` : ''}`);
     notifyAdmins(`🚨 Pago #${p.id} con riesgo ${r.level === 'highest' ? 'MUY ALTO' : 'elevado'} según Stripe. Sus pedidos quedan retenidos hasta que los revises.`, '#/admin?tab=retenidos');
     return r;
+  }
+
+  // ───────────────────────── Tarjeta guardada y cobro automático ─────────────────────────
+  const cardOf = (u) => (u && u.card_pm ? { brand: u.card_brand, last4: u.card_last4, exp: u.card_exp, expired: cardExpired(u.card_exp) } : null);
+  function cardExpired(exp) {
+    if (!exp) return false;
+    const d = new Date(now());
+    return exp < `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  }
+  function assertCardReady(userId) {
+    const u = mustUser(userId);
+    if (!u.card_pm) fail(402, 'Para pujar necesitas guardar una tarjeta. Solo se cobra si ganas.', 'card_required');
+    if (cardExpired(u.card_exp)) fail(402, 'Tu tarjeta guardada está vencida. Actualízala para seguir pujando.', 'card_required');
+    if (!u.address) fail(402, 'Agrega tu dirección de envío para pujar: si ganas, te cobramos y el vendedor te lo envía.', 'address_required');
+  }
+
+  /** Paso 1: prepara el formulario seguro de Stripe para guardar una tarjeta. */
+  async function cardSetup(userId) {
+    const u = mustUser(userId);
+    if (u.suspended_at) fail(403, 'Tu cuenta está suspendida');
+    let customer = u.stripe_customer;
+    if (!customer) {
+      customer = await payments.ensureCustomer({ userId, username: u.username });
+      db.run('UPDATE users SET stripe_customer = ? WHERE id = ?', customer, userId);
+    }
+    const si = await payments.createCardSetup({ customer, userId });
+    if (si.simulated) return { saved: true, card: await cardConfirm(userId, { setupId: si.id }) };
+    return { setupId: si.id, clientSecret: si.clientSecret };
+  }
+
+  /** Paso 2: el navegador confirmó la tarjeta con Stripe; se verifica con Stripe y se guarda la referencia. */
+  async function cardConfirm(userId, { setupId } = {}) {
+    if (typeof setupId !== 'string' || !/^seti_[A-Za-z0-9_]+$/.test(setupId)) fail(400, 'Referencia de tarjeta inválida');
+    const u = mustUser(userId);
+    const si = await payments.retrieveCardSetup(setupId);
+    if (payments.name !== 'simulated' && (si.customer !== u.stripe_customer || si.userId !== String(userId))) fail(403, 'Esa tarjeta no es tuya');
+    if (si.status !== 'succeeded' || !si.card) fail(400, 'Stripe aún no confirma la tarjeta. Intenta de nuevo.');
+    const c = si.card;
+    const exp = `${c.expYear}-${String(c.expMonth).padStart(2, '0')}`;
+    const old = u.card_pm;
+    db.run('UPDATE users SET card_pm = ?, card_brand = ?, card_last4 = ?, card_exp = ? WHERE id = ?', c.pm, c.brand, c.last4, exp, userId);
+    if (old && old !== c.pm) payments.detachCard(old).catch(() => {});
+    audit(userId, 'card_saved', `${c.brand} •••• ${c.last4}`);
+    notify(userId, `💳 Guardaste tu tarjeta ${String(c.brand).toUpperCase()} •••• ${c.last4}. Solo se cobra cuando ganas una subasta.`, '#/cuenta');
+    // Si tenía cobros rechazados, se reintentan con la tarjeta nueva.
+    for (const o of db.all("SELECT id FROM orders WHERE buyer_id = ? AND status = 'pending_payment' AND charge_status IN ('failed','action_required') AND payment_id IS NULL", userId)) {
+      setImmediate(() => autoCharge(o.id, { reason: 'tarjeta actualizada' }).catch(() => {}));
+    }
+    return cardOf(mustUser(userId));
+  }
+
+  async function cardRemove(userId) {
+    const u = mustUser(userId);
+    if (!u.card_pm) return { ok: true };
+    if (db.get("SELECT 1 FROM auctions WHERE leader_id = ? AND status = 'running'", userId)) {
+      fail(409, 'Vas ganando una subasta: no puedes quitar tu tarjeta hasta que termine.');
+    }
+    await payments.detachCard(u.card_pm);
+    db.run('UPDATE users SET card_pm = NULL, card_brand = NULL, card_last4 = NULL, card_exp = NULL WHERE id = ?', userId);
+    audit(userId, 'card_removed');
+    return { ok: true };
+  }
+
+  /** Cobra un pago ya preparado con la tarjeta guardada del comprador. */
+  async function chargeWithCard(paymentId, buyer) {
+    const p = mustPayment(paymentId);
+    if (!buyer.card_pm) { releasePayment(p.id, 'failed'); return { ok: false, code: 'no_card', message: 'No tienes tarjeta guardada' }; }
+    let r;
+    try {
+      r = await payments.chargeSaved({ payment: { id: p.id, amount: p.amount }, customer: buyer.stripe_customer, paymentMethod: buyer.card_pm });
+    } catch (e) {
+      console.error('Error al cobrar tarjeta guardada', p.id, e && e.message);
+      r = { ok: false, code: 'error', message: 'Stripe no respondió; intenta de nuevo en un momento' };
+    }
+    if (r.ok) {
+      completePayment(p.id, { amountTotal: r.amount, currency: r.currency, paymentIntent: r.paymentIntent, chargeId: r.chargeId });
+      return { ok: true };
+    }
+    releasePayment(p.id, 'failed');
+    if (r.paymentIntent) db.run('UPDATE payments SET payment_intent = ? WHERE id = ?', r.paymentIntent, p.id);
+    return r;
+  }
+
+  /**
+   * Cobro automático de un pedido ganado en subasta con la tarjeta guardada.
+   * Si falla, el comprador puede actualizar su tarjeta o pagar a mano, y el vendedor
+   * puede reintentar o dárselo al siguiente postor (segunda oportunidad).
+   */
+  async function autoCharge(orderId, { by = null, reason = 'subasta ganada' } = {}) {
+    const claimed = db.run(
+      `UPDATE orders SET charge_status = 'charging', charge_attempts = charge_attempts + 1, last_charge_at = ?
+       WHERE id = ? AND status = 'pending_payment' AND payment_id IS NULL AND (charge_status IS NULL OR charge_status != 'charging')`,
+      now(), Number(orderId),
+    ).changes;
+    if (!claimed) return { ok: false, code: 'busy', message: 'El pedido ya se está cobrando o no está pendiente' };
+    const o = mustOrder(orderId);
+    const buyer = mustUser(o.buyer_id);
+    const failWith = (code, message, requiresAction = false) => {
+      db.run('UPDATE orders SET charge_status = ?, charge_error = ? WHERE id = ?', requiresAction ? 'action_required' : 'failed', message, o.id);
+      audit(o.buyer_id, 'charge_failed', `pedido #${o.id}: ${code} ${message}`);
+      notify(o.buyer_id, `❌ No pudimos cobrar "${o.title}" (${money(o.price)}): ${message}. Actualiza tu tarjeta o paga desde tu pedido para no perderlo.`, `#/pedido/${o.id}`);
+      notify(o.seller_id, `⚠️ El cobro de "${o.title}" a @${buyer.username} falló (${message}). Puedes reintentar o dárselo al siguiente postor.`, `#/pedido/${o.id}`);
+      hub.toUser(o.seller_id, { type: 'charge', orderId: o.id, ok: false });
+      return { ok: false, code, message };
+    };
+    let addr;
+    try { addr = cleanAddress(parseJson(buyer.address)); } catch { return failWith('address', 'Falta tu dirección de envío', true); }
+    let prep;
+    try {
+      prep = db.tx(() => preparePayment(buyer.id, [o.id], 'ship', addr));
+    } catch (e) {
+      return failWith('prepare', e instanceof AppError ? e.message : 'No se pudo preparar el cobro');
+    }
+    if (prep.provider === 'free') { completePayment(prep.paymentId, { amountTotal: 0, currency: 'mxn' }); return { ok: true }; }
+    const r = await chargeWithCard(prep.paymentId, buyer);
+    if (!r.ok) return failWith(r.code, r.message, !!r.requiresAction);
+    db.run("UPDATE orders SET charge_status = 'paid', charge_error = NULL WHERE id = ?", o.id);
+    audit(o.buyer_id, 'charge_ok', `pedido #${o.id} (${reason})${by ? ` por #${by}` : ''}`);
+    notify(o.buyer_id, `✅ ¡Es tuyo! Cobramos ${money(prep.amount)} a tu tarjeta •••• ${buyer.card_last4} por "${o.title}".`, `#/pedido/${o.id}`);
+    hub.toUser(o.seller_id, { type: 'charge', orderId: o.id, ok: true });
+    return { ok: true, amount: prep.amount };
+  }
+
+  /** Reintento manual del cobro (vendedor, comprador o administración). */
+  async function retryCharge(userId, orderId) {
+    const o = mustOrder(orderId);
+    const u = mustUser(userId);
+    if (o.buyer_id !== userId && o.seller_id !== userId && u.role !== 'admin') fail(404, 'Pedido no encontrado');
+    if (o.status !== 'pending_payment' || !['failed', 'action_required'].includes(o.charge_status)) fail(400, 'Este pedido no tiene un cobro rechazado');
+    if ((o.charge_attempts || 0) >= MAX_CHARGE_ATTEMPTS) fail(429, 'Se alcanzó el máximo de intentos. Ofrécelo a otro postor o pide al comprador pagar a mano.');
+    if (o.last_charge_at && now() - o.last_charge_at < 60_000) fail(429, 'Espera un minuto antes de reintentar el cobro.');
+    if (!mustUser(o.buyer_id).card_pm) fail(409, 'El comprador ya no tiene tarjeta guardada; puede pagar desde su pedido.');
+    const r = await autoCharge(o.id, { by: userId, reason: 'reintento' });
+    return { ...r, order: orderOut(mustOrder(o.id)) };
+  }
+
+  /** Postores que pueden recibir el artículo si el ganador no paga (su puja más alta en esa subasta). */
+  function secondChanceOptions(sellerId, orderId) {
+    const o = mustOrder(orderId);
+    if (o.seller_id !== sellerId) fail(404, 'Pedido no encontrado');
+    if (!o.auction_id) return [];
+    return db.all(
+      `SELECT b.user_id, MAX(b.amount) amount FROM bids b WHERE b.auction_id = ? AND b.user_id != ?
+       GROUP BY b.user_id ORDER BY amount DESC LIMIT 5`, o.auction_id, o.buyer_id,
+    ).map((r) => {
+      const u = userById(r.user_id);
+      const banned = db.get('SELECT 1 FROM show_bans WHERE seller_id = ? AND user_id = ?', sellerId, r.user_id);
+      const eligible = !!u && !u.suspended_at && !u.deleted_at && u.strikes < maxStrikes && !banned && (!cardToBid || (!!u.card_pm && !cardExpired(u.card_exp)));
+      return { user: publicUser(u), amount: r.amount, hasCard: !!(u && u.card_pm), eligible };
+    });
+  }
+
+  /** Segunda oportunidad: el pedido pasa al postor elegido por su puja máxima y se le cobra. */
+  async function offerSecondChance(sellerId, orderId, { userId } = {}) {
+    const o = mustOrder(orderId);
+    if (o.seller_id !== sellerId) fail(404, 'Pedido no encontrado');
+    const out = orderOut(o);
+    if (!out.canSecondChance) fail(400, 'Solo puedes ofrecerlo a otro postor si el cobro al ganador falló o no pagó a tiempo.');
+    const pick = secondChanceOptions(sellerId, o.id).find((c) => c.user && c.user.id === Number(userId));
+    if (!pick) fail(404, 'Ese postor no participó en la subasta');
+    if (!pick.eligible) fail(400, 'Ese postor no puede comprar ahora (sin tarjeta, suspendido o bloqueado).');
+    const newId = db.tx(() => {
+      const r = db.run("UPDATE orders SET status = 'cancelled', cancelled_at = ?, charge_error = 'Pasó al siguiente postor' WHERE id = ? AND status = 'pending_payment' AND payment_id IS NULL", now(), o.id);
+      if (!r.changes) fail(409, 'El comprador está pagando en este momento; espera un minuto.');
+      db.run('UPDATE users SET strikes = strikes + 1 WHERE id = ?', o.buyer_id);
+      const id = createOrder({
+        buyerId: pick.user.id, sellerId, showId: o.show_id, listing: { id: o.listing_id, title: o.title, image: o.image },
+        price: pick.amount, quantity: 1, source: 'auction',
+      });
+      db.run('UPDATE orders SET auction_id = ? WHERE id = ?', o.auction_id, id);
+      return id;
+    });
+    audit(sellerId, 'second_chance', `pedido #${o.id} de @${out.buyer.username} → #${newId} para @${pick.user.username} por ${pick.amount}`);
+    audit(o.buyer_id, 'strike', `cobro no completado en pedido #${o.id}`);
+    notify(o.buyer_id, `Tu pedido #${o.id} "${o.title}" se canceló porque no se pudo cobrar, y pasó a otro postor. Esto cuenta como una falta.`, '#/pedidos');
+    notify(pick.user.id, `🎉 ¡Segunda oportunidad! "${o.title}" es tuyo por tu puja de ${money(pick.amount)}.`, `#/pedido/${newId}`);
+    const buyer = mustUser(pick.user.id);
+    const charge = buyer.card_pm ? await autoCharge(newId, { by: sellerId, reason: 'segunda oportunidad' }) : { ok: false, code: 'manual', message: 'El comprador pagará a mano' };
+    return { order: orderOut(mustOrder(newId)), charge };
+  }
+
+  /** Notas fijadas del show (reglas, envíos, horarios): se actualizan en vivo para todos. */
+  function setShowNotes(sellerId, showId, { notes } = {}) {
+    const s = ownShow(sellerId, showId);
+    if (s.status === 'ended') fail(400, 'La transmisión ya terminó');
+    const v = str(notes, 1000, 'Notas', { required: false });
+    db.run('UPDATE shows SET notes = ? WHERE id = ?', v || null, s.id);
+    hub.toShow(s.id, { type: 'notes', showId: s.id, notes: v });
+    return { notes: v };
   }
 
   /** Al volver de Stripe Checkout: confirma el estado real del pago. */
@@ -2357,6 +2577,7 @@ function createMarket({
       commissionRate, categories: CATEGORIES, conditions: CONDITIONS, currency: 'MXN', antiSnipeSeconds: antiSnipeMs / 1000,
       payments: payments.name, minCharge: payments.minCharge, requireSellerPayouts, unpaidGraceHours: unpaidGraceMs / HOUR,
       newBuyerLimit,
+      cardToBid,
     };
   }
 
@@ -2381,6 +2602,7 @@ function createMarket({
     loginTwoFactor, twoFactorSetup, twoFactorEnable, twoFactorDisable, exportData, deleteAccount,
     getOrder, releaseEligible, createTicket, getTicket, listTickets, replyTicket, closeTicket,
     adminUsers, adminResetStrikes, adminTickets, adminHeldOrders, adminResolveOrder, adminSecurity, adminUnlock,
+    cardSetup, cardConfirm, cardRemove, autoCharge, retryCharge, secondChanceOptions, offerSecondChance, setShowNotes,
     banUser, listBans, report, adminOverview, adminReports, resolveReport, suspendUser, adminAudit,
     listNotifications, readNotifications, conversations, thread, sendMessage, search, stop,
     showSeller: (id) => { const s = db.get('SELECT seller_id FROM shows WHERE id = ?', Number(id)); return s ? s.seller_id : null; },

@@ -95,6 +95,9 @@ Los administradores se nombran desde el servidor (nunca desde la app): `npm run 
 - Sala en vivo: video del vendedor, chat, **pujas con un toque** o monto personalizado, aviso “te superaron”, compra directa desde la tienda del show, participación en sorteos.
 - **Pedidos**: por pagar → pagado → enviado (paquetería + guía) → entregado; cancelar antes de pagar; confirmar recepción; reseñas de 1–5 ★.
 - **Envío combinado**: se cobra un solo envío por vendedor y transmisión, aunque ganes varias subastas.
+- **Tarjeta para pujar** (con Stripe): para pujar hay que guardar una tarjeta y una dirección. La tarjeta la guarda Stripe (SetupIntent, nunca pasa por el servidor) y **solo se cobra si ganas**: al cerrar la subasta se cobra automáticamente el precio más el envío. Elimina las pujas falsas. También permite **pagar con un toque** en compras directas.
+- **Cobro rechazado**: el comprador recibe el motivo en español (fondos insuficientes, tarjeta vencida, 3-D Secure…) y puede actualizar su tarjeta (se reintenta solo) o pagar con otro método. El vendedor puede **reintentar el cobro** (máx. 5 intentos, 1 por minuto) o dar una **segunda oportunidad**: elige a otro postor de la subasta y se le cobra automáticamente su puja más alta; el pedido original se cancela y cuenta como falta.
+- **Notas del show**: el vendedor fija reglas, días de envío o el programa del show; se ven arriba del chat y se actualizan al instante para todos.
 - Envío a domicilio o entrega en persona (si el vendedor la ofrece).
 - Búsqueda, categorías, perfiles de tienda, seguir, recordatorios de shows, notificaciones y mensajes directos en tiempo real.
 

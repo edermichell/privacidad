@@ -348,6 +348,21 @@ const MIGRATIONS = [
   CREATE INDEX IF NOT EXISTS audit_user_action_ip ON audit_log(user_id, action, ip);
   CREATE INDEX IF NOT EXISTS audit_action_time ON audit_log(action, created_at);
   `,
+  `
+  -- Tarjeta guardada para pujar, cobro automático al ganar, segunda oportunidad y notas del show
+  ALTER TABLE users ADD COLUMN stripe_customer TEXT;
+  ALTER TABLE users ADD COLUMN card_pm TEXT;            -- id del método de pago en Stripe (nunca el número)
+  ALTER TABLE users ADD COLUMN card_brand TEXT;
+  ALTER TABLE users ADD COLUMN card_last4 TEXT;
+  ALTER TABLE users ADD COLUMN card_exp TEXT;           -- AAAA-MM
+  ALTER TABLE orders ADD COLUMN auction_id INTEGER REFERENCES auctions(id);
+  ALTER TABLE orders ADD COLUMN charge_status TEXT;     -- charging | paid | failed | action_required
+  ALTER TABLE orders ADD COLUMN charge_error TEXT;
+  ALTER TABLE orders ADD COLUMN charge_attempts INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE orders ADD COLUMN last_charge_at INTEGER;
+  ALTER TABLE shows ADD COLUMN notes TEXT;
+  CREATE INDEX IF NOT EXISTS bids_auction_user ON bids(auction_id, user_id, amount);
+  `,
 ];
 
 function migrate(raw) {

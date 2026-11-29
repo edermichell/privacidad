@@ -589,6 +589,7 @@
         ${isOwner ? '' : `<button class="side-btn" id="b-report"><span class="c">${I.flag}</span>Reportar</button>`}
         <button class="side-btn" id="b-sound" hidden><span class="c">${I.mute}</span>Sonido</button>
       </div></div>
+        <div id="notes"></div>
         <div id="gws" class="stack" style="gap:8px"></div>
         <div id="flash"></div>
         <div id="auc"></div>
@@ -751,7 +752,12 @@
         const a = await api('POST', `/api/auctions/${auction.id}/bid`, { amount });
         if (navigator.vibrate) navigator.vibrate(30);
         if (a.id === auction.id) { auction = a; offset = a.serverNow - Date.now(); renderAuction(true); }
-      } catch (e) { fail(e); }
+      } catch (e) {
+        if (e.code === 'card_required' || e.code === 'address_required') {
+          return cardSheet({ reason: e.message, onDone: () => placeBid(amount) });
+        }
+        fail(e);
+      }
     }
 
     // Sorteos
@@ -1044,7 +1050,16 @@
         case 'giveaway': upsertGiveaway(msg.giveaway); break;
         case 'reaction': floatReaction(msg.emoji); break;
         case 'flash': flashSale = msg.flash; flashOffset = msg.flash.serverNow - Date.now(); renderFlash(true); break;
-        case 'show': show = { ...show, ...msg.show }; afterStatus(); break;
+        case 'show': show = { ...show, ...msg.show }; afterStatus(); renderNotes(); break;
+        case 'notes':
+          if (msg.showId === showId) {
+            const fresh = msg.notes && msg.notes !== show.notes;
+            show.notes = msg.notes;
+            if (fresh) notesOpen = true;
+            renderNotes();
+            if (fresh && !isOwner) { const n = $('.show-notes'); if (n) { n.classList.remove('flash-in'); void n.offsetWidth; n.classList.add('flash-in'); } }
+          }
+          break;
         case 'rtc': onRtc(msg); break;
         case 'rtc-peer-left':
           if (isOwner && peers.has(msg.cid)) { peers.get(msg.cid).close(); peers.delete(msg.cid); }
@@ -1056,6 +1071,44 @@
     rtJoin(showId);
     if (!isOwner && show.status === 'live') rtSend({ type: 'rtc', signal: { kind: 'want' } });
 
+    // Notas del show: fijadas arriba del chat; el vendedor las edita y todos las ven al momento.
+    let notesOpen = true;
+    function renderNotes() {
+      const el = $('#notes');
+      if (!el) return;
+      const txt = show.notes || '';
+      if (!txt && !isOwner) { el.innerHTML = ''; return; }
+      el.innerHTML = `<div class="show-notes ${notesOpen ? 'open' : ''}">
+        <button class="sn-head" id="sn-t"><span>📌 Notas del show</span>${isOwner ? '<span class="sn-edit" id="sn-e">✏️ Editar</span>' : `<span class="sn-chev">${notesOpen ? '▾' : '▸'}</span>`}</button>
+        ${notesOpen ? `<div class="sn-body">${txt ? esc(txt) : '<span class="muted">Agrega reglas, días de envío o lo que viene en el show. Todos lo verán al instante.</span>'}</div>` : ''}</div>`;
+      $('#sn-t').onclick = (e) => {
+        if (isOwner && e.target.closest('#sn-e')) return notesSheet();
+        notesOpen = !notesOpen;
+        renderNotes();
+      };
+    }
+    function notesSheet() {
+      const ns = sheet(`<h3>📌 Notas del show</h3><form class="stack" id="nf">
+        <textarea class="in" name="n" maxlength="1000" rows="6" placeholder="Ej.: 📦 Envíos martes y viernes · 🎯 Pujas desde $50 · 🔥 Al final, sorteo de un sobre">${esc(show.notes || '')}</textarea>
+        <div class="row small muted"><span class="grow">Se muestran fijadas a todos los espectadores.</span><span id="nc"></span></div>
+        <button class="btn primary block">Publicar notas</button></form>`);
+      const ta = $('textarea', ns.el);
+      const count = () => { $('#nc', ns.el).textContent = `${ta.value.length}/1000`; };
+      ta.oninput = count;
+      count();
+      $('#nf', ns.el).onsubmit = async (e) => {
+        e.preventDefault();
+        try {
+          const r = await api('PUT', `/api/shows/${showId}/notes`, { notes: ta.value });
+          show.notes = r.notes;
+          notesOpen = true;
+          renderNotes();
+          ns.close();
+          toast('📌 Notas publicadas', 'ok');
+        } catch (err) { fail(err); }
+      };
+    }
+    renderNotes();
     renderAuction();
     renderGiveaways();
     renderFlash();
@@ -1348,6 +1401,7 @@
           ${o.paymentPending === 'open' ? '<div class="small" style="color:var(--warn)">Pago iniciado sin terminar · puedes reintentarlo</div>' : ''}
           ${o.refunded ? '<div class="small" style="color:var(--ok)">↩︎ Reembolsado</div>' : ''}
           ${o.hold ? '<div class="small" style="color:var(--warn)">🛟 En revisión de soporte</div>' : ''}
+          ${o.chargeStatus === 'failed' || o.chargeStatus === 'action_required' ? `<div class="small" style="color:var(--live)">❌ Cobro rechazado: ${esc(o.chargeError || '')}${asBuyer ? ' · actualiza tu tarjeta' : ' · reintenta u ofrécelo a otro postor'}</div>` : ''}
           ${o.lateShipment ? `<div class="small" style="color:var(--live)">⏰ ${asBuyer ? 'El vendedor no envió a tiempo: puedes cancelar con reembolso' : '¡Envío atrasado! El comprador ya puede cancelar'}</div>`
             : o.shipBy && !asBuyer ? `<div class="small muted">Envía antes del ${esc(fmtDate(o.shipBy))}</div>` : ''}
           ${o.review ? `<div class="stars small">${'★'.repeat(o.review.rating)}</div>` : ''}
@@ -1395,6 +1449,15 @@
           <div class="small muted">${SOURCE[o.source]} · ${asBuyer ? `Vendedor @${esc(o.seller.username)}` : `Comprador @${esc(o.buyer.username)}`}${o.showTitle ? ` · ${esc(o.showTitle)}` : ''}</div>
           <span class="pill ${kind}">${label}</span> ${deposit}</div></div>
         ${o.hold ? `<div class="notice warn">🛟 Este pedido está en revisión de soporte${o.supportTicket ? ` · <a href="#/soporte/${o.supportTicket.id}">Ver solicitud #${o.supportTicket.id}</a>` : ''}. ${asSeller ? 'El depósito queda en pausa hasta que se resuelva.' : ''}</div>` : ''}
+        ${o.chargeStatus === 'failed' || o.chargeStatus === 'action_required' ? `<div class="notice bad charge-fail">
+          <b>❌ No se pudo cobrar ${asBuyer ? 'tu tarjeta' : `a @${esc(o.buyer.username)}`}</b><div class="small">${esc(o.chargeError || 'Cobro rechazado')} · intento ${o.chargeAttempts}</div>
+          <div class="small" style="margin-top:6px">${asBuyer ? 'Actualiza tu tarjeta (se reintenta solo) o paga con otro método antes de que el vendedor lo ofrezca a otro postor.' : 'Puedes reintentar el cobro o dárselo al siguiente postor con su puja más alta.'}</div>
+          <div class="btns" style="margin-top:10px">
+            ${asBuyer ? `<button class="btn primary sm" id="upd-card">💳 Actualizar tarjeta</button>` : ''}
+            ${o.canRetryCharge ? `<button class="btn ghost sm" id="retry">🔁 Reintentar cobro</button>` : ''}
+            ${asSeller && o.canSecondChance ? `<button class="btn live sm" id="second">🥈 Ofrecer a otro postor</button>` : ''}
+          </div></div>` : o.chargeStatus === 'charging' ? '<div class="notice">⏳ Cobrando a la tarjeta guardada…</div>' : ''}
+        ${asSeller && o.status === 'pending_payment' && o.canSecondChance && !o.chargeStatus ? `<div class="notice warn">⏰ @${esc(o.buyer.username)} no ha pagado a tiempo. <button class="btn live sm" id="second" style="margin-top:8px">🥈 Ofrecer a otro postor</button></div>` : ''}
         ${o.lateShipment ? `<div class="notice bad">⏰ ${asBuyer ? 'El vendedor no envió en 5 días. Puedes cancelar y recibir tu reembolso completo.' : 'El envío está atrasado: el comprador ya puede cancelar con reembolso.'}</div>` : ''}
         <ol class="timeline">${steps.map(([t, at, bad]) => `<li class="${at ? 'done' : ''} ${bad ? 'bad' : ''}"><b>${esc(t)}</b><span class="small muted">${at ? esc(fmtDate(at)) : 'Pendiente'}</span></li>`).join('')}</ol>
         ${o.tracking ? `<div class="item"><span class="grow">${I.truck} ${esc(o.carrier)} · <b>${esc(o.tracking)}</b></span>${o.trackingUrl ? `<a class="btn ghost sm" href="${esc(o.trackingUrl)}" target="_blank" rel="noopener noreferrer">Rastrear</a>` : ''}</div>` : ''}
@@ -1424,6 +1487,21 @@
     if (sh) sh.onclick = () => shipSheet([o], reload);
     const pr = $('#problem');
     if (pr) pr.onclick = () => ticketSheet({ orderId: o.id, category: asBuyer ? 'pedido' : 'vendedor', subject: `Pedido #${o.id}: ` });
+    const uc = $('#upd-card');
+    if (uc) uc.onclick = () => cardSheet({ reason: 'Al guardar la tarjeta nueva reintentamos el cobro automáticamente.', onDone: () => setTimeout(reload, 1500) });
+    const rt = $('#retry');
+    if (rt) rt.onclick = async () => {
+      rt.disabled = true;
+      rt.textContent = 'Cobrando…';
+      try {
+        const r = await api('POST', `/api/orders/${o.id}/retry-charge`);
+        toast(r.ok ? '✅ ¡Cobro aprobado!' : `❌ ${r.message}`, r.ok ? 'ok' : 'err', 5000);
+        if (r.ok) confetti(view);
+        reload();
+      } catch (e) { fail(e); rt.disabled = false; rt.textContent = '🔁 Reintentar cobro'; }
+    };
+    const sc = $('#second');
+    if (sc) sc.onclick = () => secondChanceSheet(o, reload);
   }
 
   const TICKET_CATS = { pedido: 'Problema con un pedido', pago: 'Pagos y reembolsos', cuenta: 'Mi cuenta', vendedor: 'Vender en Remate Live', otro: 'Otro' };
@@ -1581,7 +1659,8 @@
           : stripe
           ? '🔒 Pagas aquí mismo con el formulario seguro de Stripe, con tarjeta o en efectivo en OXXO. Remate Live nunca ve ni guarda los datos de tu tarjeta.'
           : '🧪 Modo demostración: no se realiza ningún cargo real.'}</p>
-        <button class="btn primary block" id="payb">Pagar</button>
+        ${stripe && state.me.card && !state.me.card.expired ? `<button type="button" class="btn primary block" id="payc">⚡ Pagar con ${cardChip(state.me.card)}</button><div class="or"><span>o</span></div>` : ''}
+        <button class="btn ${stripe && state.me.card ? 'ghost' : 'primary'} block" id="payb">Pagar</button>
       </form>`);
     const paint = () => {
       $$('#fm button', s.el).forEach((b) => b.classList.toggle('on', b.dataset.m === mode));
@@ -1595,6 +1674,20 @@
     $$('#fm button', s.el).forEach((b) => { b.onclick = () => { mode = b.dataset.m; paint(); }; });
     paint();
     if (state.config.payments === 'disabled') { $('#payb', s.el).disabled = true; $('#payb', s.el).textContent = 'Pagos en preparación'; }
+    const pc = $('#payc', s.el);
+    if (pc) pc.onclick = async () => {
+      const f = $('#pf', s.el);
+      pc.disabled = true;
+      pc.textContent = 'Cobrando…';
+      try {
+        const r = await api('POST', '/api/orders/checkout', { orderIds: sel.map((o) => o.id), fulfillment: mode, address: mode === 'ship' ? readAddress(f) : undefined, useSavedCard: true });
+        s.close();
+        toast(`✅ Pago aprobado · ${money(r.payment.amount)}`, 'ok', 5000);
+        await refreshMe();
+        ordersTab = 'active';
+        pageOrders({ query: new URLSearchParams() });
+      } catch (err) { fail(err); pc.disabled = false; pc.innerHTML = `⚡ Pagar con ${cardChip(state.me.card)}`; }
+    };
     $('#pf', s.el).onsubmit = async (e) => {
       e.preventDefault();
       const btn = $('#payb', s.el);
@@ -1677,6 +1770,81 @@
       fail(e);
       s.close();
     }
+  }
+
+  // ─────────── Tarjeta para pujar ───────────
+  async function cardSheet({ reason = '', onDone } = {}) {
+    if (!requireLogin()) return;
+    const needAddr = !state.me.address;
+    const has = state.me.card;
+    const s = sheet(`<h3>💳 ${has ? 'Cambiar tarjeta' : 'Tarjeta para pujar'}</h3>
+      ${reason ? `<div class="notice" style="margin-bottom:10px">${esc(reason)}</div>` : ''}
+      <div class="card-why">
+        <div><span>🔒</span><span>La guarda <b>Stripe</b>. Remate Live nunca ve ni guarda el número.</span></div>
+        <div><span>🏆</span><span><b>Solo se cobra si ganas</b> una subasta, con el envío incluido.</span></div>
+        <div><span>🚫</span><span>Así no hay pujas falsas: todos los postores son reales.</span></div>
+      </div>
+      <form class="stack" id="cf">
+        ${needAddr ? `<h4 style="margin:6px 0 0">Dirección de envío</h4>${addressFields({})}` : ''}
+        <div id="card-el" class="stripe-form"><div class="spinner" style="margin:30px auto"></div></div>
+        <button class="btn primary block" id="cfb" disabled>${needAddr ? 'Guardar dirección y tarjeta' : 'Guardar tarjeta'}</button>
+      </form>`);
+    const btn = $('#cfb', s.el);
+    let stripe = null;
+    let elements = null;
+    let simulated = false;
+    try {
+      const r = await api('POST', '/api/me/card/setup');
+      if (r.saved) {
+        simulated = true;
+        $('#card-el', s.el).innerHTML = `<div class="saved-card">${cardChip(r.card)}<span class="small muted">🧪 Modo demostración: se guardó una tarjeta de prueba.</span></div>`;
+      } else {
+        stripe = await getStripe();
+        elements = stripe.elements({ clientSecret: r.clientSecret, appearance: STRIPE_APPEARANCE });
+        $('#card-el', s.el).innerHTML = '';
+        elements.create('payment', { layout: 'tabs' }).mount($('#card-el', s.el));
+      }
+      btn.disabled = false;
+    } catch (e) { fail(e); s.close(); return; }
+    $('#cf', s.el).onsubmit = async (e) => {
+      e.preventDefault();
+      btn.disabled = true;
+      btn.textContent = 'Verificando con tu banco…';
+      try {
+        if (needAddr) await api('PATCH', '/api/me', { address: readAddress(e.target) });
+        if (!simulated) {
+          const res = await stripe.confirmSetup({ elements, redirect: 'if_required', confirmParams: { return_url: `${location.origin}/#/cuenta?tarjeta=1` } });
+          if (res.error) throw new Error(res.error.message);
+          await api('POST', '/api/me/card/confirm', { setupId: res.setupIntent.id });
+        }
+        await refreshMe();
+        s.close();
+        toast(`💳 Tarjeta lista${state.me.card ? ` · •••• ${state.me.card.last4}` : ''}. ¡Ya puedes pujar!`, 'ok', 4000);
+        if (onDone) onDone();
+      } catch (err) { fail(err); btn.disabled = false; btn.textContent = 'Intentar de nuevo'; }
+    };
+  }
+  const CARD_BRANDS = { visa: 'VISA', mastercard: 'Mastercard', amex: 'AMEX', carnet: 'Carnet' };
+  const cardChip = (c) => `<span class="card-chip ${esc(c.brand)}"><b>${esc(CARD_BRANDS[c.brand] || String(c.brand || '').toUpperCase())}</b> •••• ${esc(c.last4)}</span>`;
+
+  /** Segunda oportunidad: el vendedor elige a otro postor y se le cobra su puja máxima. */
+  async function secondChanceSheet(o, reload) {
+    const opts = await api('GET', `/api/orders/${o.id}/second-chance`);
+    const s = sheet(`<h3>Ofrecer a otro postor</h3>
+      <p class="small muted" style="margin-top:0">El cobro a @${esc(o.buyer.username)} no se completó. Elige a quién dárselo: se le cobra automáticamente <b>su puja más alta</b> con su tarjeta guardada. El pedido actual se cancela y cuenta como falta para @${esc(o.buyer.username)}.</p>
+      ${opts.length ? `<div class="list">${opts.map((c, i) => `<button class="item btn-item ${c.eligible ? '' : 'disabled'}" data-u="${c.user.id}" ${c.eligible ? '' : 'disabled'}>
+          <span class="rank">${i + 1}</span>${avatar(c.user, 'sm')}<span class="grow"><b>@${esc(c.user.username)}</b><span class="small muted block">${c.eligible ? (c.hasCard ? '💳 Tarjeta verificada' : 'Pagará a mano') : 'No disponible (sin tarjeta, suspendido o bloqueado)'}</span></span><b>${money(c.amount)}</b></button>`).join('')}</div>`
+        : empty('Nadie más pujó en esta subasta', I.users)}`);
+    $$('[data-u]', s.el).forEach((b) => { b.onclick = async () => {
+      const c = opts.find((x) => String(x.user.id) === b.dataset.u);
+      if (!(await confirmSheet(`¿Dárselo a @${c.user.username}?`, `Se le cobrará ${money(c.amount)} más envío con su tarjeta.`, 'Sí, ofrecer', 'primary'))) return;
+      try {
+        const r = await api('POST', `/api/orders/${o.id}/second-chance`, { userId: c.user.id });
+        s.close();
+        toast(r.charge.ok ? `✅ Cobrado a @${c.user.username}. ¡Vendido!` : `Pedido creado para @${c.user.username}: ${r.charge.message}`, r.charge.ok ? 'ok' : 'err', 5000);
+        go(`#/pedido/${r.order.id}`);
+      } catch (e) { fail(e); }
+    }; });
   }
 
   // ─────────── Mi tienda (vendedor) ───────────
@@ -1884,6 +2052,7 @@
         <div class="two"><label class="f">Costo de envío<div class="money-in"><input class="in" name="ship" inputmode="decimal" value="${esc(centsToInput(s ? s.shippingCost : me.shippingCost))}"></div></label>
         <label class="f">Nota de envío<input class="in" name="note" maxlength="60" value="${esc(s ? s.shippingNote : 'Envío nacional')}"></label></div>
         <label class="f">Entrega en persona (opcional)<input class="in" name="pickup" maxlength="120" value="${esc(s ? s.pickupLocation : me.pickupLocation)}" placeholder="Ej. Ciudad de México, Metro Insurgentes"></label>
+        <label class="f">📌 Notas del show (fijadas para todos)<textarea class="in" name="notes" maxlength="1000" placeholder="Reglas, días de envío, sorteos… Puedes cambiarlas en vivo.">${esc(s && s.notes)}</textarea></label>
         <p class="small muted">El envío se cobra una sola vez por comprador en cada transmisión, sin importar cuántos artículos gane.</p>
         <button class="btn primary block" name="sched">${s ? 'Guardar cambios' : 'Programar'}</button>
         ${s ? '' : '<button type="button" class="btn live block" id="now">🔴 Transmitir ahora</button>'}
@@ -1892,7 +2061,7 @@
     const f = $('#sf');
     $('#pic').onclick = async () => { const url = await pickImage(1080); if (url) { cover = url; $('#pic').innerHTML = `<img src="${esc(url)}" alt="">`; } };
     const body = (goLive) => ({ title: f.title.value, category: f.category.value, description: f.description.value, cover,
-      scheduledAt: goLive ? Date.now() : new Date(f.when.value).getTime(), shippingCost: toCents(f.ship.value || '0'), shippingNote: f.note.value, pickupLocation: f.pickup.value, goLive });
+      scheduledAt: goLive ? Date.now() : new Date(f.when.value).getTime(), shippingCost: toCents(f.ship.value || '0'), shippingNote: f.note.value, pickupLocation: f.pickup.value, notes: f.notes.value, goLive });
     f.onsubmit = async (e) => {
       e.preventDefault();
       try {
@@ -2104,6 +2273,11 @@
         <a class="item" href="#/ayuda">${I.help}<span class="grow">Ayuda y soporte</span>${I.chev}</a>
         ${me.role === 'admin' ? `<a class="item" href="#/admin">🛡️<span class="grow">Administración</span>${I.chev}</a>` : ''}
       </div>
+      <h2>Pagos</h2>
+      <div class="list">
+        <button class="item btn-item" id="card">${I.wallet}<span class="grow"><b>Tarjeta para pujar</b><span class="small muted block">${me.card ? `${me.card.expired ? '⚠️ Vencida · ' : ''}Vence ${esc(me.card.exp.slice(5))}/${esc(me.card.exp.slice(2, 4))} · solo se cobra si ganas` : 'Necesaria para pujar en subastas'}</span></span>${me.card ? cardChip(me.card) : '<span class="pill warn">Agregar</span>'}</button>
+        ${me.card ? '<button class="item btn-item danger" id="card-rm">' + I.trash + '<span class="grow">Quitar tarjeta</span></button>' : ''}
+      </div>
       <h2>Seguridad</h2>
       <div class="list">
         <button class="item btn-item" id="tfa">${I.shield}<span class="grow"><b>Verificación en dos pasos</b><span class="small muted block">${me.twoFactor ? `Activa · ${me.recoveryCodesLeft} códigos de respaldo` : 'Protege tu cuenta y tus retiros'}</span></span><span class="pill ${me.twoFactor ? 'ok' : 'warn'}">${me.twoFactor ? 'Activa' : 'Recomendada'}</span></button>
@@ -2250,6 +2424,12 @@
           go('#/');
         } catch (err) { fail(err); }
       };
+    };
+    $('#card').onclick = () => cardSheet({ onDone: () => pageAccount({ query }) });
+    const crm = $('#card-rm');
+    if (crm) crm.onclick = async () => {
+      if (!(await confirmSheet('¿Quitar tu tarjeta?', 'No podrás pujar hasta agregar otra. Se elimina de Stripe.', 'Quitar', 'live'))) return;
+      try { await api('DELETE', '/api/me/card'); toast('Tarjeta eliminada', 'ok'); pageAccount({ query }); } catch (e) { fail(e); }
     };
     $('#lo').onclick = async () => {
       await api('POST', '/api/auth/logout');
