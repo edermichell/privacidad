@@ -145,6 +145,11 @@ test('Stripe de punta a punta por HTTP: Connect, Checkout, webhook firmado, dep√
   assert.equal(params.payment_intent_data.transfer_group, `payment_${co.data.paymentId}`);
   assert.deepEqual(params.line_items.map((i) => [i.price_data.unit_amount, i.quantity]), [[45000, 2], [9900, 1]]);
   assert.equal(opts.idempotencyKey, `checkout-${co.data.paymentId}`);
+  // Identidad propia aunque la cuenta de Stripe se comparta con otro negocio.
+  assert.equal(params.metadata.app, 'remate_live');
+  assert.equal(params.branding_settings.display_name, 'Remate Live');
+  assert.equal(params.payment_intent_data.statement_descriptor_suffix, 'REMATE LIVE');
+  assert.equal(params.payment_method_options.oxxo.expires_after_days, 2);
 
   // El pedido sigue por pagar hasta que Stripe confirme.
   let mine = (await buyer('GET', '/api/orders')).data;
@@ -170,6 +175,7 @@ test('Stripe de punta a punta por HTTP: Connect, Checkout, webhook firmado, dep√
   assert.equal(tr.currency, 'mxn');
   assert.equal(tr.source_transaction, `ch_${session.payment_intent}`);
   assert.equal(trOpts.idempotencyKey, `transfer-order-${order.id}`);
+  assert.equal(tr.metadata.app, 'remate_live');
   const earn = (await seller('GET', '/api/seller/earnings')).data;
   assert.equal(earn.withdrawn, 95400);
   assert.equal(earn.available, 0);

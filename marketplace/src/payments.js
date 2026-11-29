@@ -24,9 +24,14 @@
 const crypto = require('node:crypto');
 
 const CURRENCY = 'mxn';
+// Etiqueta para distinguir los objetos de esta app cuando la cuenta de Stripe se comparte con otro negocio.
+const APP_TAG = 'remate_live';
 const MIN_CHARGE = 1000; // Stripe exige un mínimo de $10.00 MXN por cargo.
 
-function createStripeProvider({ secretKey, webhookSecret, publicUrl, client, country = 'MX' }) {
+function createStripeProvider({
+  secretKey, webhookSecret, publicUrl, client, country = 'MX',
+  brandName = 'Remate Live', statementSuffix = 'REMATE LIVE',
+}) {
   if (!client && !secretKey) throw new Error('Falta STRIPE_SECRET_KEY');
   // eslint-disable-next-line global-require
   const stripe = client || new (require('stripe'))(secretKey, {
@@ -60,7 +65,11 @@ function createStripeProvider({ secretKey, webhookSecret, publicUrl, client, cou
         mode: 'payment',
         locale: 'es-419',
         client_reference_id: String(payment.id),
-        metadata: { payment_id: String(payment.id), buyer_id: String(buyer.id) },
+        metadata: { app: APP_TAG, payment_id: String(payment.id), buyer_id: String(buyer.id) },
+        // Identidad de Remate Live en la página de pago, sin cambiar la marca de la cuenta compartida.
+        branding_settings: { display_name: brandName, button_color: '#6b4dff', border_style: 'rounded' },
+        // La ficha de OXXO vence antes de que el pedido se cancele por falta de pago (72 h).
+        payment_method_options: { oxxo: { expires_after_days: 2 } },
         line_items: items.map((i) => ({
           quantity: i.quantity,
           price_data: {
@@ -71,8 +80,10 @@ function createStripeProvider({ secretKey, webhookSecret, publicUrl, client, cou
         })),
         payment_intent_data: {
           transfer_group: `payment_${payment.id}`,
-          description: `Remate Live · pago #${payment.id}`,
-          metadata: { payment_id: String(payment.id) },
+          description: `${brandName} · pago #${payment.id}`,
+          // En el estado de cuenta: "<DESCRIPTOR DE LA CUENTA>* REMATE LIVE" (máx. 22 caracteres en total).
+          ...(statementSuffix ? { statement_descriptor_suffix: statementSuffix.slice(0, 22) } : {}),
+          metadata: { app: APP_TAG, payment_id: String(payment.id) },
         },
         success_url: `${base}/#/pedidos?pago=${payment.id}`,
         cancel_url: `${base}/#/pedidos?pago_cancelado=${payment.id}`,
@@ -100,7 +111,7 @@ function createStripeProvider({ secretKey, webhookSecret, publicUrl, client, cou
     },
 
     async refund({ paymentIntent, amount, idempotencyKey, metadata }) {
-      const r = await stripe.refunds.create({ payment_intent: paymentIntent, amount, metadata }, { idempotencyKey });
+      const r = await stripe.refunds.create({ payment_intent: paymentIntent, amount, metadata: { app: APP_TAG, ...metadata } }, { idempotencyKey });
       return { id: r.id };
     },
 
@@ -111,7 +122,7 @@ function createStripeProvider({ secretKey, webhookSecret, publicUrl, client, cou
         destination,
         ...(sourceTransaction ? { source_transaction: sourceTransaction } : {}),
         transfer_group: transferGroup,
-        metadata,
+        metadata: { app: APP_TAG, ...metadata },
       }, { idempotencyKey });
       return { id: t.id };
     },
@@ -122,7 +133,7 @@ function createStripeProvider({ secretKey, webhookSecret, publicUrl, client, cou
         country,
         capabilities: { transfers: { requested: true } },
         business_profile: { url: `${base}/#/u/${encodeURIComponent(username)}`, product_description: 'Venta de coleccionables en vivo' },
-        metadata: { seller_id: String(sellerId) },
+        metadata: { app: APP_TAG, seller_id: String(sellerId) },
       }, { idempotencyKey: `account-${sellerId}` });
       return { id: a.id };
     },
@@ -194,4 +205,4 @@ function createSimulatedProvider({ publicUrl = '' } = {}) {
   };
 }
 
-module.exports = { createStripeProvider, createSimulatedProvider, normAccount, CURRENCY, MIN_CHARGE };
+module.exports = { createStripeProvider, createSimulatedProvider, normAccount, CURRENCY, MIN_CHARGE, APP_TAG };

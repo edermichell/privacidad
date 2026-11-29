@@ -373,6 +373,7 @@ function configFromEnv(env = process.env) {
       webhookSecret: [env.STRIPE_WEBHOOK_SECRET, env.STRIPE_CONNECT_WEBHOOK_SECRET].filter(Boolean),
       publicUrl,
       country: env.STRIPE_COUNTRY || 'MX',
+      statementSuffix: env.STRIPE_STATEMENT_SUFFIX !== undefined ? env.STRIPE_STATEMENT_SUFFIX : 'REMATE LIVE',
     });
   } else {
     if (prod && env.ALLOW_SIMULATED_PAYMENTS !== '1') {

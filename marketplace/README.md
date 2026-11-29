@@ -44,12 +44,23 @@ Además: un solo cargo puede incluir pedidos de varios vendedores; **reembolsos*
 
 ### Configuración (una vez)
 
-1. Crea tu cuenta en [dashboard.stripe.com](https://dashboard.stripe.com) y activa **Connect** (Configuración → Connect) con cuentas **Express**.
-2. Copia la clave secreta (de preferencia una **clave restringida** con permisos de Checkout, PaymentIntents, Refunds, Transfers y Accounts) a `STRIPE_SECRET_KEY`.
-3. En Desarrolladores → Webhooks crea **dos** endpoints apuntando a `https://TU-DOMINIO/api/stripe/webhook`:
-   - **Cuenta propia**: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired`, `charge.dispute.created`, `charge.dispute.closed` → su secreto en `STRIPE_WEBHOOK_SECRET`.
-   - **Cuentas conectadas**: `account.updated` → su secreto en `STRIPE_CONNECT_WEBHOOK_SECRET`.
-4. Habilita OXXO en Configuración → Métodos de pago si lo quieres.
+1. En el panel de Stripe:
+   - **Connect** → activa la plataforma con cuentas **Express** (Stripe pide un perfil de plataforma).
+   - **Desarrolladores → Claves de API** → crea una **clave restringida** con escritura en Checkout Sessions, PaymentIntents, Refunds, Transfers, Accounts, Account Links y Webhook Endpoints.
+   - **Configuración → Detalles de la empresa** → que la descripción del negocio mencione el marketplace (ver abajo si compartes la cuenta con otro negocio).
+2. En tu servidor, con `.env` lleno (`STRIPE_SECRET_KEY`, `PUBLIC_URL` con https):
+   ```bash
+   npm run stripe:setup
+   ```
+   Revisa la cuenta, comprueba Connect, crea los **dos webhooks** (plataforma y Connect) sin duplicarlos y guarda sus secretos en `.env`. Reinicia el servidor.
+
+### Si la cuenta de Stripe se comparte con otro negocio
+
+Remate Live puede usar la misma cuenta que otra app (por ejemplo, una suscripción SaaS). Para no mezclarlas:
+- Cada objeto que crea Remate Live en Stripe lleva `metadata.app = "remate_live"`: sesiones de pago, PaymentIntents, transferencias, reembolsos y cuentas de vendedores.
+- La página de pago muestra **"Remate Live"** con sus colores (`branding_settings`) y el estado de cuenta del comprador dice `<DESCRIPTOR>* REMATE LIVE`. La marca y el descriptor de la cuenta no cambian.
+- Los webhooks de la **otra app** también recibirán `checkout.session.completed` y las disputas de Remate Live: su código debe **ignorar los eventos con `metadata.app = "remate_live"`**. `npm run stripe:setup` te avisa qué endpoints están en esa situación. Remate Live, por su parte, ignora cualquier sesión que no haya creado.
+- Actualiza la descripción del negocio en Stripe para que incluya ambas actividades. Si Stripe detecta que vendes algo no declarado, puede retener fondos de **toda** la cuenta.
 
 **Probar en local:** usa claves `sk_test_…`, la [Stripe CLI](https://docs.stripe.com/stripe-cli) (`stripe listen --forward-to localhost:3000/api/stripe/webhook --forward-connect-to localhost:3000/api/stripe/webhook`) y la tarjeta `4242 4242 4242 4242`. Si el webhook no llega, la app igualmente confirma el pago consultando a Stripe cuando el comprador regresa de Checkout.
 
