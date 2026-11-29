@@ -157,7 +157,7 @@ test('Stripe de punta a punta por HTTP: Connect, Checkout, webhook firmado, dep√
   assert.equal(opts.idempotencyKey, `checkout-${co.data.paymentId}`);
   // Identidad propia aunque la cuenta de Stripe se comparta con otro negocio.
   assert.equal(params.metadata.app, 'remate_live');
-  assert.equal(params.payment_intent_data.statement_descriptor_suffix, 'REMATE LIVE');
+  assert.equal(params.payment_intent_data.statement_descriptor_suffix, 'REMATE');
   assert.equal(params.payment_method_options.oxxo.expires_after_days, 2);
 
   // El pedido sigue por pagar hasta que Stripe confirme.

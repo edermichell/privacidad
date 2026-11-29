@@ -278,6 +278,15 @@ const MIGRATIONS = [
   );
   CREATE INDEX audit_user ON audit_log(user_id, id);
   `,
+  `
+  -- Verificación en dos pasos (TOTP) y eliminación de cuentas
+  ALTER TABLE users ADD COLUMN totp_secret TEXT;
+  ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE users ADD COLUMN totp_last_step INTEGER;
+  ALTER TABLE users ADD COLUMN recovery_codes TEXT;  -- JSON con hashes SHA-256 de los códigos de respaldo
+  ALTER TABLE users ADD COLUMN deleted_at INTEGER;
+  CREATE INDEX audit_login ON audit_log(user_id, action, ip);
+  `,
 ];
 
 function migrate(raw) {
@@ -329,6 +338,20 @@ function open(file) {
       } finally {
         depth--;
       }
+    },
+    /**
+     * Copia consistente de la base (VACUUM INTO) en `dir`, conservando las `keep` más recientes.
+     * Devuelve la ruta creada.
+     */
+    backup(dir, keep = 14) {
+      fs.mkdirSync(dir, { recursive: true });
+      const iso = new Date().toISOString(); // 2026-11-30T12:34:56.789Z
+      const stamp = `${iso.slice(0, 10).replace(/-/g, '')}-${iso.slice(11, 19).replace(/:/g, '')}-${iso.slice(20, 23)}`;
+      const target = path.join(dir, `remate-${stamp}.db`);
+      raw.exec(`VACUUM INTO '${target.replace(/'/g, "''")}'`);
+      const old = fs.readdirSync(dir).filter((f) => /^remate-\d{8}-\d{6}(-\d{3})?\.db$/.test(f)).sort().reverse().slice(keep);
+      for (const f of old) fs.unlinkSync(path.join(dir, f));
+      return target;
     },
     close: () => raw.close(),
   };

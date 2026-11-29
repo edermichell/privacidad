@@ -30,7 +30,7 @@ const MIN_CHARGE = 1000; // Stripe exige un mínimo de $10.00 MXN por cargo.
 
 function createStripeProvider({
   secretKey, webhookSecret, publicUrl, client, country = 'MX',
-  brandName = 'Remate Live', statementSuffix = 'REMATE LIVE',
+  brandName = 'Remate Live', statementSuffix = 'REMATE',
 }) {
   if (!client && !secretKey) throw new Error('Falta STRIPE_SECRET_KEY');
   // eslint-disable-next-line global-require
@@ -85,7 +85,7 @@ function createStripeProvider({
         payment_intent_data: {
           transfer_group: `payment_${payment.id}`,
           description: `${brandName} · pago #${payment.id}`,
-          // En el estado de cuenta: "<DESCRIPTOR DE LA CUENTA>* REMATE LIVE" (máx. 22 caracteres en total).
+          // Estado de cuenta: "<PREFIJO de 10>* REMATE". Un sufijo de 10 caracteres o menos siempre cabe en los 22.
           ...(statementSuffix ? { statement_descriptor_suffix: statementSuffix.slice(0, 22) } : {}),
           metadata: { app: APP_TAG, payment_id: String(payment.id) },
         },

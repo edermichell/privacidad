@@ -6,6 +6,7 @@ const { hashPassword, verifyPassword, newToken } = require('./auth');
 const { commissionFor, minNextBid } = require('./money');
 const { createSimulatedProvider, normAccount } = require('./payments');
 const { sha256, COMMON_PASSWORDS } = require('./security');
+const totp = require('./totp');
 
 const CATEGORIES = [
   'Pokémon', 'Deportes', 'Yu-Gi-Oh!', 'One Piece', 'Magic', 'Lorcana', 'Funko',
@@ -19,12 +20,13 @@ const SESSION_TTL = 30 * DAY;
 const REPORT_TARGETS = ['user', 'show', 'listing'];
 
 class AppError extends Error {
-  constructor(status, message) {
+  constructor(status, message, code) {
     super(message);
     this.status = status;
+    if (code) this.code = code; // código para que el cliente reaccione (p. ej. pedir el 2FA)
   }
 }
-const fail = (status, message) => { throw new AppError(status, message); };
+const fail = (status, message, code) => { throw new AppError(status, message, code); };
 const str = (v, max, field, { required = true, min = 1 } = {}) => {
   const s = typeof v === 'string' ? v.trim() : v == null ? '' : String(v).trim();
   if (required && s.length < min) fail(400, `${field}: obligatorio`);
@@ -287,9 +289,168 @@ function createMarket({
       fail(401, 'Usuario o contraseña incorrectos');
     }
     if (u.suspended_at) fail(403, 'Esta cuenta está suspendida. Contacta a soporte.');
+    if (u.deleted_at) fail(401, 'Usuario o contraseña incorrectos');
     db.run('UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = ?', u.id);
+    if (u.totp_enabled) {
+      // Contraseña correcta: falta el segundo paso. Se entrega un ticket temporal, no una sesión.
+      const ticket = crypto.randomBytes(24).toString('base64url');
+      loginTickets.set(sha256(ticket), { userId: u.id, exp: now() + 5 * 60000, attempts: 0, meta });
+      audit(u.id, 'login_password_ok', 'pendiente 2FA', meta.ip);
+      return { twoFactor: true, ticket };
+    }
+    return finishLogin(u, meta);
+  }
+
+  const loginTickets = new Map();
+  function finishLogin(u, meta = {}) {
+    // Aviso si es la primera vez que se inicia sesión desde esta IP (y no es la primera sesión de la cuenta).
+    const hasHistory = db.get("SELECT 1 FROM audit_log WHERE user_id = ? AND action = 'login' LIMIT 1", u.id);
+    const knownIp = meta.ip && db.get("SELECT 1 FROM audit_log WHERE user_id = ? AND action = 'login' AND ip = ? LIMIT 1", u.id, meta.ip);
     audit(u.id, 'login', String(meta.userAgent || '').slice(0, 120), meta.ip);
+    if (hasHistory && meta.ip && !knownIp) {
+      notify(u.id, `🔐 Nuevo inicio de sesión desde ${describeDevice(meta.userAgent)} (IP ${meta.ip}). Si no fuiste tú, cierra todas las sesiones y cambia tu contraseña.`, '#/cuenta?seguridad=1');
+    }
     return { user: publicUser(u), token: createSession(u.id, meta) };
+  }
+
+  function describeDevice(ua = '') {
+    const os = /iPhone|iPad/.test(ua) ? 'iPhone/iPad' : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows'
+      : /Mac OS/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : 'un dispositivo';
+    const br = /Edg\//.test(ua) ? 'Edge' : /Chrome\//.test(ua) ? 'Chrome' : /Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : '';
+    return br ? `${br} en ${os}` : os;
+  }
+
+  /** Verifica un código TOTP o un código de respaldo (que se consume). */
+  function checkSecondFactor(u, code) {
+    const c = String(code || '').trim().toUpperCase();
+    if (/^\d{6}$/.test(c.replace(/\s/g, ''))) {
+      const step = totp.verify(u.totp_secret, c, { now: now(), lastStep: u.totp_last_step });
+      if (step == null) return false;
+      db.run('UPDATE users SET totp_last_step = ? WHERE id = ?', step, u.id);
+      return true;
+    }
+    const hashes = parseJson(u.recovery_codes) || [];
+    const h = sha256(c.replace(/[^A-Z0-9]/g, '').replace(/^(.{4})(.{4})$/, '$1-$2'));
+    if (!hashes.includes(h)) return false;
+    db.run('UPDATE users SET recovery_codes = ? WHERE id = ?', JSON.stringify(hashes.filter((x) => x !== h)), u.id);
+    audit(u.id, 'recovery_code_used', `${hashes.length - 1} restantes`);
+    notify(u.id, `🔑 Usaste un código de respaldo. Te quedan ${hashes.length - 1}.`, '#/cuenta');
+    return true;
+  }
+
+  /** Segundo paso del inicio de sesión. */
+  function loginTwoFactor({ ticket, code } = {}, meta = {}) {
+    const key = sha256(String(ticket || ''));
+    const t = loginTickets.get(key);
+    if (!t || t.exp < now()) { loginTickets.delete(key); fail(401, 'La verificación expiró. Inicia sesión de nuevo.'); }
+    const u = mustUser(t.userId);
+    if (!checkSecondFactor(u, code)) {
+      t.attempts++;
+      audit(u.id, '2fa_failed', `intento ${t.attempts}`, meta.ip);
+      if (t.attempts >= 5) { loginTickets.delete(key); fail(429, 'Demasiados códigos incorrectos. Inicia sesión de nuevo.'); }
+      fail(401, 'Código incorrecto');
+    }
+    loginTickets.delete(key);
+    return finishLogin(mustUser(u.id), meta);
+  }
+
+  /** Exige el código 2FA en acciones sensibles si el usuario lo tiene activado. */
+  function requireSecondFactor(userId, code) {
+    const u = mustUser(userId);
+    if (!u.totp_enabled) return;
+    if (!code) fail(403, 'Ingresa tu código de verificación en dos pasos', '2fa_required');
+    if (!checkSecondFactor(u, code)) { audit(userId, '2fa_failed', 'acción sensible'); fail(403, 'Código de verificación incorrecto', '2fa_invalid'); }
+  }
+
+  function twoFactorSetup(userId) {
+    const u = mustUser(userId);
+    if (u.totp_enabled) fail(409, 'La verificación en dos pasos ya está activa');
+    const secret = totp.generateSecret();
+    db.run('UPDATE users SET totp_secret = ?, totp_last_step = NULL WHERE id = ?', secret, userId);
+    return { secret, otpauthUrl: totp.otpauthUrl(secret, u.username) };
+  }
+
+  function twoFactorEnable(userId, { code } = {}) {
+    const u = mustUser(userId);
+    if (u.totp_enabled) fail(409, 'La verificación en dos pasos ya está activa');
+    if (!u.totp_secret) fail(400, 'Primero genera la clave');
+    const step = totp.verify(u.totp_secret, code, { now: now() });
+    if (step == null) fail(400, 'Código incorrecto. Revisa que la hora de tu teléfono sea automática.');
+    const codes = totp.recoveryCodes(8);
+    db.run('UPDATE users SET totp_enabled = 1, totp_last_step = ?, recovery_codes = ? WHERE id = ?', step, JSON.stringify(codes.map(sha256)), userId);
+    audit(userId, '2fa_enabled');
+    notify(userId, '🛡️ Activaste la verificación en dos pasos.', '#/cuenta');
+    return { recoveryCodes: codes };
+  }
+
+  function twoFactorDisable(userId, { password, code } = {}) {
+    const u = mustUser(userId);
+    if (!u.totp_enabled) fail(400, 'La verificación en dos pasos no está activa');
+    if (!verifyPassword(String(password || '').slice(0, 200), u.password_hash)) fail(400, 'Contraseña incorrecta');
+    requireSecondFactor(userId, code);
+    db.run('UPDATE users SET totp_enabled = 0, totp_secret = NULL, totp_last_step = NULL, recovery_codes = NULL WHERE id = ?', userId);
+    audit(userId, '2fa_disabled');
+    notify(userId, '⚠️ Desactivaste la verificación en dos pasos.', '#/cuenta');
+    return { ok: true };
+  }
+
+  /** Copia de los datos personales del usuario (derecho de acceso, LFPDPPP). */
+  function exportData(userId) {
+    const u = mustUser(userId);
+    const rows = (sql, ...p) => db.all(sql, ...p).map((r) => ({ ...r }));
+    return {
+      exportedAt: new Date(now()).toISOString(),
+      account: {
+        id: u.id, username: u.username, displayName: u.display_name, bio: u.bio, createdAt: u.created_at,
+        address: parseJson(u.address), shippingCost: u.shipping_cost, pickupLocation: u.pickup_location,
+        twoFactor: !!u.totp_enabled, stripeConnected: !!u.stripe_account_id,
+      },
+      ordersAsBuyer: buyerOrders(userId),
+      ordersAsSeller: rows('SELECT id, title, price, quantity, status, created_at FROM orders WHERE seller_id = ?', userId),
+      listings: rows('SELECT id, title, description, category, price, quantity, status, created_at FROM listings WHERE seller_id = ?', userId),
+      shows: rows('SELECT id, title, status, scheduled_at, started_at, ended_at FROM shows WHERE seller_id = ?', userId),
+      messagesSent: rows('SELECT to_id, body, created_at FROM messages WHERE from_id = ?', userId),
+      reviewsWritten: rows('SELECT order_id, rating, comment, created_at FROM reviews WHERE buyer_id = ?', userId),
+      follows: rows('SELECT seller_id, created_at FROM follows WHERE follower_id = ?', userId),
+      sessions: listSessions(userId),
+      securityLog: rows('SELECT action, detail, ip, created_at FROM audit_log WHERE user_id = ? ORDER BY id DESC LIMIT 500', userId),
+    };
+  }
+
+  /**
+   * Elimina la cuenta (derecho de cancelación). Los pedidos se conservan por obligaciones
+   * fiscales, pero se borran los datos personales y la cuenta queda anonimizada.
+   */
+  function deleteAccount(userId, { password, code } = {}, meta = {}) {
+    const u = mustUser(userId);
+    if (!verifyPassword(String(password || '').slice(0, 200), u.password_hash)) fail(400, 'Contraseña incorrecta');
+    requireSecondFactor(userId, code);
+    const open = (sql) => db.get(sql, userId, userId).n;
+    if (open("SELECT COUNT(*) n FROM orders WHERE (buyer_id = ? OR seller_id = ?) AND status IN ('paid','shipped')")) {
+      fail(409, 'Tienes pedidos en curso. Espera a que se entreguen o cancélalos antes de eliminar tu cuenta.');
+    }
+    if (db.get("SELECT COUNT(*) n FROM orders WHERE seller_id = ? AND status = 'delivered' AND transfer_status IS NOT 'done' AND seller_net > 0", userId).n) {
+      fail(409, 'Tienes saldo sin transferir. Transfiérelo a Stripe antes de eliminar tu cuenta.');
+    }
+    if (db.get("SELECT COUNT(*) n FROM shows WHERE seller_id = ? AND status = 'live'", userId).n) fail(409, 'Termina tu transmisión en vivo primero');
+    db.tx(() => {
+      for (const o of db.all("SELECT id FROM orders WHERE (buyer_id = ? OR seller_id = ?) AND status = 'pending_payment'", userId, userId)) {
+        db.run("UPDATE orders SET status = 'cancelled', cancelled_at = ? WHERE id = ?", now(), o.id);
+      }
+      db.run("UPDATE listings SET status = 'archived' WHERE seller_id = ? AND status IN ('available','sold')", userId);
+      db.run("UPDATE shows SET status = 'ended', ended_at = ? WHERE seller_id = ? AND status = 'scheduled'", now(), userId);
+      db.run('DELETE FROM follows WHERE follower_id = ? OR seller_id = ?', userId, userId);
+      db.run('DELETE FROM sessions WHERE user_id = ?', userId);
+      db.run('DELETE FROM notifications WHERE user_id = ?', userId);
+      db.run('DELETE FROM messages WHERE from_id = ? OR to_id = ?', userId, userId);
+      db.run(
+        `UPDATE users SET username = ?, display_name = 'Cuenta eliminada', bio = '', avatar = NULL, address = NULL, pickup_location = '',
+         password_hash = ?, totp_secret = NULL, totp_enabled = 0, recovery_codes = NULL, deleted_at = ? WHERE id = ?`,
+        `eliminado_${userId}`, `deleted$${crypto.randomBytes(16).toString('hex')}`, now(), userId,
+      );
+    });
+    audit(userId, 'account_deleted', '', meta.ip);
+    return { ok: true };
   }
 
   function userByToken(token) {
@@ -302,7 +463,7 @@ function createMarket({
       return null;
     }
     const u = userById(s.user_id);
-    if (!u || u.suspended_at) return null;
+    if (!u || u.suspended_at || u.deleted_at) return null;
     if (!s.last_seen || now() - s.last_seen > 5 * 60000) db.run('UPDATE sessions SET last_seen = ? WHERE token = ?', now(), h);
     return u;
   }
@@ -326,8 +487,9 @@ function createMarket({
       .map((x) => ({ current: x.token === cur, createdAt: x.created_at, lastSeen: x.last_seen, ip: x.ip, device: x.user_agent }));
   }
 
-  function changePassword(userId, { current, next } = {}, keepToken, meta = {}) {
+  function changePassword(userId, { current, next, code } = {}, keepToken, meta = {}) {
     const u = mustUser(userId);
+    requireSecondFactor(userId, code);
     if (!verifyPassword(String(current || '').slice(0, 200), u.password_hash)) {
       audit(userId, 'password_change_failed', '', meta.ip);
       fail(400, 'La contraseña actual no es correcta');
@@ -387,6 +549,8 @@ function createMarket({
       strikes: u.strikes,
       canSell: canSell(u),
       stripe: stripeStatus(u),
+      twoFactor: !!u.totp_enabled,
+      recoveryCodesLeft: u.totp_enabled ? (parseJson(u.recovery_codes) || []).length : 0,
       counts: {
         notifications: db.get('SELECT COUNT(*) n FROM notifications WHERE user_id = ? AND is_read = 0', userId).n,
         messages: db.get('SELECT COUNT(*) n FROM messages WHERE to_id = ? AND is_read = 0', userId).n,
@@ -1421,7 +1585,8 @@ function createMarket({
   }
 
   /** Transfiere a Stripe todo el saldo liberado que aún no se haya depositado. */
-  async function payout(sellerId) {
+  async function payout(sellerId, { code } = {}) {
+    requireSecondFactor(sellerId, code);
     let seller = mustUser(sellerId);
     if (seller.suspended_at) fail(403, 'Tu cuenta está suspendida');
     if (!seller.stripe_account_id) fail(409, 'Conecta tu cuenta de Stripe primero');
@@ -1449,7 +1614,7 @@ function createMarket({
     }
     return { transferred: total, count: ids.length, errors, earnings: earnings(sellerId) };
   }
-  const withdraw = (sellerId) => payout(sellerId);
+  const withdraw = (sellerId, opts) => payout(sellerId, opts);
 
   function applyAccount(a) {
     const u = db.get('SELECT * FROM users WHERE stripe_account_id = ?', a.id);
@@ -1488,7 +1653,8 @@ function createMarket({
     return stripeStatus(mustUser(sellerId));
   }
 
-  async function connectDashboard(sellerId) {
+  async function connectDashboard(sellerId, { code } = {}) {
+    requireSecondFactor(sellerId, code);
     const u = mustUser(sellerId);
     if (!u.stripe_account_id) fail(409, 'Conecta tu cuenta de Stripe primero');
     const url = await payments.loginLink(u.stripe_account_id);
@@ -1693,6 +1859,7 @@ function createMarket({
     shipOrder, deliverOrder, cancelOrder, reviewOrder, autoRelease, cancelUnpaid,
     earnings, withdraw, payout, transferOrder, dashboard, connectOnboarding, connectStatus, connectDashboard,
     changePassword, logoutOthers, listSessions, audit,
+    loginTwoFactor, twoFactorSetup, twoFactorEnable, twoFactorDisable, exportData, deleteAccount,
     banUser, listBans, report, adminOverview, adminReports, resolveReport, suspendUser, adminAudit,
     listNotifications, readNotifications, conversations, thread, sendMessage, search, stop,
     showSeller: (id) => { const s = db.get('SELECT seller_id FROM shows WHERE id = ?', Number(id)); return s ? s.seller_id : null; },

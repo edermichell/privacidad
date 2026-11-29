@@ -49,6 +49,7 @@ function createApp({
   stripePublishableKey = null,
   requireSellerPayouts = false,
   rateLimits = true,
+  backups = true,
 } = {}) {
   const uploadsDir = path.join(dataDir, 'uploads');
   fs.mkdirSync(uploadsDir, { recursive: true });
@@ -66,8 +67,18 @@ function createApp({
   });
   market = createMarket({ db, hub, commissionRate, payments: provider, requireSellerPayouts });
   market.resumeAuctions();
+  // Respaldo diario de la base de datos (se conservan 14 días) en DATA_DIR/backups.
+  const backupDir = path.join(dataDir, 'backups');
+  let lastBackup = 0;
+  try {
+    const latest = fs.existsSync(backupDir) ? fs.readdirSync(backupDir).filter((f) => f.endsWith('.db')).sort().pop() : null;
+    if (latest) lastBackup = fs.statSync(path.join(backupDir, latest)).mtimeMs;
+  } catch { /* sin respaldos previos */ }
   const sweep = () => {
     try { market.autoRelease(); market.cancelUnpaid(); } catch (e) { console.error('Error en tareas periódicas', e); }
+    if (backups && Date.now() - lastBackup > 24 * 60 * 60 * 1000) {
+      try { db.backup(backupDir); lastBackup = Date.now(); } catch (e) { console.error('Error al respaldar la base de datos', e); }
+    }
   };
   sweep();
   const sweepTimer = setInterval(sweep, 15 * 60 * 1000);
@@ -102,7 +113,12 @@ function createApp({
   route('GET', '/api/health', () => ({ ok: true }), pub);
   route('GET', '/api/config', () => ({ ...market.config(), stripePublishableKey }), pub);
   route('POST', '/api/auth/register', ({ body, res, req }) => { limit('auth', ipOf(req)); return withSession(res, market.register(body, meta(req))); }, pub);
-  route('POST', '/api/auth/login', ({ body, res, req }) => { limit('auth', ipOf(req)); return withSession(res, market.login(body, meta(req))); }, pub);
+  route('POST', '/api/auth/login', ({ body, res, req }) => {
+    limit('auth', ipOf(req));
+    const r = market.login(body, meta(req));
+    return r.twoFactor ? { twoFactor: true, ticket: r.ticket } : withSession(res, r);
+  }, pub);
+  route('POST', '/api/auth/2fa', ({ body, res, req }) => { limit('auth', ipOf(req)); return withSession(res, market.loginTwoFactor(body, meta(req))); }, pub);
   route('POST', '/api/auth/logout', ({ token, res }) => {
     market.logout(token);
     res.setHeader('Set-Cookie', cookie('', 0));
@@ -113,6 +129,18 @@ function createApp({
   route('POST', '/api/me/password', ({ user, body, token, req }) => market.changePassword(user.id, body, token, meta(req)), { rate: 'sensitive' });
   route('POST', '/api/me/logout-others', ({ user, token }) => market.logoutOthers(user.id, token));
   route('GET', '/api/me/sessions', ({ user, token }) => market.listSessions(user.id, token));
+  route('POST', '/api/me/2fa/setup', ({ user }) => market.twoFactorSetup(user.id), { rate: 'sensitive' });
+  route('POST', '/api/me/2fa/enable', ({ user, body }) => market.twoFactorEnable(user.id, body), { rate: 'sensitive' });
+  route('POST', '/api/me/2fa/disable', ({ user, body }) => market.twoFactorDisable(user.id, body), { rate: 'sensitive' });
+  route('GET', '/api/me/export', ({ user, res }) => {
+    res.setHeader('Content-Disposition', `attachment; filename="remate-live-mis-datos-${user.id}.json"`);
+    return market.exportData(user.id);
+  }, { rate: 'sensitive' });
+  route('POST', '/api/me/delete', ({ user, body, req, res }) => {
+    const r = market.deleteAccount(user.id, body, meta(req));
+    res.setHeader('Set-Cookie', cookie('', 0));
+    return r;
+  }, { rate: 'sensitive' });
   route('POST', '/api/uploads', ({ body }) => ({ url: saveImage(body && body.dataUrl) }), { rate: 'upload' });
 
   route('GET', '/api/search', ({ query }) => market.search(query.get('q')), pub);
@@ -172,11 +200,11 @@ function createApp({
   route('GET', '/api/seller/dashboard', ({ user }) => market.dashboard(user.id));
   route('GET', '/api/seller/orders', ({ user, query }) => market.sellerOrders(user.id, query.get('status') || undefined));
   route('GET', '/api/seller/earnings', ({ user }) => market.earnings(user.id));
-  route('POST', '/api/seller/payout', ({ user }) => market.payout(user.id), { rate: 'sensitive' });
-  route('POST', '/api/seller/withdraw', ({ user }) => market.payout(user.id), { rate: 'sensitive' });
+  route('POST', '/api/seller/payout', ({ user, body }) => market.payout(user.id, body), { rate: 'sensitive' });
+  route('POST', '/api/seller/withdraw', ({ user, body }) => market.payout(user.id, body), { rate: 'sensitive' });
   route('POST', '/api/seller/stripe/onboard', ({ user, req }) => market.connectOnboarding(user.id, meta(req)), { rate: 'sensitive' });
   route('GET', '/api/seller/stripe/status', ({ user }) => market.connectStatus(user.id));
-  route('POST', '/api/seller/stripe/dashboard', ({ user }) => market.connectDashboard(user.id), { rate: 'sensitive' });
+  route('POST', '/api/seller/stripe/dashboard', ({ user, body }) => market.connectDashboard(user.id, body), { rate: 'sensitive' });
   route('GET', '/api/seller/bans', ({ user }) => market.listBans(user.id));
   route('POST', '/api/seller/bans', ({ user, body }) => market.banUser(user.id, body.userId, body.on !== false));
 
@@ -322,7 +350,7 @@ function createApp({
     } catch (e) {
       if (e instanceof AppError) {
         if (e.retryAfter) res.setHeader('Retry-After', e.retryAfter);
-        return sendJson(res, e.status, { error: e.message });
+        return sendJson(res, e.status, { error: e.message, ...(e.code ? { code: e.code } : {}) });
       }
       if (e && e.status === 503 && !res.headersSent) return sendJson(res, 503, { error: e.message }); // pagos en prelanzamiento
       console.error(e);
@@ -378,7 +406,7 @@ function configFromEnv(env = process.env) {
       webhookSecret: [env.STRIPE_WEBHOOK_SECRET, env.STRIPE_CONNECT_WEBHOOK_SECRET].filter(Boolean),
       publicUrl,
       country: env.STRIPE_COUNTRY || 'MX',
-      statementSuffix: env.STRIPE_STATEMENT_SUFFIX !== undefined ? env.STRIPE_STATEMENT_SUFFIX : 'REMATE LIVE',
+      statementSuffix: env.STRIPE_STATEMENT_SUFFIX !== undefined ? env.STRIPE_STATEMENT_SUFFIX : 'REMATE',
     });
   } else {
     if (prod && env.ALLOW_SIMULATED_PAYMENTS !== '1') {

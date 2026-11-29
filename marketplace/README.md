@@ -58,7 +58,7 @@ Además: un solo cargo puede incluir pedidos de varios vendedores; **reembolsos*
 ### Si la cuenta de Stripe se comparte con otro negocio
 
 Remate Live puede usar la misma cuenta que otra app (por ejemplo, una suscripción SaaS). Para no mezclarlas:
-- El formulario de pago vive dentro de Remate Live, así que el comprador ve la marca de la app; el estado de cuenta dice `<DESCRIPTOR>* REMATE LIVE`.
+- El formulario de pago vive dentro de Remate Live, así que el comprador ve la marca de la app; el estado de cuenta dice `<PREFIJO>* REMATE`.
 - Cada objeto que crea Remate Live en Stripe lleva `metadata.app = "remate_live"`: sesiones de pago, PaymentIntents, transferencias, reembolsos y cuentas de vendedores.
 - Los webhooks de la **otra app** también recibirán `checkout.session.completed` y las disputas de Remate Live: su código debe **ignorar los eventos con `metadata.app = "remate_live"`**. `npm run stripe:setup` te avisa qué endpoints están en esa situación. Remate Live, por su parte, ignora cualquier sesión que no haya creado.
 - Actualiza la descripción del negocio en Stripe para que incluya ambas actividades. Si Stripe detecta que vendes algo no declarado, puede retener fondos de **toda** la cuenta.
