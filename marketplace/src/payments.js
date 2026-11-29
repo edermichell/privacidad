@@ -40,6 +40,17 @@ function createStripeProvider({
     appInfo: { name: 'Remate Live' },
   });
   const base = String(publicUrl || '').replace(/\/+$/, '');
+  // Las llaves de idempotencia son por cuenta de Stripe; la cuenta se comparte con otra app,
+  // así que se prefijan para que nunca choquen con las suyas.
+  const key = (k) => `${APP_TAG}-${k}`;
+  // Busca una cuenta conectada que ya pertenezca a este vendedor (solo lectura, primeras 100).
+  const findAccount = async (sellerId) => {
+    try {
+      const list = await stripe.accounts.list({ limit: 100 });
+      const hit = (list.data || []).find((a) => a.metadata && a.metadata.app === APP_TAG && a.metadata.seller_id === String(sellerId));
+      return hit ? hit.id : null;
+    } catch { return null; }
+  };
 
   const normSession = (s) => {
     const pi = s.payment_intent;
@@ -92,7 +103,7 @@ function createStripeProvider({
         // Tras confirmar (o tras 3-D Secure), Stripe regresa aquí y la app verifica el pago.
         return_url: `${base}/#/pedidos?pago=${payment.id}`,
         expires_at: Math.floor(Date.now() / 1000) + 60 * 60, // 1 h
-      }, { idempotencyKey: `checkout-${payment.id}` });
+      }, { idempotencyKey: key(`checkout-${payment.id}`) });
       return { sessionId: session.id, clientSecret: session.client_secret };
     },
 
@@ -115,7 +126,7 @@ function createStripeProvider({
     },
 
     async refund({ paymentIntent, amount, idempotencyKey, metadata }) {
-      const r = await stripe.refunds.create({ payment_intent: paymentIntent, amount, metadata: { app: APP_TAG, ...metadata } }, { idempotencyKey });
+      const r = await stripe.refunds.create({ payment_intent: paymentIntent, amount, metadata: { app: APP_TAG, ...metadata } }, { idempotencyKey: idempotencyKey && key(idempotencyKey) });
       return { id: r.id };
     },
 
@@ -127,7 +138,7 @@ function createStripeProvider({
         ...(sourceTransaction ? { source_transaction: sourceTransaction } : {}),
         transfer_group: transferGroup,
         metadata: { app: APP_TAG, ...metadata },
-      }, { idempotencyKey });
+      }, { idempotencyKey: idempotencyKey && key(idempotencyKey) });
       return { id: t.id };
     },
 
@@ -149,17 +160,23 @@ function createStripeProvider({
         business_profile: { product_description: 'Venta de coleccionables en vivo' },
         metadata: { app: APP_TAG, seller_id: String(sellerId), username: String(username).slice(0, 40) },
       };
+      // Si un intento anterior sí creó la cuenta (p. ej. se cortó la conexión), se reutiliza en vez de duplicarla.
+      const existing = await findAccount(sellerId);
+      if (existing) return { id: existing };
+      // La llave de idempotencia incluye una huella de los parámetros: si cambian, Stripe no la rechaza por "misma llave, otros datos".
+      const create = (caps, tag) => {
+        const body = { ...params, capabilities: caps };
+        const fp = crypto.createHash('sha256').update(JSON.stringify(body)).digest('hex').slice(0, 12);
+        return stripe.accounts.create(body, { idempotencyKey: key(`account-${sellerId}-${tag}-${fp}`) });
+      };
       try {
         // Solo se pide recibir transferencias: es lo único que necesita (menos requisitos de alta).
-        const a = await stripe.accounts.create({ ...params, capabilities: { transfers: { requested: true } } }, { idempotencyKey: `account-${sellerId}` });
+        const a = await create({ transfers: { requested: true } }, 't');
         return { id: a.id };
       } catch (e) {
         // Si en el país del vendedor Stripe exige también card_payments, se reintenta con ambas capacidades.
         if (!(e && e.type === 'StripeInvalidRequestError' && /card_payments/.test(String(e.message)))) throw e;
-        const a = await stripe.accounts.create(
-          { ...params, capabilities: { transfers: { requested: true }, card_payments: { requested: true } } },
-          { idempotencyKey: `account-${sellerId}-card` },
-        );
+        const a = await create({ transfers: { requested: true }, card_payments: { requested: true } }, 'tc');
         return { id: a.id };
       }
     },

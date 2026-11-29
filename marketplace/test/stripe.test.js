@@ -21,6 +21,7 @@ function fakeStripe() {
   const calls = [];
   const sessions = new Map();
   let n = 0;
+  const accts = [];
   const invalid = (msg) => Object.assign(new Error(msg), { type: 'StripeInvalidRequestError' });
   const sdk = new Stripe('sk_test_fake');
   return {
@@ -61,7 +62,8 @@ function fakeStripe() {
     refunds: { async create(p, o) { calls.push(['refund', p, o]); return { id: `re_${++n}` }; } },
     transfers: { async create(p, o) { calls.push(['transfer', p, o]); return { id: `tr_${++n}` }; } },
     accounts: {
-      async create(p, o) { calls.push(['account', p, o]); return { id: `acct_${++n}` }; },
+      async create(p, o) { calls.push(['account', p, o]); const a = { id: `acct_${++n}`, metadata: p.metadata }; accts.push(a); return a; },
+      async list() { return { data: accts.slice() }; },
       async retrieve(id) { return { id, details_submitted: false, payouts_enabled: false, capabilities: { transfers: 'inactive' }, requirements: { currently_due: ['external_account'] } }; },
       async createLoginLink() { return { url: 'https://connect.stripe.com/express/login' }; },
     },
@@ -157,7 +159,7 @@ test('Stripe de punta a punta por HTTP: Connect, Checkout, webhook firmado, dep√
   for (const k of ['success_url', 'cancel_url', 'branding_settings', 'locale']) assert.equal(params[k], undefined, k);
   assert.equal(params.payment_intent_data.transfer_group, `payment_${co.data.paymentId}`);
   assert.deepEqual(params.line_items.map((i) => [i.price_data.unit_amount, i.quantity]), [[45000, 2], [9900, 1]]);
-  assert.equal(opts.idempotencyKey, `checkout-${co.data.paymentId}`);
+  assert.equal(opts.idempotencyKey, `remate_live-checkout-${co.data.paymentId}`);
   // Identidad propia aunque la cuenta de Stripe se comparta con otro negocio.
   assert.equal(params.metadata.app, 'remate_live');
   assert.equal(params.payment_intent_data.statement_descriptor_suffix, 'REMATE');
@@ -186,7 +188,7 @@ test('Stripe de punta a punta por HTTP: Connect, Checkout, webhook firmado, dep√
   assert.equal(tr.destination, acctId);
   assert.equal(tr.currency, 'mxn');
   assert.equal(tr.source_transaction, `ch_${session.payment_intent}`);
-  assert.equal(trOpts.idempotencyKey, `transfer-order-${order.id}`);
+  assert.equal(trOpts.idempotencyKey, `remate_live-transfer-order-${order.id}`);
   assert.equal(tr.metadata.app, 'remate_live');
   const earn = (await seller('GET', '/api/seller/earnings')).data;
   assert.equal(earn.withdrawn, 95400);
@@ -205,7 +207,7 @@ test('Stripe de punta a punta por HTTP: Connect, Checkout, webhook firmado, dep√
   assert.equal(cancel.data.refunded, true);
   const [, refund, refundOpts] = fake.call('refund')[0];
   assert.deepEqual([refund.payment_intent, refund.amount], [s2.payment_intent, 45000]);
-  assert.equal(refundOpts.idempotencyKey, `refund-order-${o2.id}`);
+  assert.equal(refundOpts.idempotencyKey, `remate_live-refund-order-${o2.id}`);
 });
 
 function marketWithStripe() {
@@ -328,4 +330,34 @@ test('alta de vendedor: reintento con card_payments y mensaje claro si Connect n
   await assert.rejects(m2.connectOnboarding(s2.id), (e) => e.status === 503 && /registro de Stripe/.test(e.message));
   assert.ok(m2.listNotifications(admin.id).some((n) => n.body.includes('platform profile')));
   assert.equal(m2.dashboard(s2.id).stripe.connected, false);
+});
+
+test('alta de vendedor: llaves de idempotencia con prefijo y huella, y reutiliza la cuenta si ya existe', async (t) => {
+  const fake = fakeStripe();
+  // Stripe real: misma llave con otros par√°metros => error. El fake lo imita.
+  const seen = new Map();
+  const create = fake.accounts.create;
+  fake.accounts.create = async (p, o) => {
+    const body = JSON.stringify(p);
+    if (seen.has(o.idempotencyKey) && seen.get(o.idempotencyKey) !== body) {
+      throw Object.assign(new Error('Keys for idempotent requests can only be used with the same parameters'), { type: 'StripeIdempotencyError' });
+    }
+    seen.set(o.idempotencyKey, body);
+    return create(p, o);
+  };
+  // La versi√≥n anterior de la app us√≥ la llave "account-1" con otros datos:
+  seen.set('account-1', '{"viejo":true}');
+  const db = open(':memory:');
+  const market = createMarket({ db, hub: nullHub(), payments: createStripeProvider({ client: fake, webhookSecret: WHSEC, publicUrl: PUBLIC }) });
+  t.after(() => market.stop());
+  const seller = market.register({ username: 'tienda', password: 'clave-segura-1' }).user;
+  await market.connectOnboarding(seller.id);
+  const [[, , opts]] = fake.call('account');
+  assert.match(opts.idempotencyKey, /^remate_live-account-\d+-t-[0-9a-f]{12}$/);
+
+  // Si la cuenta ya existe en Stripe pero la base local la perdi√≥, no se crea otra.
+  db.run('UPDATE users SET stripe_account_id = NULL WHERE id = ?', seller.id);
+  await market.connectOnboarding(seller.id);
+  assert.equal(fake.call('account').length, 1);
+  assert.equal(market.dashboard(seller.id).stripe.connected, true);
 });
