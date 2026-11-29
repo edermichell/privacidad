@@ -524,6 +524,13 @@ async function sincronizarPlay(origen = 'automática') {
   try { return await sincronizandoPlay; } finally { sincronizandoPlay = null; }
 }
 
+// ───────────────────────── Módulos adicionales ─────────────────────────
+// Cada módulo recibe este contexto y devuelve { rutas, periodicas }.
+const ctx = { db, DATA_DIR, FILES_DIR, RESOURCES, getConfig, estado, secreto, ponerSecreto, log, json, readBody, HttpError, exigir, exigirAdmin,
+  tx, insertar, actualizar, obtener, ahora, hoy, alertar: null, version: require('./package.json').version };
+const MODULOS_EXTRA = ['./mod-respaldo'].map((m) => require(m)(ctx));
+ctx.modulos = MODULOS_EXTRA;
+
 // ───────────────────────── Rutas API ─────────────────────────
 async function api(req, res, url) {
   const ip = ipDe(req);
@@ -873,6 +880,9 @@ async function api(req, res, url) {
     });
   }
 
+  // ─── Rutas de los módulos adicionales ───
+  for (const mod of MODULOS_EXTRA) if (mod.rutas && (await mod.rutas({ req, res, url, p, method, yo, ip, quien, ses }))) return;
+
   // ─── Documentos (subida/descarga) ───
   if (p === '/api/documentos/subir' && method === 'POST') {
     exigir(yo, 'documentos', 'editar');
@@ -1085,6 +1095,11 @@ function arrancar(port = PORT, host = HOST, silencioso = false) {
 
 if (require.main === module) {
   arrancar().then(() => {
+    for (const mod of MODULOS_EXTRA) for (const t of mod.periodicas || []) {
+      const correr = () => { try { const r = t.fn(); if (r && r.catch) r.catch((e) => console.error(e)); } catch (e) { console.error(e); } };
+      setTimeout(correr, t.primera ?? 60 * 1000).unref();
+      setInterval(correr, t.cada).unref();
+    }
     // Unity: primera sincronización al minuto de arrancar y luego cada hora.
     setTimeout(() => sincronizarUnity(), 60 * 1000).unref();
     setInterval(() => sincronizarUnity(), 60 * 60 * 1000).unref();
@@ -1094,4 +1109,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { server, db, arrancar, sincronizarUnity, sincronizarPlay };
+module.exports = { server, db, arrancar, sincronizarUnity, sincronizarPlay, ctx };

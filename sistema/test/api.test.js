@@ -270,6 +270,37 @@ test('integración con Google Play', async () => {
   assert.ok(!(await resp.text()).includes('PRIVATE KEY'));
 });
 
+test('respaldo automático y restauración', async () => {
+  const { DatabaseSync } = require('node:sqlite');
+  const respaldo = require('../respaldo');
+  const destino = fs.mkdtempSync(path.join(os.tmpdir(), 'icc-copias-'));
+  assert.equal((await req('PUT', '/api/respaldos/config', { carpeta: 'relativa/no' })).status, 400);
+  assert.equal((await req('PUT', '/api/respaldos/config', { carpeta: path.join(TMP, 'archivos', 'x') })).status, 400, 'no dentro de data');
+  assert.equal((await req('PUT', '/api/respaldos/config', { carpeta: destino, conservar: 3 })).status, 200);
+  // documento para comprobar que se copian los archivos
+  await req('POST', '/api/documentos/subir', { nombre: 'Estatutos', categoria: 'Legal / Societario', archivo: { nombre: 'e.txt', tipo: 'text/plain', datos: Buffer.from('estatutos').toString('base64') } });
+  const r = await req('POST', '/api/respaldos', {});
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.ok(r.data.archivosNuevos >= 1);
+  const copia = new DatabaseSync(path.join(destino, r.data.archivo));
+  assert.equal(copia.prepare('SELECT COUNT(*) n FROM secretos').get().n, 0, 'sin claves de integraciones');
+  assert.equal(copia.prepare('SELECT COUNT(*) n FROM sesiones').get().n, 0, 'sin sesiones');
+  assert.ok(copia.prepare('SELECT COUNT(*) n FROM empleados').get().n >= 1);
+  copia.close();
+  // Conserva solo las últimas 3
+  for (let i = 0; i < 4; i++) { await new Promise((x) => setTimeout(x, 1100)); await req('POST', '/api/respaldos', {}); }
+  const lista = (await req('GET', '/api/respaldos')).data.lista;
+  assert.equal(lista.length, 3);
+  // Restaurar en una carpeta aparte (simula otra computadora)
+  const otra = path.join(TMP, 'otra-data');
+  const x = respaldo.restaurar({ destino, archivo: lista[0].archivo, dataDir: otra, filesDir: path.join(otra, 'archivos') });
+  assert.ok(x.recuperados >= 1);
+  const rest = new DatabaseSync(path.join(otra, 'empresa.db'));
+  assert.ok(rest.prepare('SELECT COUNT(*) n FROM documentos').get().n >= 1);
+  rest.close();
+  assert.throws(() => respaldo.restaurar({ destino, archivo: '../../etc/passwd', dataDir: otra, filesDir: otra }));
+});
+
 test('cambio de contraseña y bloqueo por intentos', async () => {
   assert.equal((await req('POST', '/api/cambiar-clave', { actual: 'mala', nueva: 'OtraClave999' })).status, 400);
   assert.equal((await req('POST', '/api/cambiar-clave', { actual: 'Clave12345x', nueva: 'OtraClave999' })).status, 200);

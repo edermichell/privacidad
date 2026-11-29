@@ -1151,12 +1151,7 @@
         <label class="check wide"><input type="checkbox" name="exoneracion_aportes" ${c.exoneracion_aportes === '1' ? 'checked' : ''}> Exoneración de salud (8,5 %), ICBF y SENA para empleados que ganan menos de 10 SMMLV (art. 114-1 Estatuto Tributario — aplica a sociedades como las S.A.S.)</label>
         <div class="wide"><button class="primary" type="submit">Guardar</button></div></form></div>`;
     } else if (sub === 'respaldo') {
-      cf.innerHTML = `<div class="card"><h2>💾 Respaldo de datos</h2>
-        <p>Descargue una copia de toda la información (excepto los archivos de Documentos y las credenciales) en formato JSON. Guárdela en un lugar seguro.</p>
-        <button class="primary" id="resp">⬇️ Descargar respaldo</button>
-        <p class="small muted" style="margin-top:14px">Respaldo completo: copie la carpeta <code>sistema/data</code> (base de datos y documentos) con el servidor apagado. Recomendación: haga una copia semanal en un disco externo o nube privada.</p></div>`;
-      $('#resp', cf).addEventListener('click', () => { window.location.href = '/api/respaldo'; });
-      return;
+      return vistaRespaldos(cf);
     }
     if (!edCfg) {
       $$('#fc input, #fc select', cf).forEach((x) => { x.disabled = true; });
@@ -1167,6 +1162,37 @@
 
   // ───────────────────────── Mi cuenta y seguridad ─────────────────────────
   const ETQ_BITACORA = { acceso: '✅ Acceso', acceso_fallido: '⛔ Acceso fallido', instalacion: '🛠️ Instalación', cambio_clave: '🔑 Cambio de clave', cambio_clave_fallido: '⛔ Cambio de clave fallido', restablecer_clave: '🔑 Restablecimiento', integraciones: '🔌 Integraciones', integracion_error: '⚠️ Error de integración', crear: '➕ Crear', editar: '✏️ Editar', eliminar: '🗑️ Eliminar', nomina: '💵 Nómina', configuracion: '⚙️ Configuración', respaldo: '💾 Respaldo', sesiones: '🔒 Sesiones', usuarios: '👤 Usuarios' };
+
+  async function vistaRespaldos(el) {
+    const r = await api('GET', '/api/respaldos');
+    const tam = (b) => (b > 1048576 ? NUM.format(Math.round(b / 104857.6) / 10) + ' MB' : NUM.format(Math.ceil(b / 1024)) + ' KB');
+    el.innerHTML = `<div class="card"><h2>💾 Respaldo automático</h2>
+      <div class="alerta ${r.error ? 'bad' : r.ultimo ? 'info' : 'warn'}">${r.error ? `⛔ ${esc(r.error)}` : r.ultimo ? `✅ Último respaldo: ${esc(fts(Date.parse(r.ultimo)))}` : 'Todavía no se ha hecho ningún respaldo. Pulse «Respaldar ahora».'}</div>
+      <form class="form-grid" id="fr">
+        <label class="check wide"><input type="checkbox" name="activo" ${r.activo ? 'checked' : ''}> Hacer un respaldo automático todos los días</label>
+        <label><span>A partir de la hora (0–23)</span><input type="number" name="hora" min="0" max="23" value="${r.hora}"></label>
+        <label><span>Copias a conservar</span><input type="number" name="conservar" min="3" max="365" value="${r.conservar}"></label>
+        <label class="wide"><span>Carpeta de destino (ruta completa)</span><input name="carpeta" value="${esc(r.carpeta)}" placeholder="${esc(r.carpeta_efectiva)}" spellcheck="false"></label>
+        <p class="wide small muted">Ahora se guarda en: <code>${esc(r.carpeta_efectiva)}</code>. <b>Recomendado:</b> una USB o disco externo (ej. <code>E:\\Respaldos-Impulso</code>) o la carpeta de Google Drive / OneDrive de su computadora (ej. <code>C:\\Users\\Usted\\Google Drive\\Respaldos-Impulso</code>), para que una copia quede fuera del equipo.</p>
+        <div class="wide toolbar"><button class="primary" type="submit">Guardar</button><button type="button" id="ya">💾 Respaldar ahora</button><button type="button" id="json">⬇️ Descargar copia en JSON</button></div>
+      </form></div>
+      <div class="card"><h2>Copias disponibles (${r.lista.length})</h2>
+        ${r.lista.length ? `<div class="tabla-wrap"><table><thead><tr><th>Archivo</th><th>Fecha</th><th class="num">Tamaño</th></tr></thead><tbody>${r.lista.map((x) => `<tr><td><code>${esc(x.archivo)}</code></td><td>${esc(fts(Date.parse(x.fecha)))}</td><td class="num">${tam(x.tamano)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Aún no hay copias.</p>'}
+        <h3 style="margin-top:16px">¿Cómo restaurar una copia?</h3>
+        <ol class="small"><li>Detenga el sistema (cierre la ventana negra, o use <code>desactivar-inicio-automatico.bat</code>).</li><li>En la carpeta del sistema ejecute <code>restaurar.bat</code> (o <code>npm run restaurar</code>) y elija la copia por número.</li><li>Los datos actuales se guardan aparte antes de restaurar, por si acaso.</li></ol>
+        <p class="small muted">🔒 Las copias no incluyen las claves de Unity, Google ni de alertas (habría que volver a ingresarlas), ni las sesiones abiertas. Sí incluyen datos de empleados y nómina: guárdelas en un lugar privado.</p></div>`;
+    const f = $('#fr', el);
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try { await api('PUT', '/api/respaldos/config', { activo: f.activo.checked, hora: f.hora.value, conservar: f.conservar.value, carpeta: f.carpeta.value }); toast('Configuración guardada'); vistaRespaldos(el); } catch (err) { fallo(err); }
+    });
+    $('#ya', el).addEventListener('click', async (e) => {
+      e.target.disabled = true; e.target.textContent = 'Respaldando…';
+      try { const x = await api('POST', '/api/respaldos', {}); toast(`Respaldo creado: ${x.archivo}`); } catch (err) { fallo(err); }
+      vistaRespaldos(el);
+    });
+    $('#json', el).addEventListener('click', () => { window.location.href = '/api/respaldo'; });
+  }
 
   async function integraciones(el) {
     const { unity: u, play: g } = await api('GET', '/api/integraciones');

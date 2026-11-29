@@ -1,4 +1,5 @@
 data/
+respaldos/
 node_modules/
 *.db
 *.db-*
