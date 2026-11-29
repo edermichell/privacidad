@@ -1119,7 +1119,7 @@
           <div class="row"><span class="grow muted">Envío (combinado)</span><b id="shp"></b></div>
           <div class="row" style="margin-top:8px;font-size:18px"><span class="grow">Total</span><b id="tot"></b></div></div>
         <p class="small muted">${stripe
-          ? '🔒 Pagas en la página segura de Stripe con tarjeta o en efectivo en OXXO. Remate Live nunca ve ni guarda los datos de tu tarjeta.'
+          ? '🔒 Pagas aquí mismo con el formulario seguro de Stripe, con tarjeta o en efectivo en OXXO. Remate Live nunca ve ni guarda los datos de tu tarjeta.'
           : '🧪 Modo demostración: no se realiza ningún cargo real.'}</p>
         <button class="btn primary block" id="payb">Pagar</button>
       </form>`);
@@ -1130,7 +1130,7 @@
       const sh = shipEstimate();
       $('#shp', s.el).textContent = sh ? money(sh) : 'Gratis';
       $('#tot', s.el).textContent = money(subtotal + sh);
-      $('#payb', s.el).textContent = `${stripe ? 'Continuar a pago seguro' : 'Pagar'} · ${money(subtotal + sh)}`;
+      $('#payb', s.el).textContent = `${stripe ? 'Continuar al pago' : 'Pagar'} · ${money(subtotal + sh)}`;
     };
     $$('#fm button', s.el).forEach((b) => { b.onclick = () => { mode = b.dataset.m; paint(); }; });
     paint();
@@ -1141,10 +1141,9 @@
       btn.textContent = 'Conectando con el pago…';
       try {
         const r = await api('POST', '/api/orders/checkout', { orderIds: sel.map((o) => o.id), fulfillment: mode, address: mode === 'ship' ? readAddress(e.target) : undefined });
-        if (r.checkoutUrl) {
-          // Solo se redirige a la página oficial de Stripe.
-          if (!/^https:\/\/checkout\.stripe\.com\//.test(r.checkoutUrl)) throw new Error('URL de pago inesperada');
-          location.href = r.checkoutUrl;
+        if (r.client_secret) {
+          s.close();
+          paymentFormSheet(r);
           return;
         }
         s.close();
@@ -1154,6 +1153,69 @@
         pageOrders({ query: new URLSearchParams() });
       } catch (err) { fail(err); btn.disabled = false; paint(); }
     };
+  }
+
+  // ─────────── Formulario de pago integrado de Stripe (ui_mode: "form") ───────────
+  const STRIPE_APPEARANCE = {
+    theme: 'stripe',
+    labels: 'auto',
+    inputs: 'spaced',
+    variables: {
+      borderRadius: '4px',
+      colorBackground: '#ffffff',
+      colorDanger: '#df1b41',
+      colorPrimary: '#0570de',
+      colorSuccess: '#00c853',
+      colorText: '#30313d',
+      fontFamily: 'default',
+      fontSizeBase: '16px',
+      spacingUnit: '4px',
+    },
+  };
+  let stripeJs = null;
+  /** Stripe.js se carga desde js.stripe.com en el <head> (requisito PCI); aquí solo se espera a que esté listo. */
+  async function getStripe() {
+    if (stripeJs) return stripeJs;
+    const pk = state.config.stripePublishableKey;
+    if (!pk) throw new Error('El pago con tarjeta no está configurado (falta la clave publicable de Stripe).');
+    for (let i = 0; i < 50 && typeof window.Stripe !== 'function'; i++) await new Promise((ok) => setTimeout(ok, 100));
+    if (typeof window.Stripe !== 'function') throw new Error('No se pudo cargar el formulario de pago. Revisa tu conexión.');
+    stripeJs = window.Stripe(pk, { locale: 'es-419' });
+    return stripeJs;
+  }
+
+  async function paymentFormSheet({ paymentId, client_secret: clientSecret, amount }) {
+    let confirming = false;
+    const s = sheet(`<h3>Pago seguro · ${money(amount)}</h3>
+      <div id="checkout-form" class="stripe-form"><div class="spinner" style="margin:40px auto"></div></div>
+      <p class="small muted">🔒 Formulario de Stripe: tus datos de pago van directo a Stripe. Con OXXO recibirás una ficha para pagar en tienda.</p>`, {
+      // Si el comprador cierra sin pagar, se cancela la sesión y sus pedidos quedan libres para reintentar.
+      onClose: () => { if (!confirming) api('POST', `/api/payments/${paymentId}/cancel`).then(refreshMe).catch(() => {}); },
+    });
+    try {
+      const stripe = await getStripe();
+      const checkout = stripe.initCheckoutFormSdk({ clientSecret, appearance: STRIPE_APPEARANCE });
+      $('#checkout-form', s.el).innerHTML = '';
+      const form = checkout.createForm({ layout: 'expanded' });
+      form.mount('#checkout-form');
+      const loadActionsResult = await checkout.loadActions();
+      if (loadActionsResult.type !== 'success') throw new Error((loadActionsResult.error && loadActionsResult.error.message) || 'No se pudo preparar el pago');
+      form.on('confirm', async (event) => {
+        confirming = true;
+        try {
+          // Al confirmar, Stripe regresa a #/pedidos?pago=… donde la app verifica el pago con el servidor.
+          const result = await loadActionsResult.actions.confirm({ formConfirmEvent: event });
+          if (result && result.type === 'error') { confirming = false; toast(result.error.message, 'err', 5000); }
+        } catch (error) {
+          confirming = false;
+          console.error('Payment confirmation error:', error);
+          fail(error);
+        }
+      });
+    } catch (e) {
+      fail(e);
+      s.close();
+    }
   }
 
   // ─────────── Mi tienda (vendedor) ───────────

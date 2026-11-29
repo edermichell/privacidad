@@ -39,7 +39,7 @@ function fakeStripe() {
           calls.push(['checkout', params, opts]);
           const id = `cs_test_${++n}`;
           const amount = params.line_items.reduce((t, i) => t + i.price_data.unit_amount * i.quantity, 0);
-          const s = { id, url: `https://checkout.stripe.com/c/pay/${id}`, status: 'open', payment_status: 'unpaid', amount_total: amount, currency: 'mxn', metadata: params.metadata, payment_intent: null };
+          const s = { id, client_secret: `${id}_secret_abc`, status: 'open', payment_status: 'unpaid', amount_total: amount, currency: 'mxn', metadata: params.metadata, payment_intent: null };
           sessions.set(id, s);
           return { ...s };
         },
@@ -138,16 +138,25 @@ test('Stripe de punta a punta por HTTP: Connect, Checkout, webhook firmado, depÃ
   const order = (await buyer('POST', `/api/listings/${listing.id}/buy`, { quantity: 2, showId: show.id })).data;
   const co = await buyer('POST', '/api/orders/checkout', { orderIds: [order.id], fulfillment: 'ship', address });
   assert.equal(co.status, 200);
-  assert.match(co.data.checkoutUrl, /^https:\/\/checkout\.stripe\.com\//);
+  assert.match(co.data.client_secret, /^cs_test_\d+_secret_abc$/); // JSON para el formulario integrado, no una redirecciÃ³n
+  assert.equal(co.data.checkoutUrl, undefined);
   const [, params, opts] = fake.call('checkout')[0];
   assert.equal(params.mode, 'payment');
-  assert.equal(params.success_url, `${PUBLIC}/#/pedidos?pago=${co.data.paymentId}`);
+  assert.equal(params.return_url, `${PUBLIC}/#/pedidos?pago=${co.data.paymentId}`);
+  // Valores fijados en Checkout Studio
+  assert.equal(params.ui_mode, 'form');
+  assert.equal(params.integration_identifier, 'custom_embedded_web_0001');
+  assert.equal(params.billing_address_collection, 'auto');
+  assert.deepEqual(params.phone_number_collection, { enabled: false });
+  assert.deepEqual(params.automatic_tax, { enabled: false });
+  assert.equal(params.submit_type, 'auto');
+  assert.equal(params.payment_method_collection, undefined); // solo aplica a suscripciones
+  for (const k of ['success_url', 'cancel_url', 'branding_settings', 'locale']) assert.equal(params[k], undefined, k);
   assert.equal(params.payment_intent_data.transfer_group, `payment_${co.data.paymentId}`);
   assert.deepEqual(params.line_items.map((i) => [i.price_data.unit_amount, i.quantity]), [[45000, 2], [9900, 1]]);
   assert.equal(opts.idempotencyKey, `checkout-${co.data.paymentId}`);
   // Identidad propia aunque la cuenta de Stripe se comparta con otro negocio.
   assert.equal(params.metadata.app, 'remate_live');
-  assert.equal(params.branding_settings.display_name, 'Remate Live');
   assert.equal(params.payment_intent_data.statement_descriptor_suffix, 'REMATE LIVE');
   assert.equal(params.payment_method_options.oxxo.expires_after_days, 2);
 

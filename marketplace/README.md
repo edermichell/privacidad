@@ -21,6 +21,7 @@ Sin `STRIPE_SECRET_KEY` la app usa **pagos simulados** (solo desarrollo; en prod
 |---|---|---|
 | `PUBLIC_URL` | — | URL pública (https en producción). Stripe la usa para regresar al usuario |
 | `STRIPE_SECRET_KEY` | — | Clave secreta `sk_…` (o restringida `rk_…`). Activa Stripe |
+| `STRIPE_PUBLISHABLE_KEY` | — | Clave publicable `pk_…` para el formulario de pago |
 | `STRIPE_WEBHOOK_SECRET` | — | `whsec_…` del endpoint de la plataforma |
 | `STRIPE_CONNECT_WEBHOOK_SECRET` | — | `whsec_…` del endpoint de Connect |
 | `STRIPE_COUNTRY` | `MX` | País de las cuentas de los vendedores |
@@ -35,7 +36,7 @@ Copia `.env.example` a `.env` (no se sube al repo). `npm test` ejecuta las 22 pr
 
 **Modelo:** Stripe Connect con *cargos y transferencias separados*.
 
-1. El comprador paga en **Stripe Checkout** (página oficial de Stripe; tarjeta y OXXO). La app nunca ve datos de tarjeta.
+1. El comprador paga con el **formulario integrado de Stripe Checkout** (`ui_mode: "form"`), sin salir de la app: tarjeta, Link y OXXO. Los datos de pago viajan en un iframe de Stripe; la app nunca los ve. Ver [STRIPE_INTEGRATION_TODO.md](STRIPE_INTEGRATION_TODO.md).
 2. El dinero queda en la cuenta de la plataforma mientras el pedido viaja (protección al comprador).
 3. Al confirmarse la entrega (o 7 días después del envío) se **transfiere al vendedor** su neto (precio − comisión + envío) con `source_transaction`, así no hace falta saldo previo.
 4. Stripe **deposita** a la cuenta bancaria del vendedor según su calendario. El vendedor ve todo en su panel Express.
@@ -57,8 +58,8 @@ Además: un solo cargo puede incluir pedidos de varios vendedores; **reembolsos*
 ### Si la cuenta de Stripe se comparte con otro negocio
 
 Remate Live puede usar la misma cuenta que otra app (por ejemplo, una suscripción SaaS). Para no mezclarlas:
+- El formulario de pago vive dentro de Remate Live, así que el comprador ve la marca de la app; el estado de cuenta dice `<DESCRIPTOR>* REMATE LIVE`.
 - Cada objeto que crea Remate Live en Stripe lleva `metadata.app = "remate_live"`: sesiones de pago, PaymentIntents, transferencias, reembolsos y cuentas de vendedores.
-- La página de pago muestra **"Remate Live"** con sus colores (`branding_settings`) y el estado de cuenta del comprador dice `<DESCRIPTOR>* REMATE LIVE`. La marca y el descriptor de la cuenta no cambian.
 - Los webhooks de la **otra app** también recibirán `checkout.session.completed` y las disputas de Remate Live: su código debe **ignorar los eventos con `metadata.app = "remate_live"`**. `npm run stripe:setup` te avisa qué endpoints están en esa situación. Remate Live, por su parte, ignora cualquier sesión que no haya creado.
 - Actualiza la descripción del negocio en Stripe para que incluya ambas actividades. Si Stripe detecta que vendes algo no declarado, puede retener fondos de **toda** la cuenta.
 

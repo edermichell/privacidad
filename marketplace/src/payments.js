@@ -62,12 +62,16 @@ function createStripeProvider({
 
     async createCheckout({ payment, items, buyer }) {
       const session = await stripe.checkout.sessions.create({
+        // Configurado en Checkout Studio: formulario de pago integrado en la app.
+        ui_mode: 'form',
+        integration_identifier: 'custom_embedded_web_0001',
+        billing_address_collection: 'auto',
+        phone_number_collection: { enabled: false },
+        automatic_tax: { enabled: false },
+        submit_type: 'auto',
         mode: 'payment',
-        locale: 'es-419',
         client_reference_id: String(payment.id),
         metadata: { app: APP_TAG, payment_id: String(payment.id), buyer_id: String(buyer.id) },
-        // Identidad de Remate Live en la página de pago, sin cambiar la marca de la cuenta compartida.
-        branding_settings: { display_name: brandName, button_color: '#6b4dff', border_style: 'rounded' },
         // La ficha de OXXO vence antes de que el pedido se cancele por falta de pago (72 h).
         payment_method_options: { oxxo: { expires_after_days: 2 } },
         line_items: items.map((i) => ({
@@ -85,11 +89,11 @@ function createStripeProvider({
           ...(statementSuffix ? { statement_descriptor_suffix: statementSuffix.slice(0, 22) } : {}),
           metadata: { app: APP_TAG, payment_id: String(payment.id) },
         },
-        success_url: `${base}/#/pedidos?pago=${payment.id}`,
-        cancel_url: `${base}/#/pedidos?pago_cancelado=${payment.id}`,
+        // Tras confirmar (o tras 3-D Secure), Stripe regresa aquí y la app verifica el pago.
+        return_url: `${base}/#/pedidos?pago=${payment.id}`,
         expires_at: Math.floor(Date.now() / 1000) + 60 * 60, // 1 h
       }, { idempotencyKey: `checkout-${payment.id}` });
-      return { sessionId: session.id, url: session.url };
+      return { sessionId: session.id, clientSecret: session.client_secret };
     },
 
     async retrieveCheckout(sessionId) {

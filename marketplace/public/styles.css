@@ -313,3 +313,6 @@ html, body { overflow-x: hidden; }
 .side-btn { width: 58px; font-size: 10.5px; }
 .stage.idle .stage-cover { filter: brightness(.28) blur(3px); transform: scale(1.05); }
 .sched-panel { background: rgba(10,10,14,.6); backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,.08); border-radius: 20px; padding: 20px 16px; }
+
+/* Contenedor del formulario de pago integrado de Stripe (tema claro) */
+.stripe-form { background: #fff; border-radius: 14px; padding: 14px; min-height: 220px; margin-bottom: 10px; }

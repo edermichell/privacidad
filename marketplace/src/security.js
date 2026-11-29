@@ -28,16 +28,19 @@ function securityHeaders(res, { secure }) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'same-origin');
   res.setHeader('X-Frame-Options', 'DENY');
-  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups'); // ventanas de Link / 3-D Secure
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
-  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=(), payment=(), usb=()');
+  // payment: Apple Pay / Google Pay dentro del formulario de Stripe.
+  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=(), payment=(self "https://js.stripe.com"), usb=()');
   res.setHeader('Content-Security-Policy', [
     "default-src 'self'",
-    "script-src 'self'",
+    // Stripe.js y el formulario de pago integrado: https://docs.stripe.com/security/guide#content-security-policy
+    "script-src 'self' https://js.stripe.com https://*.js.stripe.com",
+    "frame-src https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com https://link.com https://*.link.com",
     "style-src 'self' 'unsafe-inline'", // atributos style= generados por la app
-    "img-src 'self' data: blob:",
+    "img-src 'self' data: blob: https://*.stripe.com https://*.link.com",
     "media-src 'self' blob:",
-    "connect-src 'self' ws: wss:",
+    "connect-src 'self' ws: wss: https://api.stripe.com https://link.com https://*.link.com",
     "font-src 'self'",
     "object-src 'none'",
     "base-uri 'none'",

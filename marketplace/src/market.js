@@ -995,7 +995,7 @@ function createMarket({
   /**
    * Inicia el pago de uno o varios pedidos. El envío se cobra una sola vez por
    * vendedor y transmisión: si ya pagaste envío en ese show, lo demás va combinado.
-   * Con Stripe devuelve { checkoutUrl } para redirigir al comprador.
+   * Con Stripe devuelve { client_secret } para montar el formulario de pago integrado.
    */
   async function checkout(userId, { orderIds, fulfillment = 'ship', address } = {}) {
     if (!Array.isArray(orderIds) || !orderIds.length || orderIds.length > 100) fail(400, 'Selecciona pedidos a pagar');
@@ -1087,12 +1087,12 @@ function createMarket({
       console.error('Error al crear Checkout:', e && e.message);
       fail(502, 'No se pudo iniciar el pago. Intenta de nuevo en un momento.');
     }
-    db.run('UPDATE payments SET session_id = ?, checkout_url = ? WHERE id = ?', res.sessionId, res.url || null, prep.paymentId);
+    db.run('UPDATE payments SET session_id = ? WHERE id = ?', res.sessionId, prep.paymentId);
     if (res.immediate) {
       completePayment(prep.paymentId, res.immediate);
       return { paid: true, payment: paymentOut(mustPayment(prep.paymentId)), orders: buyerOrders(userId).filter((o) => ids.includes(o.id)) };
     }
-    return { paymentId: prep.paymentId, checkoutUrl: res.url, amount: prep.amount };
+    return { paymentId: prep.paymentId, client_secret: res.clientSecret, amount: prep.amount };
   }
 
   /** Marca como pagados los pedidos de un pago confirmado. Idempotente. */

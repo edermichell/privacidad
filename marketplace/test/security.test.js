@@ -96,9 +96,12 @@ test('imágenes: se valida el contenido real y se elimina el EXIF (GPS) de los J
 test('configuración: producción exige HTTPS, Stripe y secreto de webhook', () => {
   assert.throws(() => configFromEnv({ NODE_ENV: 'production', PUBLIC_URL: 'http://x.mx' }), /https/);
   assert.throws(() => configFromEnv({ NODE_ENV: 'production', PUBLIC_URL: 'https://x.mx' }), /STRIPE_SECRET_KEY/);
-  assert.throws(() => configFromEnv({ NODE_ENV: 'production', PUBLIC_URL: 'https://x.mx', STRIPE_SECRET_KEY: 'sk_live_abc' }), /STRIPE_WEBHOOK_SECRET/);
+  assert.throws(() => configFromEnv({ NODE_ENV: 'production', PUBLIC_URL: 'https://x.mx', STRIPE_SECRET_KEY: 'sk_live_abc' }), /STRIPE_PUBLISHABLE_KEY/);
+  assert.throws(() => configFromEnv({ PUBLIC_URL: 'https://x.mx', STRIPE_SECRET_KEY: 'sk_live_abc', STRIPE_PUBLISHABLE_KEY: 'pk_test_abc' }), /ambas/);
+  assert.throws(() => configFromEnv({ NODE_ENV: 'production', PUBLIC_URL: 'https://x.mx', STRIPE_SECRET_KEY: 'sk_live_abc', STRIPE_PUBLISHABLE_KEY: 'pk_live_abc' }), /STRIPE_WEBHOOK_SECRET/);
   assert.throws(() => configFromEnv({ PUBLIC_URL: 'https://x.mx', STRIPE_SECRET_KEY: 'pk_test_abc' }), /clave secreta/);
-  const cfg = configFromEnv({ NODE_ENV: 'production', PUBLIC_URL: 'https://x.mx', STRIPE_SECRET_KEY: 'sk_live_abc', STRIPE_WEBHOOK_SECRET: 'whsec_1' });
+  const cfg = configFromEnv({ NODE_ENV: 'production', PUBLIC_URL: 'https://x.mx', STRIPE_SECRET_KEY: 'sk_live_abc', STRIPE_PUBLISHABLE_KEY: 'pk_live_abc', STRIPE_WEBHOOK_SECRET: 'whsec_1' });
+  assert.equal(cfg.stripePublishableKey, 'pk_live_abc');
   assert.equal(cfg.payments.name, 'stripe');
   assert.equal(cfg.secureCookies, true);
   assert.equal(cfg.requireSellerPayouts, true);
@@ -114,7 +117,11 @@ test('HTTP: origen ajeno, WebSocket entre sitios, cabeceras y límites de tasa',
 
   assert.equal((await post('/api/auth/login', { username: 'x', password: 'y' }, 'https://malicioso.example')).status, 403);
   const home = await fetch(base + '/');
-  assert.match(home.headers.get('content-security-policy'), /frame-ancestors 'none'/);
+  const csp = home.headers.get('content-security-policy');
+  assert.match(csp, /frame-ancestors 'none'/);
+  assert.match(csp, /script-src 'self' https:\/\/js\.stripe\.com/);
+  assert.match(csp, /frame-src [^;]*https:\/\/hooks\.stripe\.com/);
+  assert.match(csp, /connect-src [^;]*https:\/\/api\.stripe\.com/);
   assert.equal(home.headers.get('x-frame-options'), 'DENY');
 
   const statuses = [];

@@ -46,6 +46,7 @@ function createApp({
   secureCookies = false,
   trustProxy = false,
   payments,
+  stripePublishableKey = null,
   requireSellerPayouts = false,
   rateLimits = true,
 } = {}) {
@@ -99,7 +100,7 @@ function createApp({
   const meta = (req) => ({ ip: ipOf(req), userAgent: String(req.headers['user-agent'] || '') });
 
   route('GET', '/api/health', () => ({ ok: true }), pub);
-  route('GET', '/api/config', () => market.config(), pub);
+  route('GET', '/api/config', () => ({ ...market.config(), stripePublishableKey }), pub);
   route('POST', '/api/auth/register', ({ body, res, req }) => { limit('auth', ipOf(req)); return withSession(res, market.register(body, meta(req))); }, pub);
   route('POST', '/api/auth/login', ({ body, res, req }) => { limit('auth', ipOf(req)); return withSession(res, market.login(body, meta(req))); }, pub);
   route('POST', '/api/auth/logout', ({ token, res }) => {
@@ -364,6 +365,9 @@ function configFromEnv(env = process.env) {
     if (!/^(sk|rk)_(test|live)_/.test(key)) throw new Error('STRIPE_SECRET_KEY no parece una clave secreta de Stripe (sk_… o rk_…)');
     if (key.includes('_live_') && !prod) console.warn('⚠️  Usando una clave LIVE de Stripe fuera de producción.');
     if (!publicUrl) throw new Error('Define PUBLIC_URL: Stripe necesita URLs de regreso absolutas');
+    const pk = env.STRIPE_PUBLISHABLE_KEY || '';
+    if (!/^pk_(test|live)_/.test(pk)) throw new Error('Define STRIPE_PUBLISHABLE_KEY (pk_…): el formulario de pago la necesita en el navegador');
+    if (pk.includes('_live_') !== key.includes('_live_')) throw new Error('STRIPE_PUBLISHABLE_KEY y STRIPE_SECRET_KEY deben ser ambas de prueba o ambas reales');
     if (!env.STRIPE_WEBHOOK_SECRET) {
       if (prod) throw new Error('En producción define STRIPE_WEBHOOK_SECRET (whsec_…)');
       console.warn('⚠️  Sin STRIPE_WEBHOOK_SECRET: los pagos se confirman al volver de Checkout, pero no llegarán eventos (OXXO, disputas, cuentas).');
@@ -388,6 +392,7 @@ function configFromEnv(env = process.env) {
     publicUrl,
     secureCookies: env.SECURE_COOKIES ? env.SECURE_COOKIES === '1' : publicUrl.startsWith('https://'),
     trustProxy: env.TRUST_PROXY === '1',
+    stripePublishableKey: payments.name === 'stripe' ? env.STRIPE_PUBLISHABLE_KEY : null,
     requireSellerPayouts: env.REQUIRE_SELLER_PAYOUTS ? env.REQUIRE_SELLER_PAYOUTS === '1' : payments.name === 'stripe',
     payments,
   };
