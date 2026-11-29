@@ -575,6 +575,7 @@ function createMarket({
       shippingCost: u.shipping_cost,
       pickupLocation: u.pickup_location,
       role: u.role,
+      banner: u.banner || null,
       strikes: u.strikes,
       canSell: canSell(u),
       stripe: stripeStatus(u),

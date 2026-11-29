@@ -82,9 +82,9 @@ const L = (seller, title, category, price, startBid, image, extra = {}) =>
 
 const inv = {
   cartas: [
-    L(sellers.cartas, 'Booster Prismatic Evolutions (inglés)', 'Pokémon', 450, 1, art.booster, { quantity: 12, condition: 'Sellado' }),
+    L(sellers.cartas, 'Booster Prismatic Evolutions (inglés)', 'Pokémon', 450, 1, art.booster, { quantity: 12, condition: 'Sellado', images: [art.booster, art.etb, art.slab] }),
     L(sellers.cartas, 'Elite Trainer Box Surging Sparks', 'Pokémon', 1650, 300, art.etb, { quantity: 3, condition: 'Sellado' }),
-    L(sellers.cartas, 'Charizard ex SIR PSA 10', 'Pokémon', 7800, 1000, art.slab, { condition: 'Graduado (PSA/BGS/CGC)' }),
+    L(sellers.cartas, 'Charizard ex SIR PSA 10', 'Pokémon', 7800, 1000, art.slab, { condition: 'Graduado (PSA/BGS/CGC)', images: [art.slab, art.booster] }),
     L(sellers.cartas, 'Booster One Piece OP-09', 'One Piece', 320, 1, art.op, { quantity: 20, condition: 'Sellado' }),
     L(sellers.cartas, 'Mystery Pack (garantiza hit)', 'Pokémon', 299, 1, art.booster, { quantity: 30, allowBuyNow: false }),
   ],
@@ -137,6 +137,10 @@ const sleepless = () => new Promise((r) => setTimeout(r, 620));
 
   // Los vendedores de demo completan su alta (simulada) en Stripe Connect.
   for (const s of Object.values(sellers)) await market.connectOnboarding(s.id);
+  // Portadas de tienda
+  market.updateMe(sellers.cartas.id, { banner: covers.cartas2 });
+  market.updateMe(sellers.fut.id, { banner: covers.fut });
+  market.updateMe(sellers.dragon.id, { banner: covers.dragon });
   const mod = mk('moderador', 'Moderación', 'Cuenta de administración de demo');
   db.run("UPDATE users SET role = 'admin' WHERE id = ?", mod.id);
 

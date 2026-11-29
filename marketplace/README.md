@@ -95,6 +95,15 @@ Los administradores se nombran desde el servidor (nunca desde la app): `npm run 
 - Envío a domicilio o entrega en persona (si el vendedor la ofrece).
 - Búsqueda, categorías, perfiles de tienda, seguir, recordatorios de shows, notificaciones y mensajes directos en tiempo real.
 
+**Experiencia en vivo**
+- Reacciones flotantes (❤️🔥😮👏💰😂) visibles para toda la sala, anillo de cuenta regresiva, precio que salta con cada puja y pantalla de "¡VENDIDO!" con confeti.
+- **Ofertas relámpago:** el vendedor lanza un precio especial con cuenta regresiva y unidades limitadas; se cierra sola al agotarse o al terminar el tiempo.
+- Banner rotativo "Destacado ahora" en el inicio con las transmisiones más vistas.
+
+**Catálogo**
+- Galería de hasta 6 fotos por artículo (carrusel, vista ampliada con zoom), favoritos y portada de tienda en el perfil.
+- **Invita a tus compradores:** 0 % de comisión en las ventas a quienes se registran con el enlace del vendedor (`referralZeroFee`).
+
 **Vendedores (Mi tienda)**
 - Tablero: ventas por preparar, listados disponibles, saldo disponible, eventos próximos, historial de transmisiones con ingresos.
 - **Programa un evento** (portada, fecha, envío, punto de entrega) o **Transmitir ahora**. Se avisa a seguidores.

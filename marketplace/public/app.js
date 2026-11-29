@@ -61,6 +61,9 @@
     cal: '<svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>',
     plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
     photo: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 8"/></svg>',
+    heart: '<svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>',
+    bolt: '<svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>',
+    users: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5M16 4.5a3.5 3.5 0 0 1 0 7M18 14.6c1.8.7 3 2.6 3.5 5.4"/></svg>',
     help: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17h.01"/></svg>',
     print: '<svg viewBox="0 0 24 24"><path d="M7 9V3h10v6M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><rect x="7" y="14" width="10" height="7"/></svg>',
     truck: '<svg viewBox="0 0 24 24"><path d="M3 6h11v10H3zM14 10h4l3 3v3h-7"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/></svg>',
@@ -339,8 +342,34 @@
     </a>`;
   }
 
+  /** Banner rotativo con las transmisiones en vivo más vistas. */
+  function heroBanner(shows) {
+    return `<div class="hero" aria-roledescription="carrusel">${shows.map((sh, i) => `<a class="hero-slide ${i ? '' : 'on'}" href="#/show/${sh.id}">
+        <div class="hero-bg">${sh.cover ? `<img src="${esc(sh.cover)}" alt="">` : poster(sh.title, sh.category)}</div>
+        <div class="hero-shade"></div>
+        <div class="hero-info"><span class="hero-badge"><i></i>EN VIVO · ${sh.viewers} viendo</span>
+          <div class="hero-title">${esc(sh.title)}</div>
+          <div class="row">${avatar(sh.seller, 'sm')}<b>@${esc(sh.seller.username)}</b>${sh.giveaway ? `<span class="pill gold-pill">🎁 Sorteo</span>` : ''}</div>
+          <span class="btn light sm hero-cta">Entrar al show</span></div></a>`).join('')}
+      ${shows.length > 1 ? `<div class="hero-dots">${shows.map((_, i) => `<i class="${i ? '' : 'on'}"></i>`).join('')}</div>` : ''}</div>`;
+  }
+  let heroTimer = null;
+  function startHero(root) {
+    clearInterval(heroTimer);
+    const slides = $$('.hero-slide', root);
+    if (slides.length < 2) return;
+    const dots = $$('.hero-dots i', root);
+    let i = 0;
+    heroTimer = setInterval(() => {
+      if (!document.body.contains(slides[0])) { clearInterval(heroTimer); return; }
+      i = (i + 1) % slides.length;
+      slides.forEach((sl, k) => sl.classList.toggle('on', k === i));
+      dots.forEach((d, k) => d.classList.toggle('on', k === i));
+    }, 5000);
+  }
+
   const productCard = (l) => `<a class="pcard" href="#/p/${l.id}">
-      <div class="img">${thumb(l.image)}</div>
+      <div class="img">${thumb(l.image)}${l.images && l.images.length > 1 ? `<span class="pc-count">${I.photo}${l.images.length}</span>` : ''}</div>
       <div class="b"><div class="t">${esc(l.title)}</div><div class="p">${money(l.price)}</div>
       <div class="small muted">${esc(l.condition)}${l.quantity > 1 ? ` · ${l.quantity} disp.` : ''}</div></div></a>`;
 
@@ -389,8 +418,8 @@
           const cat = homeTab.startsWith('cat:') ? homeTab.slice(4) : '';
           const qs = cat ? `&category=${encodeURIComponent(cat)}` : '';
           const [live, soon] = await Promise.all([api('GET', `/api/shows?status=live${qs}`), api('GET', `/api/shows?status=scheduled${qs}`)]);
-          html = live.length ? `<div class="grid">${live.map(showCard).join('')}</div>`
-            : `<div class="section">${empty('No hay nadie en vivo ahora mismo', I.live)}<a class="btn primary block" href="#/tienda/evento">🔴 Transmite tú</a></div>`;
+          html = (homeTab === 'live' && live.length ? heroBanner(live.slice(0, 3)) : '') + (live.length ? `<div class="grid">${live.map(showCard).join('')}</div>`
+            : `<div class="section">${empty('No hay nadie en vivo ahora mismo', I.live)}<a class="btn primary block" href="#/tienda/evento">🔴 Transmite tú</a></div>`);
           if (soon.length) html += `<div class="section"><h2>Próximamente <a href="#" data-k="scheduled">Ver todo</a></h2></div><div class="hscroll">${soon.slice(0, 10).map(showCard).join('')}</div>`;
           if (cat) {
             const items = await api('GET', `/api/listings?category=${encodeURIComponent(cat)}`);
@@ -399,6 +428,7 @@
         }
         if (!alive) return;
         feed.innerHTML = html;
+        startHero(feed);
         $$('[data-k="scheduled"]', feed).forEach((a) => { a.onclick = (e) => { e.preventDefault(); $('#tabs [data-k="scheduled"]').click(); }; });
       } catch (e) { if (alive) feed.innerHTML = `<div class="section">${empty(e.message)}</div>`; }
     }
@@ -458,6 +488,75 @@
     let auction = data.auction;
     let giveaways = data.giveaways;
     let listings = data.listings;
+    let flashSale = data.flash;
+    let flashOffset = flashSale ? flashSale.serverNow - Date.now() : 0;
+
+    function floatReaction(emoji) {
+      const stage = $('.stage');
+      if (!stage || stage.querySelectorAll('.float-r').length > 40) return;
+      const el = document.createElement('span');
+      el.className = 'float-r';
+      el.textContent = emoji;
+      el.style.setProperty('--dx', `${(Math.random() - 0.5) * 70}px`);
+      el.style.setProperty('--s', String(0.9 + Math.random() * 0.7));
+      el.style.animationDuration = `${2.2 + Math.random()}s`;
+      stage.append(el);
+      setTimeout(() => el.remove(), 3500);
+    }
+
+    function soldOverlay(a) {
+      const stage = $('.stage');
+      if (!stage) return;
+      const el = document.createElement('div');
+      el.className = 'sold-overlay';
+      el.innerHTML = `<div class="sold-card"><div class="sold-word">¡VENDIDO!</div><div class="sold-price">${esc(money(a.currentBid))}</div><div class="sold-who">@${esc(a.leader.username)}</div></div>`;
+      stage.append(el);
+      if (!(state.me && a.leader.id === state.me.id)) confetti(stage);
+      setTimeout(() => el.remove(), 2800);
+    }
+
+    function renderFlash(changed) {
+      const el = $('#flash');
+      if (!el) return;
+      const f = flashSale;
+      if (!f || f.status !== 'active') {
+        if (f && changed) { el.innerHTML = `<div class="flash-bar ended">⚡ Oferta relámpago terminada · ${f.sold} vendida${f.sold === 1 ? '' : 's'}</div>`; setTimeout(() => { if (!flashSale || flashSale.status !== 'active') el.innerHTML = ''; }, 4000); } else if (!f) el.innerHTML = '';
+        return;
+      }
+      const off = Math.round((1 - f.price / f.originalPrice) * 100);
+      el.innerHTML = `<div class="flash-bar ${changed ? 'pop' : ''}">
+        <div class="flash-tag">${I.bolt}OFERTA RELÁMPAGO</div>
+        <div class="row"><div class="thumb">${thumb(f.image)}</div>
+          <div class="grow"><div class="ellipsis" style="font-weight:700">${esc(f.title)}</div>
+            <div class="row" style="gap:8px"><b class="flash-price">${money(f.price)}</b>${f.originalPrice > f.price ? `<s class="muted small">${money(f.originalPrice)}</s><span class="pill gold-pill">-${off}%</span>` : ''}</div>
+            <div class="small muted">Quedan ${f.left} de ${f.quantity} · <b id="fcd"></b></div></div>
+          ${isOwner ? '<button class="btn ghost sm" id="fend">Terminar</button>' : `<button class="btn gold" id="fbuy">Comprar</button>`}</div>
+        <div class="flash-meter"><i style="width:${Math.round((f.sold / f.quantity) * 100)}%"></i></div></div>`;
+      updateFlashTimer();
+      const fb2 = $('#fbuy');
+      if (fb2) fb2.onclick = async () => {
+        if (!requireLogin()) return;
+        fb2.disabled = true;
+        try {
+          await api('POST', `/api/flash/${f.id}/buy`);
+          if (navigator.vibrate) navigator.vibrate(30);
+          await refreshMe();
+          const t = toast('⚡ ¡Lo tienes! Toca aquí para pagar', 'ok', 5000);
+          t.style.cursor = 'pointer';
+          t.onclick = () => go('#/pedidos');
+        } catch (e) { fail(e); fb2.disabled = false; }
+      };
+      const fe = $('#fend');
+      if (fe) fe.onclick = async () => { try { await api('POST', `/api/flash/${f.id}/end`); } catch (e) { fail(e); } };
+    }
+    function updateFlashTimer() {
+      const t = $('#fcd');
+      if (!t || !flashSale) return;
+      const left = flashSale.endsAt - (Date.now() + flashOffset);
+      t.textContent = left > 0 ? `termina en ${countdown(left).replace(/^00:/, '0:')}` : 'terminando…';
+      t.classList.toggle('hot', left < 10000);
+    }
+
     let offset = auction ? auction.serverNow - Date.now() : 0;
     const timers = [];
     const offs = [];
@@ -484,11 +583,14 @@
         <div class="stage-side">
         <button class="side-btn" id="b-shop"><span class="c">${I.bag}</span>Tienda</button>
         <button class="side-btn" id="b-sold"><span class="c">${I.list}</span>Vendidos</button>
+        ${show.status === 'live' ? `<div class="react-wrap"><div class="react-picker" id="rpick" hidden>${(data.reactions || []).map((r) => `<button data-r="${r}">${r}</button>`).join('')}</div>
+          <button class="side-btn" id="b-react"><span class="c react-c">❤️</span>Reaccionar</button></div>` : ''}
         <button class="side-btn" id="b-share"><span class="c">${I.share}</span>Compartir</button>
         ${isOwner ? '' : `<button class="side-btn" id="b-report"><span class="c">${I.flag}</span>Reportar</button>`}
         <button class="side-btn" id="b-sound" hidden><span class="c">${I.mute}</span>Sonido</button>
       </div></div>
         <div id="gws" class="stack" style="gap:8px"></div>
+        <div id="flash"></div>
         <div id="auc"></div>
         ${isOwner ? '<div class="host-tools" id="tools"></div>' : ''}
         <form class="chatbar" id="chatf"><input name="body" maxlength="300" placeholder="Di algo…" autocomplete="off" enterkeyhint="send"><button class="btn primary" aria-label="Enviar">Enviar</button></form>
@@ -608,10 +710,10 @@
       el.innerHTML = `<div class="auction ${flash ? 'flash' : ''}">
         <div class="hd"><div class="thumb">${thumb(auction.image)}</div>
           <div class="grow"><div class="ellipsis" style="font-weight:700">${esc(auction.title)}</div>
-            <div class="row"><span class="price">${money(auction.currentBid ?? auction.startBid)}</span>
+            <div class="row"><span class="price ${flash ? 'bump' : ''}">${money(auction.currentBid ?? auction.startBid)}</span>
             <span class="lead ${leading ? 'me' : ''}">${auction.leader ? (leading ? (running ? 'Vas ganando' : '¡Ganaste!') : `@${esc(auction.leader.username)}`) : 'Puja inicial'} · ${auction.bidCount} puja${auction.bidCount === 1 ? '' : 's'}</span></div>
           </div>
-          ${running ? '<div class="timer" id="atimer"></div>' : ''}
+          ${running ? `<div class="ring" id="aring"><svg viewBox="0 0 48 48" aria-hidden="true"><circle class="bg" cx="24" cy="24" r="21"/><circle class="fg" id="aarc" cx="24" cy="24" r="21"/></svg><span id="atimer"></span></div>` : ''}
         </div>
         ${auction.suddenDeath && running ? '<div class="small" style="color:var(--gold);margin-top:6px">⚡ Muerte súbita: el tiempo no se extiende</div>' : ''}
         ${action}${result}</div>`;
@@ -632,7 +734,11 @@
       if (!t || !auction) return;
       const left = auction.endsAt - (Date.now() + offset);
       t.textContent = left > 0 ? countdown(left).replace(/^00:/, '0:') : '0:00';
-      t.classList.toggle('hot', left < 5500);
+      const total = Math.max(auction.duration * 1000, left, 1);
+      const arc = $('#aarc');
+      if (arc) arc.style.strokeDashoffset = String(132 * (1 - Math.max(0, left) / total));
+      const ring = $('#aring');
+      if (ring) ring.classList.toggle('hot', left < 5500);
     }
     timers.push(setInterval(() => {
       updateTimer();
@@ -703,11 +809,13 @@
       el.innerHTML = `
         <button class="btn ${localStream ? 'live' : 'light'}" id="t-cam">${I.cam}${localStream ? 'Detener' : 'Cámara'}</button>
         <button class="btn primary" id="t-auc">${I.gavel}Subastar</button>
+        <button class="btn flash-btn" id="t-flash">${I.bolt}Oferta</button>
         <button class="btn gold" id="t-gw">${I.gift}Sorteo</button>
-        <button class="btn ghost" id="t-end">Terminar</button>`;
+        <button class="btn ghost" id="t-end">Fin</button>`;
       $('#t-cam').onclick = () => (localStream ? stopCamera() : startCamera());
       $('#t-auc').onclick = auctionSheet;
       $('#t-gw').onclick = giveawaySheet;
+      $('#t-flash').onclick = flashSheet;
       $('#t-end').onclick = async () => {
         if (!(await confirmSheet('¿Terminar transmisión?', 'Se cerrará la subasta en curso y los sorteos abiertos se cancelarán.', 'Terminar', 'live'))) return;
         try { show = await api('POST', `/api/shows/${showId}/end`); afterStatus(); } catch (e) { fail(e); }
@@ -764,6 +872,47 @@
           }
           const a = await api('POST', `/api/shows/${showId}/auctions`, { listingId, startBid, duration: dur, suddenDeath: f.sd.checked });
           auction = a; offset = a.serverNow - Date.now(); renderAuction(true);
+          s.close();
+        } catch (err) { fail(err); }
+      };
+    }
+
+    async function flashSheet() {
+      if (flashSale && flashSale.status === 'active') return toast('Ya hay una oferta relámpago activa', 'err');
+      const d = await api('GET', `/api/shows/${showId}`);
+      const avail = d.listings.filter((l) => l.status === 'available');
+      if (!avail.length) return toast('Publica artículos en tu inventario para lanzar ofertas', 'err');
+      let dur = 60;
+      const s = sheet(`<h3>${I.bolt} Oferta relámpago</h3>
+        <p class="small muted">Un precio especial por tiempo y unidades limitadas. Aparece destacado para todos en la transmisión.</p>
+        <form class="stack" id="ff">
+          <label class="f">Artículo<select class="in" name="lid">${avail.map((l) => `<option value="${l.id}" data-p="${l.price}" data-q="${l.quantity}">${esc(l.title)} · ${money(l.price)} · ${l.quantity} disp.</option>`).join('')}</select></label>
+          <div class="two"><label class="f">Precio de oferta<div class="money-in"><input class="in" name="price" inputmode="decimal" required></div></label>
+          <label class="f">Unidades<input class="in" type="number" name="qty" min="1" value="1"></label></div>
+          <label class="f">Duración<div class="seg" id="fdur">${[30, 60, 120, 300].map((x) => `<button type="button" data-d="${x}">${x < 60 ? `${x}s` : `${x / 60} min`}</button>`).join('')}</div></label>
+          <div class="small muted" id="fhint"></div>
+          <button class="btn flash-btn block">${I.bolt}Lanzar oferta</button></form>`);
+      const f = $('#ff', s.el);
+      const sync = () => {
+        const o = f.lid.selectedOptions[0];
+        const p = Number(o.dataset.p);
+        if (!f.price.dataset.touched) f.price.value = centsToInput(Math.round(p * 0.8 / 100) * 100);
+        f.qty.max = o.dataset.q;
+        const off = Math.round((1 - toCents(f.price.value) / p) * 100);
+        $('#fhint', s.el).textContent = Number.isFinite(off) && off > 0 ? `${off}% de descuento sobre ${money(p)}` : '';
+      };
+      f.lid.onchange = () => { delete f.price.dataset.touched; sync(); };
+      f.price.oninput = () => { f.price.dataset.touched = '1'; sync(); };
+      const setDur = (x) => { dur = x; $$('#fdur button', s.el).forEach((b) => b.classList.toggle('on', Number(b.dataset.d) === x)); };
+      $$('#fdur button', s.el).forEach((b) => { b.onclick = () => setDur(Number(b.dataset.d)); });
+      setDur(60);
+      sync();
+      f.onsubmit = async (e) => {
+        e.preventDefault();
+        try {
+          flashSale = await api('POST', `/api/shows/${showId}/flash`, { listingId: Number(f.lid.value), price: toCents(f.price.value), quantity: Number(f.qty.value), duration: dur });
+          flashOffset = flashSale.serverNow - Date.now();
+          renderFlash(true);
           s.close();
         } catch (err) { fail(err); }
       };
@@ -866,9 +1015,11 @@
         case 'chat': addChat(msg.message); break;
         case 'auction': {
           const changedLeader = !auction || auction.id !== msg.auction.id || (auction.leader && auction.leader.id) !== (msg.auction.leader && msg.auction.leader.id);
+          const wasRunning = auction && auction.id === msg.auction.id && auction.status === 'running';
           auction = msg.auction;
           offset = auction.serverNow - Date.now();
           renderAuction(changedLeader);
+          if (wasRunning && auction.status === 'sold') soldOverlay(auction);
           if (auction.status === 'sold' && state.me && auction.leader.id === state.me.id) {
             const t = document.createElement('div');
             t.className = 'toast-bid';
@@ -891,6 +1042,8 @@
           }
           break;
         case 'giveaway': upsertGiveaway(msg.giveaway); break;
+        case 'reaction': floatReaction(msg.emoji); break;
+        case 'flash': flashSale = msg.flash; flashOffset = msg.flash.serverNow - Date.now(); renderFlash(true); break;
         case 'show': show = { ...show, ...msg.show }; afterStatus(); break;
         case 'rtc': onRtc(msg); break;
         case 'rtc-peer-left':
@@ -905,7 +1058,19 @@
 
     renderAuction();
     renderGiveaways();
+    renderFlash();
+    timers.push(setInterval(updateFlashTimer, 250));
     afterStatus();
+
+    // Reacciones flotantes
+    const rb2 = $('#b-react');
+    if (rb2) {
+      rb2.onclick = () => { if (!requireLogin()) return; $('#rpick').hidden = !$('#rpick').hidden; };
+      $$('#rpick [data-r]').forEach((b) => { b.onclick = async () => {
+        floatReaction(b.dataset.r);
+        try { await api('POST', `/api/shows/${showId}/react`, { emoji: b.dataset.r }); } catch (e) { if (e.status !== 429) fail(e); }
+      }; });
+    }
 
     return () => {
       timers.forEach(clearInterval);
@@ -989,9 +1154,10 @@
     const l = d.listing;
     const mine = state.me && state.me.id === d.seller.id;
     view.innerHTML = `${pageHead('Artículo')}
-      <div class="section"><div class="photo-pick" style="cursor:default;aspect-ratio:1">${l.image ? `<img src="${esc(l.image)}" alt="">` : I.photo}</div>
-      <h2 style="margin:16px 0 4px;display:block">${esc(l.title)}</h2>
-      <div style="font-size:26px;font-weight:900">${money(l.price)}</div>
+      <div class="section">${gallery(l.images)}
+      <div class="row" style="margin-top:16px;align-items:flex-start"><h2 class="grow" style="margin:0 0 4px;display:block">${esc(l.title)}</h2>
+        ${mine ? '' : `<button class="fav-btn ${d.favorited ? 'on' : ''}" id="fav" aria-pressed="${d.favorited}" aria-label="Guardar en favoritos">${I.heart}<span>${d.favorites || ''}</span></button>`}</div>
+      <div class="big-price">${money(l.price)}</div>
       <div class="row small muted" style="margin:6px 0 14px"><span class="pill">${esc(l.condition)}</span><span>${esc(l.category)}</span><span>· ${l.quantity} disponible${l.quantity === 1 ? '' : 's'}</span></div>
       ${d.liveShow ? `<a class="item" href="#/show/${d.liveShow.id}" style="border:1px solid var(--live)"><span class="pill live">EN VIVO</span><div class="grow ellipsis">${esc(d.liveShow.title)}</div>${I.chev}</a>` : ''}
       ${l.description ? `<p style="white-space:pre-wrap">${esc(l.description)}</p>` : ''}
@@ -1005,6 +1171,55 @@
     bindBack();
     const b = $('#buy');
     if (b) b.onclick = () => buyFlow(l, d.liveShow && d.liveShow.id);
+    bindGallery(view);
+    const fv = $('#fav');
+    if (fv) fv.onclick = async () => {
+      if (!requireLogin()) return;
+      const on = !fv.classList.contains('on');
+      try {
+        const r = await api('POST', `/api/listings/${l.id}/favorite`, { on });
+        fv.classList.toggle('on', on);
+        fv.setAttribute('aria-pressed', String(on));
+        fv.querySelector('span').textContent = r.favorites || '';
+        if (on) { fv.classList.add('pop'); setTimeout(() => fv.classList.remove('pop'), 500); toast('Guardado en favoritos 💜'); }
+      } catch (e) { fail(e); }
+    };
+  }
+
+  /** Carrusel de fotos con puntos y vista ampliada. */
+  function gallery(images) {
+    if (!images || !images.length) return `<div class="gallery empty">${I.photo}</div>`;
+    return `<div class="gallery"><div class="g-track">${images.map((src, i) => `<button class="g-slide" data-i="${i}" aria-label="Ver foto ${i + 1}"><img src="${esc(src)}" alt="" ${i ? 'loading="lazy"' : ''}></button>`).join('')}</div>
+      ${images.length > 1 ? `<div class="g-dots">${images.map((_, i) => `<i class="${i ? '' : 'on'}"></i>`).join('')}</div><span class="g-count">1/${images.length}</span>` : ''}</div>`;
+  }
+  function bindGallery(root) {
+    const g = $('.gallery', root);
+    if (!g || g.classList.contains('empty')) return;
+    const track = $('.g-track', g);
+    const slides = $$('.g-slide', g);
+    const dots = $$('.g-dots i', g);
+    track.addEventListener('scroll', () => {
+      const i = Math.round(track.scrollLeft / track.clientWidth);
+      dots.forEach((d, k) => d.classList.toggle('on', k === i));
+      const c = $('.g-count', g);
+      if (c) c.textContent = `${i + 1}/${slides.length}`;
+    }, { passive: true });
+    slides.forEach((sl) => { sl.onclick = () => lightbox(slides.map((x) => $('img', x).src), Number(sl.dataset.i)); });
+  }
+  function lightbox(srcs, start) {
+    let i = start;
+    const el = document.createElement('div');
+    el.className = 'lightbox';
+    el.innerHTML = `<img alt=""><button class="lb-x" aria-label="Cerrar">${I.close}</button>${srcs.length > 1 ? `<button class="lb-prev" aria-label="Anterior">${I.back}</button><button class="lb-next" aria-label="Siguiente">${I.chev}</button>` : ''}`;
+    const img = $('img', el);
+    const show = () => { img.src = srcs[i]; img.classList.remove('zoom'); };
+    show();
+    img.onclick = (e) => { e.stopPropagation(); img.classList.toggle('zoom'); };
+    el.onclick = (e) => { if (e.target === el) el.remove(); };
+    $('.lb-x', el).onclick = () => el.remove();
+    const p = $('.lb-prev', el);
+    if (p) { p.onclick = (e) => { e.stopPropagation(); i = (i - 1 + srcs.length) % srcs.length; show(); }; $('.lb-next', el).onclick = (e) => { e.stopPropagation(); i = (i + 1) % srcs.length; show(); }; }
+    document.body.append(el);
   }
 
   async function pageProfile({ params }) {
@@ -1012,7 +1227,8 @@
     const u = d.user;
     const mine = state.me && state.me.id === u.id;
     view.innerHTML = `${pageHead(`@${u.username}`)}
-      <div class="store-head">${avatar(u, 'lg')}<h2>${esc(u.displayName)}</h2><div class="muted">@${esc(u.username)}</div>
+      <div class="profile-banner" style="${d.banner ? `background-image:url('${esc(d.banner)}')` : ''}"></div>
+      <div class="store-head with-banner">${avatar(u, 'lg')}<h2>${esc(u.displayName)}</h2><div class="muted">@${esc(u.username)}</div>
         ${u.bio ? `<p>${esc(u.bio)}</p>` : ''}
         <div class="profile-stats"><div><b>${d.stats.followers}</b><span class="small muted">Seguidores</span></div><div><b>${d.stats.sales}</b><span class="small muted">Ventas</span></div><div><b>${d.stats.rating ? `★ ${d.stats.rating}` : '—'}</b><span class="small muted">${d.stats.reviews} reseñas</span></div></div>
         ${d.pickupLocation ? `<div class="meta" style="justify-content:center">${I.home}<span>Entrega en ${esc(d.pickupLocation)}</span></div>` : ''}
@@ -1473,6 +1689,10 @@
           : `<div class="empty">${I.cal}<div>No tienes eventos próximos</div></div>`}
       </div>
       ${!d.canSell || (!d.stripe.transfersActive && d.provider === 'stripe') ? `<div class="section" style="padding-top:0"><a class="item" href="#/tienda/ganancias" style="border:1px solid #6b5a2a">${I.wallet}<div class="grow"><b>${d.stripe.connected ? 'Termina tu verificación en Stripe' : 'Configura tus depósitos'}</b><div class="small muted">${d.canSell ? 'Para recibir el dinero de tus ventas.' : 'Necesitas Stripe para transmitir y vender.'}</div></div>${I.chev}</a></div>` : ''}
+      ${d.referral && d.referral.zeroFee ? `<div class="section" style="padding-top:0"><div class="invite-card">
+        <div class="row"><div class="grow"><b>Invita a tus compradores</b><div class="small muted">0% de comisión en lo que les vendas a quienes se registren con tu enlace.</div></div><span class="zero">0%</span></div>
+        <div class="row small muted" style="margin:8px 0">${I.users}<span>${d.referral.buyers} comprador${d.referral.buyers === 1 ? '' : 'es'} invitado${d.referral.buyers === 1 ? '' : 's'} · ${money(d.referral.saved)} vendidos sin comisión</span></div>
+        <button class="btn primary block" id="invite">${I.share}Compartir mi enlace</button></div></div>` : ''}
       <div class="commission"><div><b style="font-size:17px;color:var(--text)">Comisión de venta</b><div class="small muted">Sin mensualidades · no se cobra sobre el envío</div></div><b>${rate}%</b></div>
       <div class="section" style="padding-top:0"><div class="btns"><a class="btn primary" href="#/tienda/evento">${I.cal}Programa un evento</a><a class="btn ghost" href="#/tienda/publicar">${I.plus}Nueva publicación</a></div>
         <div style="height:10px"></div><button class="btn live block" id="golive">🔴 Transmitir ahora</button></div>
@@ -1480,6 +1700,14 @@
       <div class="section"><h2>Historial de transmisiones</h2>
         ${d.pastShows.length ? `<div class="list">${d.pastShows.map((s) => `<a class="item" href="#/show/${s.id}"><div class="grow"><div class="t ellipsis">${esc(s.title)}</div><div class="small muted">${esc(fmtDate(s.endedAt || s.scheduledAt))} · ${s.sold} vendidos</div></div><b>${money(s.revenue)}</b></a>`).join('')}</div>` : empty('Aún no has transmitido', I.live)}
       </div>`;
+    const inv = $('#invite');
+    if (inv) inv.onclick = async () => {
+      const url = `${location.origin}/#/entrar?ref=${encodeURIComponent(d.user.username)}&next=${encodeURIComponent(`#/u/${d.user.username}`)}`;
+      try {
+        if (navigator.share) await navigator.share({ title: `${d.user.displayName} en Remate Live`, text: 'Sígueme en Remate Live: subastas en vivo de coleccionables', url });
+        else { await navigator.clipboard.writeText(url); toast('Enlace copiado 🔗'); }
+      } catch { /* cancelado */ }
+    };
     $('#share').onclick = async () => {
       const url = `${location.origin}/#/u/${d.user.username}`;
       try { if (navigator.share) await navigator.share({ title: d.user.displayName, url }); else { await navigator.clipboard.writeText(url); toast('Enlace de tu tienda copiado'); } } catch { /* cancelado */ }
@@ -1578,11 +1806,11 @@
     if (!requireLogin()) return;
     const id = params[0];
     const l = id ? (await api('GET', `/api/listings/${id}`)).listing : null;
-    let image = l ? l.image : null;
+    let images = l ? [...(l.images || [])] : [];
     const { categories, conditions } = state.config;
     view.innerHTML = `${pageHead(l ? 'Editar publicación' : 'Nueva publicación')}
       <form class="section stack" id="lf">
-        <div class="photo-pick" id="pic">${image ? `<img src="${esc(image)}" alt="">` : `<div class="center">${I.photo}<div>Agregar foto</div></div>`}</div>
+        <div><div class="small muted" style="margin-bottom:6px">Fotos (hasta 6). La primera es la portada; toca una foto para hacerla portada.</div><div class="photo-grid" id="pics"></div></div>
         <label class="f">Título<input class="in" name="title" maxlength="90" value="${esc(l && l.title)}" placeholder="Ej. Charizard ex 199/165 PSA 10"></label>
         <label class="f">Descripción<textarea class="in" name="description" maxlength="2000" placeholder="Estado, edición, detalles…">${esc(l && l.description)}</textarea></label>
         <div class="two"><label class="f">Categoría<select class="in" name="category">${categories.map((c) => `<option ${l && l.category === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
@@ -1602,13 +1830,21 @@
     };
     f.price.oninput = fee;
     fee();
-    $('#pic').onclick = async () => { const url = await pickImage(); if (url) { image = url; $('#pic').innerHTML = `<img src="${esc(url)}" alt="">`; } };
+    const paintPics = () => {
+      $('#pics').innerHTML = images.map((src, i) => `<div class="pg-item ${i ? '' : 'cover'}" data-i="${i}"><img src="${esc(src)}" alt="">${i ? '' : '<span class="pg-badge">Portada</span>'}<button type="button" class="pg-x" data-x="${i}" aria-label="Quitar foto">${I.close}</button></div>`).join('')
+        + (images.length < 6 ? `<button type="button" class="pg-add" id="pgadd">${I.plus}<span>Agregar</span></button>` : '');
+      $$('#pics [data-x]').forEach((b) => { b.onclick = (e) => { e.stopPropagation(); images.splice(Number(b.dataset.x), 1); paintPics(); }; });
+      $$('#pics .pg-item').forEach((it) => { it.onclick = () => { const k = Number(it.dataset.i); if (k) { images.unshift(...images.splice(k, 1)); paintPics(); } }; });
+      const add = $('#pgadd');
+      if (add) add.onclick = async () => { const url = await pickImage(); if (url) { images.push(url); paintPics(); } };
+    };
+    paintPics();
     f.onsubmit = async (e) => {
       e.preventDefault();
       const price = toCents(f.price.value);
       const startBid = f.startBid.value ? toCents(f.startBid.value) : Math.max(100, Math.round(price * 0.1) || 100);
       const body = { title: f.title.value, description: f.description.value, category: f.category.value, condition: f.condition.value,
-        price: Number.isFinite(price) && price > 0 ? price : startBid, startBid, quantity: Number(f.quantity.value), allowBuyNow: f.allowBuyNow.checked, image };
+        price: Number.isFinite(price) && price > 0 ? price : startBid, startBid, quantity: Number(f.quantity.value), allowBuyNow: f.allowBuyNow.checked, images };
       try {
         await api(l ? 'PATCH' : 'POST', l ? `/api/listings/${l.id}` : '/api/listings', body);
         toast(l ? 'Cambios guardados' : '¡Publicado!', 'ok');
@@ -1778,8 +2014,10 @@
   // ─────────── Cuenta ───────────
   async function pageAuth({ query }) {
     if (state.me) { go(query.get('next') || '#/'); return; }
-    let mode = 'login';
-    view.innerHTML = `<div class="hero-auth"><img src="/icon.svg" alt=""><h1>Remate Live</h1><p class="muted">Subastas en vivo, sorteos y la comisión más baja para vendedores.</p></div>
+    const ref = (query.get('ref') || '').replace(/[^a-zA-Z0-9_.]/g, '').slice(0, 24);
+    let mode = ref ? 'register' : 'login';
+    view.innerHTML = `<div class="hero-auth"><img src="/icon.svg" alt=""><h1>Remate Live</h1><p class="muted">Subastas en vivo, sorteos y la comisión más baja para vendedores.</p>
+      ${ref ? `<div class="invite">${I.users}<span>Te invitó <b>@${esc(ref)}</b>. Crea tu cuenta y sigue su tienda.</span></div>` : ''}</div>
       <div class="section"><div class="seg" id="am"><button data-m="login">Entrar</button><button data-m="register">Crear cuenta</button></div>
       <form class="stack" id="af" style="margin-top:16px">
         <label class="f">Usuario<input class="in" name="username" autocomplete="username" autocapitalize="none" maxlength="24" required></label>
@@ -1802,7 +2040,7 @@
       const f = e.target;
       $('#ae').textContent = '';
       try {
-        const r = await api('POST', `/api/auth/${mode}`, { username: f.username.value, password: f.password.value, displayName: f.displayName.value });
+        const r = await api('POST', `/api/auth/${mode}`, { username: f.username.value, password: f.password.value, displayName: f.displayName.value, ref: mode === 'register' && ref ? ref : undefined });
         if (r && r.twoFactor) {
           // Segundo paso: el servidor aún no abrió sesión; pide el código.
           let hint = '';
@@ -1829,6 +2067,7 @@
     let av = me.avatar;
     view.innerHTML = `<div class="pagehead"><h1 style="padding-left:6px">Cuenta</h1><a class="btn ghost sm" href="#/u/${esc(me.username)}">Ver perfil</a></div>
       <form class="section stack" id="pf">
+        <button type="button" class="banner-pick" id="bnb" style="${me.banner ? `background-image:url('${esc(me.banner)}')` : ''}">${me.banner ? '' : `${I.photo}<span>Agregar portada de tu tienda</span>`}</button>
         <div class="row"><button type="button" id="avb" style="background:none;border:0;padding:0;cursor:pointer">${avatar({ ...me, avatar: av }, 'lg')}</button>
           <div class="grow"><b>@${esc(me.username)}</b><div class="small muted">Toca tu foto para cambiarla</div></div></div>
         <label class="f">Nombre visible<input class="in" name="displayName" maxlength="40" value="${esc(me.displayName)}"></label>
@@ -1843,6 +2082,7 @@
       <div class="section"><div class="list">
         <a class="item" href="#/notificaciones">${I.bell}<span class="grow">Notificaciones</span>${I.chev}</a>
         <a class="item" href="#/mensajes">${I.chat}<span class="grow">Mensajes</span>${I.chev}</a>
+        <a class="item" href="#/favoritos">${I.heart}<span class="grow">Favoritos</span>${I.chev}</a>
         <a class="item" href="#/ayuda">${I.help}<span class="grow">Ayuda y soporte</span>${I.chev}</a>
         ${me.role === 'admin' ? `<a class="item" href="#/admin">🛡️<span class="grow">Administración</span>${I.chev}</a>` : ''}
       </div>
@@ -1862,6 +2102,15 @@
       <div style="height:14px"></div>
       <button class="btn ghost block" id="lo">Cerrar sesión</button>
       </div>`;
+    let banner = me.banner;
+    $('#bnb').onclick = async () => {
+      const url = await pickImage(1600);
+      if (!url) return;
+      banner = url;
+      const b = $('#bnb');
+      b.style.backgroundImage = `url('${url}')`;
+      b.innerHTML = '';
+    };
     $('#avb').onclick = async () => { const url = await pickImage(512); if (url) { av = url; $('#avb').innerHTML = avatar({ ...me, avatar: av }, 'lg'); } };
     $('#pf').onsubmit = async (e) => {
       e.preventDefault();
@@ -1869,7 +2118,7 @@
       const addr = readAddress(f);
       const hasAddr = Object.values(addr).some((v) => v.trim());
       try {
-        state.me = await api('PATCH', '/api/me', { displayName: f.displayName.value, bio: f.bio.value, avatar: av, shippingCost: toCents(f.ship.value || '0'), pickupLocation: f.pickup.value, address: hasAddr ? addr : null });
+        state.me = await api('PATCH', '/api/me', { displayName: f.displayName.value, bio: f.bio.value, avatar: av, banner, shippingCost: toCents(f.ship.value || '0'), pickupLocation: f.pickup.value, address: hasAddr ? addr : null });
         toast('Guardado ✅', 'ok');
       } catch (err) { fail(err); }
     };
@@ -1991,6 +2240,13 @@
       rtReconnect();
       go('#/');
     };
+  }
+
+  async function pageFavorites() {
+    if (!requireLogin()) return;
+    const items = await api('GET', '/api/favorites');
+    view.innerHTML = `${pageHead('Favoritos')}${items.length ? `<div class="pgrid" style="margin-top:8px">${items.map(productCard).join('')}</div>` : `<div class="section">${empty('Toca el corazón en un artículo para guardarlo aquí', I.heart)}</div>`}`;
+    bindBack();
   }
 
   // ─────────── Legal ───────────
@@ -2163,6 +2419,7 @@
     [/^\/pedidos$/, pageOrders, 'orders'],
     [/^\/pedido\/(\d+)$/, pageOrder, 'orders'],
     [/^\/ayuda$/, pageHelp, 'account'],
+    [/^\/favoritos$/, pageFavorites, 'account'],
     [/^\/soporte\/(\d+)$/, pageTicket, 'account'],
     [/^\/tienda$/, pageShop, 'shop'],
     [/^\/tienda\/ventas$/, pageSales, 'shop'],
