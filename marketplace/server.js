@@ -193,7 +193,7 @@ function createApp({
   route('POST', '/api/shows/:id/remind', ({ user, params, body }) => market.remind(user.id, params.id, body.on !== false));
   route('POST', '/api/shows/:id/chat', ({ user, params, body }) => market.chat(user.id, params.id, body.body));
   route('POST', '/api/shows/:id/auctions', ({ user, params, body }) => market.startAuction(user.id, params.id, body));
-  route('POST', '/api/auctions/:id/bid', ({ user, params, body }) => market.bid(user.id, params.id, body.amount), { rate: 'bid' });
+  route('POST', '/api/auctions/:id/bid', ({ user, params, body, req }) => market.bid(user.id, params.id, body.amount, meta(req)), { rate: 'bid' });
   route('POST', '/api/auctions/:id/finish', ({ user, params }) => {
     const a = db.get('SELECT seller_id FROM auctions WHERE id = ?', Number(params.id));
     if (!a || a.seller_id !== user.id) throw new AppError(403, 'No autorizado');
@@ -239,7 +239,11 @@ function createApp({
   route('POST', '/api/payments/:id/sync', ({ user, params }) => market.syncPayment(user.id, params.id), { rate: 'pay' });
   route('POST', '/api/payments/:id/cancel', ({ user, params }) => market.cancelPayment(user.id, params.id), { rate: 'pay' });
   route('POST', '/api/orders/:id/ship', ({ user, params, body }) => market.shipOrder(user.id, params.id, body));
-  route('POST', '/api/orders/:id/deliver', ({ user, params }) => market.deliverOrder(user.id, params.id));
+  route('POST', '/api/orders/:id/deliver', ({ user, params, body }) => market.deliverOrder(user.id, params.id, body));
+  route('POST', '/api/orders/:id/invoice', ({ user, params }) => market.requestInvoice(user.id, params.id));
+  route('POST', '/api/orders/:id/invoice/issued', ({ user, params, body }) => market.markInvoiceIssued(user.id, params.id, body));
+  route('GET', '/api/seller/statement', ({ user, query }) => market.sellerStatement(user.id, { month: query.get('month') }));
+  route('GET', '/api/shows/:id/top', ({ params }) => market.showLeaderboard(params.id), pub);
   route('POST', '/api/orders/:id/cancel', ({ user, params }) => market.cancelOrder(user.id, params.id));
   route('POST', '/api/orders/:id/retry-charge', ({ user, params }) => market.retryCharge(user.id, params.id), { rate: 'pay' });
   route('GET', '/api/orders/:id/second-chance', ({ user, params }) => market.secondChanceOptions(user.id, params.id));

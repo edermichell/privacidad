@@ -29,6 +29,17 @@ const TICKET_CATEGORIES = {
   vendedor: 'Vender en Remate Live',
   otro: 'Otro',
 };
+/** Regímenes fiscales y usos de CFDI más comunes (catálogos del SAT). */
+const TAX_REGIMES = {
+  601: 'General de Ley Personas Morales', 603: 'Personas Morales con Fines no Lucrativos', 605: 'Sueldos y Salarios',
+  606: 'Arrendamiento', 612: 'Personas Físicas con Actividades Empresariales y Profesionales', 616: 'Sin obligaciones fiscales',
+  621: 'Incorporación Fiscal', 625: 'Plataformas Tecnológicas', 626: 'Régimen Simplificado de Confianza',
+};
+const CFDI_USES = { G01: 'Adquisición de mercancías', G03: 'Gastos en general', S01: 'Sin efectos fiscales', CP01: 'Pagos' };
+const RFC_RE = /^([A-ZÑ&]{3,4})(\d{6})([A-Z\d]{3})$/;
+const UUID_RE = /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/;
+const INVOICE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+
 /** Enlace de rastreo por paquetería (búsqueda como respaldo para las demás). */
 function trackingUrl(carrier, tracking) {
   if (!tracking) return null;
@@ -159,6 +170,10 @@ function createMarket({
     return {
       id: g.id, showId: g.show_id, title: g.title, status: g.status, entries, entered,
       winner: winner ? { id: winner.id, username: winner.username } : null,
+      // Para la ruleta animada: hasta 40 participantes (siempre incluye al ganador).
+      wheel: g.status === 'drawn' ? db.all(
+        'SELECT u.username FROM giveaway_entries e JOIN users u ON u.id = e.user_id WHERE e.giveaway_id = ? ORDER BY RANDOM() LIMIT 40', g.id,
+      ).map((r) => r.username) : undefined,
     };
   }
 
@@ -236,6 +251,13 @@ function createMarket({
       transferred: o.transfer_status === 'done',
       hold: !!o.hold,
       auctionId: o.auction_id || null,
+      shipProof: o.ship_proof || null,
+      pickupVerified: o.fulfillment === 'pickup' && !!o.pickup_code,
+      invoice: o.invoice_status ? {
+        status: o.invoice_status, folio: o.invoice_folio, requestedAt: o.invoice_requested_at, issuedAt: o.invoice_issued_at, data: parseJson(o.invoice_data),
+      } : null,
+      canRequestInvoice: !o.invoice_status && ['paid', 'shipped', 'delivered'].includes(o.status) && o.price > 0
+        && !!o.paid_at && now() - o.paid_at < INVOICE_WINDOW_MS,
       chargeStatus: o.status === 'pending_payment' ? o.charge_status || null : null,
       chargeError: o.status === 'pending_payment' ? o.charge_error || null : null,
       chargeAttempts: o.charge_attempts || 0,
@@ -631,6 +653,7 @@ function createMarket({
       stripe: stripeStatus(u),
       twoFactor: !!u.totp_enabled,
       card: cardOf(u),
+      taxInfo: parseJson(u.tax_info),
       recoveryCodesLeft: u.totp_enabled ? (parseJson(u.recovery_codes) || []).length : 0,
       counts: {
         notifications: db.get('SELECT COUNT(*) n FROM notifications WHERE user_id = ? AND is_read = 0', userId).n,
@@ -651,11 +674,34 @@ function createMarket({
     const pickup = patch.pickupLocation !== undefined
       ? str(patch.pickupLocation, 120, 'Punto de entrega', { required: false }) : u.pickup_location;
     const address = patch.address !== undefined ? (patch.address ? JSON.stringify(cleanAddress(patch.address)) : null) : u.address;
+    if (patch.taxInfo !== undefined) {
+      db.run('UPDATE users SET tax_info = ? WHERE id = ?', patch.taxInfo ? JSON.stringify(cleanTaxInfo(patch.taxInfo)) : null, userId);
+    }
     db.run(
       'UPDATE users SET display_name = ?, bio = ?, avatar = ?, banner = ?, shipping_cost = ?, pickup_location = ?, address = ? WHERE id = ?',
       displayName, bio, avatar, banner, shipping, pickup, address, userId,
     );
     return me(userId);
+  }
+
+  /** Datos fiscales para facturar (CFDI 4.0): RFC, nombre o razón social, régimen, C.P. y uso. */
+  function cleanTaxInfo(t) {
+    if (!t || typeof t !== 'object') fail(400, 'Datos fiscales inválidos');
+    const rfc = str(t.rfc, 20, 'RFC').toUpperCase().replace(/[\s-]/g, '');
+    const m = RFC_RE.exec(rfc);
+    if (!m) fail(400, 'RFC inválido: revisa que tenga 12 (empresa) o 13 (persona) caracteres');
+    const [yy, mm, dd] = [m[2].slice(0, 2), Number(m[2].slice(2, 4)), Number(m[2].slice(4, 6))];
+    if (!yy || mm < 1 || mm > 12 || dd < 1 || dd > 31) fail(400, 'RFC inválido: la fecha no es correcta');
+    const name = str(t.name, 254, 'Nombre o razón social', { min: 3 }).toUpperCase();
+    const zip = str(t.zip, 5, 'C.P. fiscal', { min: 5 });
+    if (!/^\d{5}$/.test(zip)) fail(400, 'C.P. fiscal inválido');
+    const regime = String(t.regime || '');
+    if (!TAX_REGIMES[regime]) fail(400, 'Elige tu régimen fiscal');
+    const use = String(t.use || 'G03');
+    if (!CFDI_USES[use]) fail(400, 'Uso de CFDI inválido');
+    const email = t.email ? str(t.email, 120, 'Correo') : '';
+    if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) fail(400, 'Correo inválido');
+    return { rfc, name, zip, regime, regimeLabel: TAX_REGIMES[regime], use, useLabel: CFDI_USES[use], email };
   }
 
   function cleanAddress(a) {
@@ -938,7 +984,7 @@ function createMarket({
     return payload;
   }
 
-  function bid(userId, auctionId, amount) {
+  function bid(userId, auctionId, amount, meta = {}) {
     const result = db.tx(() => {
       const a = db.get('SELECT * FROM auctions WHERE id = ?', Number(auctionId));
       if (!a) fail(404, 'Subasta no encontrada');
@@ -952,7 +998,7 @@ function createMarket({
       const value = amount === undefined || amount === null ? min : cents(amount, 'Puja');
       if (value < min) fail(400, `La puja mínima es $${(min / 100).toFixed(2)}`);
       assertBuyerLimit(userId, value, { exceptAuction: a.id });
-      db.insert('INSERT INTO bids (auction_id, user_id, amount, created_at) VALUES (?, ?, ?, ?)', a.id, userId, value, now());
+      db.insert('INSERT INTO bids (auction_id, user_id, amount, created_at, ip) VALUES (?, ?, ?, ?, ?)', a.id, userId, value, now(), meta.ip || null);
       let endsAt = a.ends_at;
       if (!a.sudden_death && endsAt - now() < antiSnipeMs) endsAt = now() + antiSnipeMs; // anti-francotirador
       db.run(
@@ -963,12 +1009,29 @@ function createMarket({
     });
     const { auction, prevLeader } = result;
     schedule(auction);
+    if (meta.ip) checkShillBid(auction, userId, meta.ip);
     const payload = auctionOut(auction);
     hub.toShow(auction.show_id, { type: 'auction', auction: payload });
     if (prevLeader && prevLeader !== userId) {
       hub.toUser(prevLeader, { type: 'outbid', auctionId: auction.id, showId: auction.show_id, title: payload.title, amount: payload.currentBid });
     }
     return payload;
+  }
+
+  /**
+   * Antifraude: una puja desde una IP que el vendedor usa para entrar podría ser el vendedor inflando
+   * su propia subasta con otra cuenta. No se bloquea (redes compartidas y datos móviles comparten IP),
+   * pero la subasta se marca y administración recibe el aviso para revisarla.
+   */
+  function checkShillBid(a, bidderId, ip) {
+    if (a.flagged) return;
+    const sellerIp = db.get("SELECT 1 FROM audit_log WHERE user_id = ? AND action IN ('login','register') AND ip = ? LIMIT 1", a.seller_id, ip);
+    if (!sellerIp) return;
+    db.run('UPDATE auctions SET flagged = 1 WHERE id = ?', a.id);
+    const bidder = userById(bidderId);
+    const seller = userById(a.seller_id);
+    audit(bidderId, 'shill_suspect', `subasta #${a.id} de @${seller.username}: misma IP que el vendedor (${ip})`, ip);
+    notifyAdmins(`🕵️ Posible puja del propio vendedor: @${bidder.username} pujó en la subasta de @${seller.username} desde la misma IP. Revísalo.`, '#/admin?tab=seguridad');
   }
 
   function finishAuction(auctionId, { force = false } = {}) {
@@ -1336,7 +1399,8 @@ function createMarket({
   const mustOrder = (id) => db.get('SELECT * FROM orders WHERE id = ?', Number(id)) || fail(404, 'Pedido no encontrado');
 
   function buyerOrders(userId) {
-    return db.all('SELECT * FROM orders WHERE buyer_id = ? ORDER BY id DESC LIMIT 300', userId).map(orderOut);
+    return db.all('SELECT * FROM orders WHERE buyer_id = ? ORDER BY id DESC LIMIT 300', userId)
+      .map((o) => ({ ...orderOut(o), pickupCode: o.status === 'paid' ? o.pickup_code || null : null }));
   }
 
   function sellerOrders(sellerId, status) {
@@ -1511,6 +1575,8 @@ function createMarket({
           `UPDATE orders SET status = 'paid', fulfillment = ?, address = ?, shipping_cost = ?, seller_net = ?, payment_ref = ?, paid_at = ? WHERE id = ?`,
           p.fulfillment, p.address, a.shipping, o.price * o.quantity - o.commission + a.shipping, ref, now(), o.id,
         );
+        // Entrega en persona: el comprador muestra este código al recoger; así el vendedor demuestra que entregó.
+        if (p.fulfillment === 'pickup') db.run('UPDATE orders SET pickup_code = ? WHERE id = ?', String(randomInt(10000)).padStart(4, '0'), o.id);
         paid.push(o);
       }
       db.run(
@@ -1734,6 +1800,73 @@ function createMarket({
     return { order: orderOut(mustOrder(newId)), charge };
   }
 
+  /** El comprador solicita factura de un pedido pagado (con sus datos fiscales guardados). */
+  function requestInvoice(buyerId, orderId) {
+    const o = mustOrder(orderId);
+    if (o.buyer_id !== buyerId) fail(404, 'Pedido no encontrado');
+    if (!orderOut(o).canRequestInvoice) fail(400, o.invoice_status ? 'Ya solicitaste factura de este pedido' : 'Solo puedes pedir factura de pedidos pagados en los últimos 30 días');
+    const tax = parseJson(mustUser(buyerId).tax_info);
+    if (!tax) fail(400, 'Primero guarda tus datos fiscales en Cuenta → Datos fiscales', 'tax_required');
+    db.run("UPDATE orders SET invoice_status = 'requested', invoice_data = ?, invoice_requested_at = ? WHERE id = ?", JSON.stringify(tax), now(), o.id);
+    notify(o.seller_id, `🧾 @${mustUser(buyerId).username} pidió factura del pedido #${o.id} (RFC ${tax.rfc}).`, `#/pedido/${o.id}`);
+    audit(buyerId, 'invoice_requested', `pedido #${o.id}`);
+    return orderOut(mustOrder(o.id));
+  }
+
+  /** El vendedor registra el folio fiscal (UUID) del CFDI que emitió y envió al comprador. */
+  function markInvoiceIssued(sellerId, orderId, { folio } = {}) {
+    const o = mustOrder(orderId);
+    if (o.seller_id !== sellerId) fail(404, 'Pedido no encontrado');
+    if (o.invoice_status !== 'requested') fail(400, 'Este pedido no tiene una solicitud de factura pendiente');
+    const f = String(folio || '').trim().toUpperCase();
+    if (!UUID_RE.test(f)) fail(400, 'Folio fiscal inválido: es el UUID de 36 caracteres que aparece en tu CFDI');
+    db.run("UPDATE orders SET invoice_status = 'issued', invoice_folio = ?, invoice_issued_at = ? WHERE id = ?", f, now(), o.id);
+    const t = parseJson(o.invoice_data) || {};
+    notify(o.buyer_id, `🧾 Tu factura del pedido #${o.id} está lista (folio ${f.slice(0, 8)}…). Revisa ${t.email || 'tu correo'} o pídela por mensaje al vendedor.`, `#/pedido/${o.id}`);
+    audit(sellerId, 'invoice_issued', `pedido #${o.id} folio ${f}`);
+    return orderOut(mustOrder(o.id));
+  }
+
+  /** Estado de cuenta mensual del vendedor (para su contabilidad): ventas, comisiones y neto. */
+  function sellerStatement(sellerId, { month } = {}) {
+    const u = mustUser(sellerId);
+    const m = /^(\d{4})-(\d{2})$/.exec(String(month || ''));
+    const d = new Date(now());
+    const [y, mo] = m ? [Number(m[1]), Number(m[2]) - 1] : [d.getFullYear(), d.getMonth()];
+    const from = new Date(y, mo, 1).getTime();
+    const to = new Date(y, mo + 1, 1).getTime();
+    const rows = db.all(
+      `SELECT o.*, b.username buyer FROM orders o JOIN users b ON b.id = o.buyer_id
+       WHERE o.seller_id = ? AND o.paid_at >= ? AND o.paid_at < ? ORDER BY o.paid_at`, sellerId, from, to,
+    );
+    const live = rows.filter((o) => !o.refund_id);
+    const sum = (f) => live.reduce((t, o) => t + f(o), 0);
+    return {
+      seller: { username: u.username, displayName: u.display_name, taxInfo: parseJson(u.tax_info) },
+      month: `${y}-${String(mo + 1).padStart(2, '0')}`,
+      label: new Date(y, mo, 1).toLocaleDateString('es-MX', { month: 'long', year: 'numeric' }),
+      totals: {
+        orders: live.length, sales: sum((o) => o.price * o.quantity), shipping: sum((o) => o.shipping_cost),
+        commission: sum((o) => o.commission), net: sum((o) => o.seller_net),
+        refunded: rows.filter((o) => o.refund_id).reduce((t, o) => t + o.price * o.quantity + o.shipping_cost, 0),
+        invoicesPending: rows.filter((o) => o.invoice_status === 'requested').length,
+      },
+      orders: rows.map((o) => ({
+        id: o.id, paidAt: o.paid_at, buyer: o.buyer, title: o.title, quantity: o.quantity, subtotal: o.price * o.quantity,
+        shipping: o.shipping_cost, commission: o.commission, net: o.seller_net, refunded: !!o.refund_id, invoice: o.invoice_status || null,
+      })),
+    };
+  }
+
+  /** Los que más han comprado en este show (dinámica de "Top del show"). */
+  function showLeaderboard(showId) {
+    const s = mustShow(showId);
+    return db.all(
+      `SELECT u.id, u.username, u.avatar, u.avatar_color, COUNT(*) items, SUM(o.price * o.quantity) spent FROM orders o JOIN users u ON u.id = o.buyer_id
+       WHERE o.show_id = ? AND o.status != 'cancelled' AND o.source != 'giveaway' GROUP BY u.id ORDER BY spent DESC LIMIT 10`, s.id,
+    ).map((r) => ({ user: publicUser(userById(r.id)), items: r.items, spent: r.spent }));
+  }
+
   /** Notas fijadas del show (reglas, envíos, horarios): se actualizan en vivo para todos. */
   function setShowNotes(sellerId, showId, { notes } = {}) {
     const s = ownShow(sellerId, showId);
@@ -1823,25 +1956,33 @@ function createMarket({
   /** Compatibilidad: pagar = iniciar checkout. */
   const payOrders = checkout;
 
-  function shipOrder(sellerId, id, { carrier, tracking } = {}) {
+  function shipOrder(sellerId, id, { carrier, tracking, proof } = {}) {
     const o = mustOrder(id);
     if (o.seller_id !== sellerId) fail(403, 'Ese pedido no es tuyo');
     if (o.status !== 'paid') fail(400, 'Solo puedes enviar pedidos pagados');
     if (o.fulfillment !== 'ship') fail(400, 'Este pedido es para entrega en persona');
     carrier = str(carrier, 40, 'Paquetería');
     tracking = str(tracking, 60, 'Número de guía');
-    db.run("UPDATE orders SET status = 'shipped', carrier = ?, tracking = ?, shipped_at = ? WHERE id = ?", carrier, tracking, now(), o.id);
+    const photo = proof ? imagePath(proof, 'Foto de la guía') : null;
+    db.run("UPDATE orders SET status = 'shipped', carrier = ?, tracking = ?, shipped_at = ?, ship_proof = ? WHERE id = ?", carrier, tracking, now(), photo, o.id);
     notify(o.buyer_id, `📦 Tu pedido "${o.title}" va en camino (${carrier} ${tracking})`, '#/pedidos');
     return orderOut(mustOrder(o.id));
   }
 
-  async function deliverOrder(userId, id) {
+  async function deliverOrder(userId, id, { code } = {}) {
     const o = mustOrder(id);
     const isBuyer = o.buyer_id === userId;
     const isSeller = o.seller_id === userId;
     if (!isBuyer && !isSeller) fail(403, 'Ese pedido no es tuyo');
     if (isBuyer && o.status !== 'shipped' && !(o.status === 'paid' && o.fulfillment === 'pickup')) fail(400, 'El pedido aún no se envía');
     if (isSeller && !(o.fulfillment === 'pickup' && o.status === 'paid')) fail(400, 'El comprador debe confirmar la recepción');
+    if (isSeller && o.pickup_code) {
+      if (o.pickup_code_fails >= 5) fail(429, 'Demasiados códigos incorrectos. Pide al comprador que confirme la entrega desde su app.');
+      if (String(code || '').trim() !== o.pickup_code) {
+        db.run('UPDATE orders SET pickup_code_fails = pickup_code_fails + 1 WHERE id = ?', o.id);
+        fail(400, 'Código de entrega incorrecto. Pídele al comprador el código de 4 dígitos de su pedido.', 'pickup_code');
+      }
+    }
     const r = db.run("UPDATE orders SET status = 'delivered', delivered_at = ? WHERE id = ? AND status = ?", now(), o.id, o.status);
     if (!r.changes) fail(409, 'El pedido cambió; recarga la página');
     if (isSeller) notify(o.buyer_id, `✅ Tu pedido "${o.title}" se marcó como entregado.`, '#/pedidos');
@@ -2151,7 +2292,8 @@ function createMarket({
     const o = mustOrder(id);
     const u = mustUser(userId);
     if (o.buyer_id !== userId && o.seller_id !== userId && u.role !== 'admin') fail(404, 'Pedido no encontrado');
-    return { ...orderOut(o), viewerRole: o.buyer_id === userId ? 'buyer' : o.seller_id === userId ? 'seller' : 'admin' };
+    const viewerRole = o.buyer_id === userId ? 'buyer' : o.seller_id === userId ? 'seller' : 'admin';
+    return { ...orderOut(o), viewerRole, pickupCode: viewerRole === 'buyer' && o.status === 'paid' ? o.pickup_code || null : null };
   }
 
   // ───────────────────────── Soporte ─────────────────────────
@@ -2173,7 +2315,14 @@ function createMarket({
     return t;
   };
 
-  function createTicket(userId, { category, subject, body, orderId } = {}) {
+  const evidence = (images) => {
+    if (images === undefined || images === null) return null;
+    if (!Array.isArray(images)) fail(400, 'Fotos inválidas');
+    if (images.length > 3) fail(400, 'Máximo 3 fotos por mensaje');
+    return images.length ? JSON.stringify(images.map((x) => imagePath(x, 'Foto'))) : null;
+  };
+
+  function createTicket(userId, { category, subject, body, orderId, images } = {}) {
     if (!TICKET_CATEGORIES[category]) fail(400, 'Elige una categoría');
     subject = str(subject, 120, 'Asunto', { min: 3 });
     body = str(body, 4000, 'Mensaje', { min: 5 });
@@ -2185,12 +2334,13 @@ function createMarket({
       if (o.buyer_id !== userId && o.seller_id !== userId) fail(403, 'Ese pedido no es tuyo');
     }
     let held = false;
+    const photos = evidence(images);
     const id = db.tx(() => {
       const tid = db.insert(
         'INSERT INTO tickets (user_id, order_id, category, subject, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
         userId, o ? o.id : null, category, subject, now(), now(),
       );
-      db.insert('INSERT INTO ticket_messages (ticket_id, user_id, body, created_at) VALUES (?, ?, ?, ?)', tid, userId, body, now());
+      db.insert('INSERT INTO ticket_messages (ticket_id, user_id, body, created_at, images) VALUES (?, ?, ?, ?, ?)', tid, userId, body, now(), photos);
       // Protección al comprador: el depósito al vendedor se pausa mientras soporte revisa.
       if (o && category === 'pedido' && o.buyer_id === userId && ['paid', 'shipped', 'delivered'].includes(o.status) && o.transfer_status !== 'done') {
         db.run('UPDATE orders SET hold = 1 WHERE id = ?', o.id);
@@ -2207,11 +2357,11 @@ function createMarket({
   function getTicket(userId, id) {
     const t = mustTicket(userId, id);
     const messages = db.all(
-      `SELECT m.id, m.body, m.is_staff, m.user_id, m.created_at, u.username FROM ticket_messages m LEFT JOIN users u ON u.id = m.user_id
+      `SELECT m.id, m.body, m.is_staff, m.user_id, m.created_at, m.images, u.username FROM ticket_messages m LEFT JOIN users u ON u.id = m.user_id
        WHERE m.ticket_id = ? ORDER BY m.id`, t.id,
     ).map((m) => ({
       id: m.id, body: m.body, isStaff: !!m.is_staff, mine: m.user_id === userId,
-      author: m.is_staff ? 'Soporte Remate Live' : `@${m.username}`, createdAt: m.created_at,
+      author: m.is_staff ? 'Soporte Remate Live' : `@${m.username}`, createdAt: m.created_at, images: parseJson(m.images) || [],
     }));
     return { ...ticketOut(t), messages, canStaff: mustUser(userId).role === 'admin' };
   }
@@ -2220,12 +2370,12 @@ function createMarket({
     return db.all('SELECT * FROM tickets WHERE user_id = ? ORDER BY updated_at DESC LIMIT 100', userId).map(ticketOut);
   }
 
-  function replyTicket(userId, id, { body } = {}) {
+  function replyTicket(userId, id, { body, images } = {}) {
     const t = mustTicket(userId, id);
     if (t.status === 'closed') fail(400, 'La solicitud está cerrada; abre una nueva si lo necesitas');
     body = str(body, 4000, 'Mensaje', { min: 2 });
     const staff = t.user_id !== userId; // solo un admin puede responder una solicitud ajena
-    db.insert('INSERT INTO ticket_messages (ticket_id, user_id, is_staff, body, created_at) VALUES (?, ?, ?, ?, ?)', t.id, userId, staff ? 1 : 0, body, now());
+    db.insert('INSERT INTO ticket_messages (ticket_id, user_id, is_staff, body, created_at, images) VALUES (?, ?, ?, ?, ?, ?)', t.id, userId, staff ? 1 : 0, body, now(), evidence(images));
     db.run('UPDATE tickets SET status = ?, updated_at = ? WHERE id = ?', staff ? 'answered' : 'open', now(), t.id);
     if (staff) notify(t.user_id, `💬 Soporte respondió tu solicitud #${t.id}: ${t.subject}`, `#/soporte/${t.id}`);
     else notifyAdmins(`💬 Nueva respuesta en la solicitud #${t.id}`, `#/soporte/${t.id}`);
@@ -2384,6 +2534,13 @@ function createMarket({
         adminsWithout: db.all("SELECT username FROM users WHERE role = 'admin' AND totp_enabled = 0 AND deleted_at IS NULL").map((r) => r.username),
         sellersPct: pct(sellers.f || 0, sellers.n),
       },
+      shillSuspects: db.all(
+        `SELECT a.id, a.created_at, s.username seller, l.title FROM auctions a JOIN users s ON s.id = a.seller_id LEFT JOIN listings l ON l.id = a.listing_id
+         WHERE a.flagged = 1 ORDER BY a.id DESC LIMIT 20`,
+      ).map((r) => ({
+        auctionId: r.id, seller: r.seller, title: r.title, createdAt: r.created_at,
+        bidders: db.all("SELECT DISTINCT u.username FROM audit_log al JOIN users u ON u.id = al.user_id WHERE al.action = 'shill_suspect' AND al.detail LIKE ?", `subasta #${r.id} %`).map((x) => x.username),
+      })),
       riskyPayments: db.all("SELECT id, buyer_id, amount, risk_level, risk_score, created_at FROM payments WHERE risk_level IN ('elevated','highest') ORDER BY id DESC LIMIT 30")
         .map((p) => ({ id: p.id, buyer: (publicUser(userById(p.buyer_id)) || {}).username, amount: p.amount, level: p.risk_level, score: p.risk_score, createdAt: p.created_at })),
       sensitive: db.all(
@@ -2728,6 +2885,8 @@ function createMarket({
       payments: payments.name, minCharge: payments.minCharge, requireSellerPayouts, unpaidGraceHours: unpaidGraceMs / HOUR,
       newBuyerLimit,
       cardToBid,
+      taxRegimes: TAX_REGIMES,
+      cfdiUses: CFDI_USES,
     };
   }
 
@@ -2753,6 +2912,7 @@ function createMarket({
     getOrder, releaseEligible, createTicket, getTicket, listTickets, replyTicket, closeTicket,
     adminUsers, adminResetStrikes, adminTickets, adminHeldOrders, adminResolveOrder, adminSecurity, adminUnlock,
     adminOrders, adminUserDetail, adminLogoutUser, adminFinance, adminExportCsv, adminBroadcast,
+    requestInvoice, markInvoiceIssued, sellerStatement, showLeaderboard,
     cardSetup, cardConfirm, cardRemove, autoCharge, retryCharge, secondChanceOptions, offerSecondChance, setShowNotes,
     banUser, listBans, report, adminOverview, adminReports, resolveReport, suspendUser, adminAudit,
     listNotifications, readNotifications, conversations, thread, sendMessage, search, stop,

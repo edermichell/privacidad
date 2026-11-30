@@ -138,7 +138,12 @@ test('entrega en persona y cancelación con reposición de inventario', async (t
   s.market.updateMe(s.seller.id, { pickupLocation: 'Metro Insurgentes' });
   const p = await s.market.checkout(s.ana.id, { orderIds: [o.id], fulfillment: 'pickup' });
   assert.equal(p.payment.amount, 50000);
-  await s.market.deliverOrder(s.seller.id, o.id);
+  // Entrega protegida: el vendedor necesita el código que solo ve el comprador.
+  const code = s.market.getOrder(s.ana.id, o.id).pickupCode;
+  assert.match(code, /^\d{4}$/);
+  assert.equal(s.market.getOrder(s.seller.id, o.id).pickupCode, null);
+  await assert.rejects(s.market.deliverOrder(s.seller.id, o.id), (e) => e.code === 'pickup_code');
+  await s.market.deliverOrder(s.seller.id, o.id, { code });
 
   const l2 = s.market.createListing(s.seller.id, { title: 'Funko', category: 'Funko', price: 30000 });
   const o2 = s.market.buyNow(s.beto.id, l2.id);

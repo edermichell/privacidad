@@ -97,6 +97,13 @@ Los administradores se nombran desde el servidor (nunca desde la app): `npm run 
 - **Envío combinado**: se cobra un solo envío por vendedor y transmisión, aunque ganes varias subastas.
 - **Tarjeta para pujar** (con Stripe): para pujar hay que guardar una tarjeta y una dirección. La tarjeta la guarda Stripe (SetupIntent, nunca pasa por el servidor) y **solo se cobra si ganas**: al cerrar la subasta se cobra automáticamente el precio más el envío. Elimina las pujas falsas. También permite **pagar con un toque** en compras directas.
 - **Cobro rechazado**: el comprador recibe el motivo en español (fondos insuficientes, tarjeta vencida, 3-D Secure…) y puede actualizar su tarjeta (se reintenta solo) o pagar con otro método. El vendedor puede **reintentar el cobro** (máx. 5 intentos, 1 por minuto) o dar una **segunda oportunidad**: elige a otro postor de la subasta y se le cobra automáticamente su puja más alta; el pedido original se cancela y cuenta como falta.
+- **Código de entrega en persona**: al pagar, el comprador recibe un código de 4 dígitos que solo él ve; el vendedor lo captura al entregar (máx. 5 intentos). Protege a ambos: el vendedor demuestra que entregó y el comprador solo lo da con el artículo en mano.
+- **Foto de la guía** al marcar un envío: queda como comprobante para el vendedor si hay un reclamo.
+- **Evidencias en soporte**: hasta 3 fotos por mensaje (paquete, artículo, guía).
+- **Facturas (CFDI)**: el comprador guarda sus datos fiscales (RFC, razón social, régimen, C.P., uso) y pide factura de un pedido pagado (hasta 30 días). El vendedor ve los datos, emite el CFDI en su sistema o en el portal del SAT y registra el folio fiscal (UUID); el comprador recibe el aviso. Cualquier pedido pagado tiene **comprobante de compra** imprimible. *El timbrado automático requiere un proveedor (PAC) como Facturapi.*
+- **Estado de cuenta mensual** del vendedor (ventas, envíos, comisión y neto por pedido), imprimible o en PDF.
+- **Dinámicas en vivo**: ruleta animada al sortear (los nombres giran y se detienen en el ganador), **Top del show** con medallas y **medidor de emoción** que se enciende con pujas, compras, reacciones y chat.
+- **Antifraude de pujas**: si alguien puja desde una IP que usa el vendedor, la subasta se marca y administración recibe el aviso (no se bloquea, porque las redes móviles comparten IP).
 - **Notas del show**: el vendedor fija reglas, días de envío o el programa del show; se ven arriba del chat y se actualizan al instante para todos.
 - Envío a domicilio o entrega en persona (si el vendedor la ofrece).
 - Búsqueda, categorías, perfiles de tienda, seguir, recordatorios de shows, notificaciones y mensajes directos en tiempo real.

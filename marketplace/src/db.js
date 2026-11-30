@@ -363,6 +363,21 @@ const MIGRATIONS = [
   ALTER TABLE shows ADD COLUMN notes TEXT;
   CREATE INDEX IF NOT EXISTS bids_auction_user ON bids(auction_id, user_id, amount);
   `,
+  `
+  -- Entregas, facturas, evidencias y antifraude de pujas
+  ALTER TABLE orders ADD COLUMN ship_proof TEXT;          -- foto de la guía o del paquete
+  ALTER TABLE orders ADD COLUMN pickup_code TEXT;         -- código que el comprador muestra al recoger
+  ALTER TABLE orders ADD COLUMN pickup_code_fails INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE orders ADD COLUMN invoice_status TEXT;      -- requested | issued
+  ALTER TABLE orders ADD COLUMN invoice_data TEXT;        -- datos fiscales del comprador (JSON) al solicitarla
+  ALTER TABLE orders ADD COLUMN invoice_folio TEXT;       -- folio fiscal (UUID) del CFDI
+  ALTER TABLE orders ADD COLUMN invoice_requested_at INTEGER;
+  ALTER TABLE orders ADD COLUMN invoice_issued_at INTEGER;
+  ALTER TABLE users ADD COLUMN tax_info TEXT;             -- RFC, razón social, régimen, C.P. y uso de CFDI (JSON)
+  ALTER TABLE ticket_messages ADD COLUMN images TEXT;     -- evidencias (JSON con hasta 3 rutas)
+  ALTER TABLE bids ADD COLUMN ip TEXT;
+  ALTER TABLE auctions ADD COLUMN flagged INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 
 function migrate(raw) {

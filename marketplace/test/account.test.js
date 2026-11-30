@@ -99,7 +99,7 @@ test('exportar datos y eliminar cuenta (con reglas que protegen pedidos y saldo)
   await s.market.checkout(s.ana.id, { orderIds: [o.id], fulfillment: 'pickup' });
   assert.throws(() => s.market.deleteAccount(s.ana.id, { password: 'clave-segura-1' }), /pedidos en curso/);
   assert.throws(() => s.market.deleteAccount(s.ana.id, { password: 'incorrecta' }), /Contraseña/);
-  await s.market.deliverOrder(s.tienda.id, o.id);
+  await s.market.deliverOrder(s.tienda.id, o.id, { code: s.market.getOrder(s.ana.id, o.id).pickupCode });
 
   const { token } = s.market.login({ username: 'ana', password: 'clave-segura-1' });
   s.market.deleteAccount(s.ana.id, { password: 'clave-segura-1' });

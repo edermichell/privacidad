@@ -577,12 +577,14 @@
         <div class="viewers" id="viewers"></div>
       </div>
       <div class="stage-title">${esc(show.title)}</div>
+      ${show.status === 'live' ? '<div class="hype" id="hype" title="Emoción del show"><span class="hype-ic">🔥</span><div class="hype-bar"><i></i></div><span class="hype-l"></span></div>' : ''}
       <div id="sched"></div>
       <div class="stage-bottom">
         <div class="chat-row"><div class="chat" id="chat"></div>
         <div class="stage-side">
         <button class="side-btn" id="b-shop"><span class="c">${I.bag}</span>Tienda</button>
         <button class="side-btn" id="b-sold"><span class="c">${I.list}</span>Vendidos</button>
+        <button class="side-btn" id="b-top"><span class="c top-c">🏆</span>Top</button>
         ${show.status === 'live' ? `<div class="react-wrap"><div class="react-picker" id="rpick" hidden>${(data.reactions || []).map((r) => `<button data-r="${r}">${r}</button>`).join('')}</div>
           <button class="side-btn" id="b-react"><span class="c react-c">❤️</span>Reaccionar</button></div>` : ''}
         <button class="side-btn" id="b-share"><span class="c">${I.share}</span>Compartir</button>
@@ -648,6 +650,26 @@
       } catch { /* cancelado */ }
     };
     $('#b-shop').onclick = () => openShop();
+    $('#b-top').onclick = async () => {
+      const top = await api('GET', `/api/shows/${showId}/top`);
+      const medal = ['🥇', '🥈', '🥉'];
+      sheet(`<h3>🏆 Top del show</h3><p class="small muted" style="margin-top:0">Quienes más han comprado en esta transmisión.</p>
+        ${top.length ? `<div class="list top-list">${top.map((r, i) => `<a class="item ${i < 3 ? 'podium' : ''}" href="#/u/${esc(r.user.username)}"><span class="medal">${medal[i] || i + 1}</span>${avatar(r.user, 'sm')}<span class="grow"><b>@${esc(r.user.username)}</b><span class="small muted block">${r.items} artículo${r.items === 1 ? '' : 's'}</span></span><b>${money(r.spent)}</b></a>`).join('')}</div>` : empty('Aún nadie compra. ¡Sé el primero! 🔥')}`);
+    };
+
+    // Medidor de emoción: pujas, compras, reacciones y chat de los últimos ~30 s
+    let heat = 0;
+    const bump = (n) => { heat = Math.min(100, heat + n); };
+    const paintHype = () => {
+      const h = $('#hype');
+      if (!h) return;
+      heat = Math.max(0, heat * 0.93 - 0.3);
+      $('.hype-bar i', h).style.width = `${Math.round(heat)}%`;
+      const lvl = heat > 70 ? 3 : heat > 40 ? 2 : heat > 12 ? 1 : 0;
+      h.dataset.lvl = lvl;
+      $('.hype-l', h).textContent = ['', 'Se calienta', '¡Está prendido!', '¡EN LLAMAS!'][lvl];
+    };
+    timers.push(setInterval(paintHype, 1000));
     $('#b-sold').onclick = async () => {
       const d = await api('GET', `/api/shows/${showId}`);
       sheet(`<h3>Vendidos en este show</h3>${d.sold.length ? `<div class="list">${d.sold.map((o) => `<div class="item"><div class="grow"><div class="t">${esc(o.title)}</div><div class="small muted">@${esc(o.username)} · ${SOURCE[o.source]}</div></div><b>${o.source === 'giveaway' ? 'Gratis' : money(o.price)}</b></div>`).join('')}</div>` : empty('Aún no hay ventas')}`);
@@ -694,6 +716,7 @@
     // Subasta
     function renderAuction(flash) {
       const el = $('#auc');
+      if (!el) return;
       if (!auction || (auction.status !== 'running' && Date.now() + offset - auction.endsAt > 12000)) { el.innerHTML = ''; return; }
       const running = auction.status === 'running';
       const me = state.me;
@@ -763,6 +786,7 @@
     // Sorteos
     function renderGiveaways() {
       const el = $('#gws');
+      if (!el) return; // ya se salió del show
       el.innerHTML = giveaways.map((g) => {
         let btn;
         if (g.status === 'drawn') btn = `<b style="color:var(--gold)">🎉 @${esc(g.winner.username)}</b>`;
@@ -791,8 +815,42 @@
         const prevEntered = giveaways[i].entered;
         giveaways[i] = { ...giveaways[i], ...g, entered: g.entered === undefined ? prevEntered : g.entered };
       } else giveaways.push(g);
-      if (g.status !== 'open') setTimeout(() => { giveaways = giveaways.filter((x) => x.id !== g.id); renderGiveaways(); }, 8000);
+      const justDrawn = g.status === 'drawn' && g.wheel && i >= 0 && giveaways[i].status === 'drawn' && !giveaways[i].spun;
+      if (justDrawn) { giveaways[i].spun = true; spinWheel(g); }
+      if (g.status !== 'open') setTimeout(() => { giveaways = giveaways.filter((x) => x.id !== g.id); renderGiveaways(); }, justDrawn ? 14000 : 8000);
       renderGiveaways();
+    }
+
+    /** Ruleta del sorteo: los nombres giran cada vez más lento y se detienen en el ganador. */
+    function spinWheel(g) {
+      const names = [...new Set([...(g.wheel || []), g.winner.username])];
+      const stage = $('.stage');
+      if (!stage || !names.length) return;
+      const ov = document.createElement('div');
+      ov.className = 'wheel-ov';
+      ov.innerHTML = `<div class="wheel-card"><div class="wheel-t">🎁 Sorteo · ${esc(g.title)}</div><div class="wheel-win"><div class="wheel-name">@${esc(names[0])}</div></div><div class="wheel-sub">${g.entries} participante${g.entries === 1 ? '' : 's'}</div></div>`;
+      stage.append(ov);
+      const nameEl = $('.wheel-name', ov);
+      let delay = 45;
+      let k = 0;
+      const steps = 28 + Math.floor(Math.random() * 8);
+      const tick = () => {
+        k++;
+        if (k >= steps) {
+          nameEl.textContent = `@${g.winner.username}`;
+          ov.classList.add('done');
+          $('.wheel-sub', ov).textContent = state.me && state.me.id === g.winner.id ? '🎉 ¡GANASTE! Revisa tus pedidos' : '🎉 ¡Felicidades!';
+          confetti(stage);
+          if (navigator.vibrate && state.me && state.me.id === g.winner.id) navigator.vibrate([60, 40, 60, 40, 120]);
+          setTimeout(() => { ov.classList.add('out'); setTimeout(() => ov.remove(), 500); }, 4200);
+          return;
+        }
+        nameEl.textContent = `@${names[k % names.length]}`;
+        nameEl.classList.remove('flick'); void nameEl.offsetWidth; nameEl.classList.add('flick');
+        delay = Math.min(420, delay * 1.11);
+        setTimeout(tick, delay);
+      };
+      setTimeout(tick, delay);
     }
 
     // Tienda dentro del show
@@ -1018,10 +1076,11 @@
           if (isOwner && localStream) rtSend({ type: 'rtc', broadcast: true, signal: { kind: 'host-ready' } });
           break;
         case 'viewers': if (msg.showId === showId) { show.viewers = msg.count; setViewers(msg.count); } break;
-        case 'chat': addChat(msg.message); break;
+        case 'chat': addChat(msg.message); bump(msg.message && msg.message.kind === 'system' ? 6 : 2); break;
         case 'auction': {
           const changedLeader = !auction || auction.id !== msg.auction.id || (auction.leader && auction.leader.id) !== (msg.auction.leader && msg.auction.leader.id);
           const wasRunning = auction && auction.id === msg.auction.id && auction.status === 'running';
+          if (msg.auction && auction && msg.auction.bidCount > (auction.bidCount || 0)) bump(9);
           auction = msg.auction;
           offset = auction.serverNow - Date.now();
           renderAuction(changedLeader);
@@ -1048,7 +1107,7 @@
           }
           break;
         case 'giveaway': upsertGiveaway(msg.giveaway); break;
-        case 'reaction': floatReaction(msg.emoji); break;
+        case 'reaction': floatReaction(msg.emoji); bump(1.5); break;
         case 'flash': flashSale = msg.flash; flashOffset = msg.flash.serverNow - Date.now(); renderFlash(true); break;
         case 'show': show = { ...show, ...msg.show }; afterStatus(); renderNotes(); break;
         case 'notes':
@@ -1430,6 +1489,105 @@
     setTimeout(done, 60000);
   }
 
+  /** Imprime (o guarda como PDF) un documento en blanco y negro. */
+  function printDoc(html) {
+    const root = document.createElement('div');
+    root.id = 'print-root';
+    root.innerHTML = html;
+    document.body.append(root);
+    const done = () => { root.remove(); window.removeEventListener('afterprint', done); };
+    window.addEventListener('afterprint', done);
+    window.print();
+    setTimeout(done, 60000);
+  }
+
+  /** Comprobante de compra (no es CFDI): detalle del pedido y referencia de pago. */
+  function printReceipt(o) {
+    const a = o.address || {};
+    printDoc(`<div class="slip doc">
+      <div class="slip-h"><b>Remate Live · Comprobante de compra</b><span>Pedido #${o.id}</span></div>
+      <table class="doc-kv">
+        <tr><td>Fecha de pago</td><td>${esc(o.paidAt ? new Date(o.paidAt).toLocaleString('es-MX') : '—')}</td></tr>
+        <tr><td>Comprador</td><td>@${esc(o.buyer.username)}</td></tr>
+        <tr><td>Vendedor</td><td>@${esc(o.seller.username)}</td></tr>
+        <tr><td>Entrega</td><td>${o.fulfillment === 'pickup' ? `En persona: ${esc(o.pickupLocation)}` : `${esc(a.name || '')} · ${esc(a.street || '')}, ${esc(a.city || '')}, ${esc(a.state || '')} C.P. ${esc(a.zip || '')}`}</td></tr>
+        <tr><td>Referencia de pago</td><td>${esc(o.paymentRef || '—')}</td></tr>
+      </table>
+      <table class="slip-items"><thead><tr><th>Artículo</th><th>Cant.</th><th>Precio</th><th>Importe</th></tr></thead><tbody>
+        <tr><td>${esc(o.title)}</td><td>${o.quantity}</td><td>${money(o.price)}</td><td>${money(o.subtotal)}</td></tr>
+        <tr><td>Envío</td><td></td><td></td><td>${money(o.shippingCost || 0)}</td></tr>
+        <tr><td colspan="3"><b>Total pagado</b></td><td><b>${money(o.total)}</b></td></tr></tbody></table>
+      ${o.invoice && o.invoice.folio ? `<p class="slip-note">Factura (CFDI) folio fiscal: <b>${esc(o.invoice.folio)}</b></p>` : ''}
+      <p class="slip-note">Este comprobante no es una factura fiscal. Si necesitas CFDI, solicítala desde tu pedido en Remate Live.${o.refunded ? ' <b>Pedido reembolsado.</b>' : ''}</p></div>`);
+  }
+
+  /** Datos fiscales (RFC) para pedir facturas. */
+  function taxSheet(onDone) {
+    const t = state.me.taxInfo || {};
+    const regimes = state.config.taxRegimes || {};
+    const uses = state.config.cfdiUses || {};
+    const s = sheet(`<h3>🧾 Datos fiscales</h3><p class="small muted" style="margin-top:0">Tal como aparecen en tu Constancia de Situación Fiscal del SAT. Solo los ve el vendedor del pedido que facturas.</p>
+      <form class="stack" id="txf">
+        <div class="two"><label class="f">RFC<input class="in" name="rfc" maxlength="13" value="${esc(t.rfc)}" required style="text-transform:uppercase" autocomplete="off"></label>
+        <label class="f">C.P. fiscal<input class="in" name="zip" maxlength="5" inputmode="numeric" value="${esc(t.zip)}" required></label></div>
+        <label class="f">Nombre o razón social<input class="in" name="name" maxlength="254" value="${esc(t.name)}" required style="text-transform:uppercase"></label>
+        <label class="f">Régimen fiscal<select class="in" name="regime" required><option value="">Elige…</option>${Object.entries(regimes).map(([k, v]) => `<option value="${k}" ${String(t.regime) === k ? 'selected' : ''}>${k} · ${esc(v)}</option>`).join('')}</select></label>
+        <label class="f">Uso del CFDI<select class="in" name="use">${Object.entries(uses).map(([k, v]) => `<option value="${k}" ${(t.use || 'G03') === k ? 'selected' : ''}>${k} · ${esc(v)}</option>`).join('')}</select></label>
+        <label class="f">Correo para recibir la factura<input class="in" name="email" type="email" maxlength="120" value="${esc(t.email)}"></label>
+        <button class="btn primary block">Guardar datos fiscales</button>
+        ${state.me.taxInfo ? '<button type="button" class="btn ghost block" id="txdel">Borrar mis datos fiscales</button>' : ''}</form>`);
+    const save = async (taxInfo) => {
+      try { await api('PATCH', '/api/me', { taxInfo }); await refreshMe(); s.close(); toast(taxInfo ? '🧾 Datos fiscales guardados' : 'Datos fiscales borrados', 'ok'); if (onDone) onDone(); } catch (e) { fail(e); }
+    };
+    $('#txf', s.el).onsubmit = (e) => { e.preventDefault(); const f = e.target; save({ rfc: f.rfc.value, zip: f.zip.value, name: f.name.value, regime: f.regime.value, use: f.use.value, email: f.email.value }); };
+    const d = $('#txdel', s.el);
+    if (d) d.onclick = () => save(null);
+  }
+
+  /** Estado de cuenta mensual del vendedor (imprimible / PDF). */
+  async function statementSheet() {
+    const now = new Date();
+    let month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const s = sheet(`<h3>📄 Estado de cuenta</h3><label class="f">Mes<input class="in" type="month" id="stm" value="${month}" max="${month}"></label><div id="stb"><div class="spinner"></div></div>`);
+    let data = null;
+    const load = async () => {
+      data = await api('GET', `/api/seller/statement?month=${month}`);
+      const t = data.totals;
+      $('#stb', s.el).innerHTML = `<div class="stat" style="margin-top:12px">
+          <div class="row"><span class="grow muted">Ventas (${t.orders} pedidos)</span><b>${money(t.sales)}</b></div>
+          <div class="row"><span class="grow muted">Envíos cobrados</span><b>${money(t.shipping)}</b></div>
+          <div class="row"><span class="grow muted">Comisión Remate Live</span><b>−${money(t.commission)}</b></div>
+          <div class="row" style="margin-top:8px;font-size:18px"><span class="grow">Neto para ti</span><b>${money(t.net)}</b></div>
+          ${t.refunded ? `<div class="row small"><span class="grow muted">Reembolsado (no incluido)</span><span>${money(t.refunded)}</span></div>` : ''}</div>
+        ${t.invoicesPending ? `<div class="notice warn" style="margin-top:10px">🧾 Tienes ${t.invoicesPending} factura${t.invoicesPending === 1 ? '' : 's'} por emitir este mes.</div>` : ''}
+        <button class="btn primary block" id="stp" style="margin-top:12px" ${data.orders.length ? '' : 'disabled'}>🖨️ Imprimir o guardar PDF</button>`;
+      const pb = $('#stp', s.el);
+      if (pb) pb.onclick = () => printDoc(`<div class="slip doc">
+        <div class="slip-h"><b>Remate Live · Estado de cuenta</b><span style="text-transform:capitalize">${esc(data.label)}</span></div>
+        <p>Vendedor: <b>@${esc(data.seller.username)}</b> · ${esc(data.seller.displayName)}${data.seller.taxInfo ? ` · RFC ${esc(data.seller.taxInfo.rfc)}` : ''}</p>
+        <table class="slip-items"><thead><tr><th>Pedido</th><th>Fecha</th><th>Comprador</th><th>Artículo</th><th>Venta</th><th>Envío</th><th>Comisión</th><th>Neto</th></tr></thead><tbody>
+          ${data.orders.map((o) => `<tr${o.refunded ? ' style="text-decoration:line-through"' : ''}><td>#${o.id}</td><td>${esc(new Date(o.paidAt).toLocaleDateString('es-MX'))}</td><td>@${esc(o.buyer)}</td><td>${esc(o.title)}${o.quantity > 1 ? ` ×${o.quantity}` : ''}</td><td>${money(o.subtotal)}</td><td>${money(o.shipping)}</td><td>${money(o.commission)}</td><td>${money(o.net)}</td></tr>`).join('')}
+          <tr><td colspan="4"><b>Totales</b></td><td><b>${money(t.sales)}</b></td><td><b>${money(t.shipping)}</b></td><td><b>${money(t.commission)}</b></td><td><b>${money(t.net)}</b></td></tr></tbody></table>
+        <p class="slip-note">Pedidos tachados: reembolsados (no suman). La comisión se calcula sobre el precio, no sobre el envío.</p></div>`);
+    };
+    $('#stm', s.el).onchange = (e) => { month = e.target.value; load().catch(fail); };
+    load().catch(fail);
+  }
+
+  /** Selector de hasta `max` fotos con miniaturas (evidencias de soporte). */
+  function photoPicker(root, max = 3) {
+    const list = [];
+    const paint = () => {
+      root.innerHTML = `${list.map((u, i) => `<span class="ev-thumb"><img src="${esc(u)}" alt=""><button type="button" data-rm="${i}" aria-label="Quitar">×</button></span>`).join('')}${list.length < max ? `<button type="button" class="ev-add">${I.photo}<span>Foto</span></button>` : ''}`;
+      $$('[data-rm]', root).forEach((b) => { b.onclick = () => { list.splice(Number(b.dataset.rm), 1); paint(); }; });
+      const add = $('.ev-add', root);
+      if (add) add.onclick = async () => { const u = await pickImage(); if (u) { list.push(u); paint(); } };
+    };
+    paint();
+    return list;
+  }
+  const evidenceImgs = (imgs) => (imgs && imgs.length ? `<div class="ev-row">${imgs.map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="Evidencia"></a>`).join('')}</div>` : '');
+
   async function pageOrder({ params }) {
     if (!requireLogin()) return;
     const o = await api('GET', `/api/orders/${params[0]}`);
@@ -1460,7 +1618,9 @@
         ${asSeller && o.status === 'pending_payment' && o.canSecondChance && !o.chargeStatus ? `<div class="notice warn">⏰ @${esc(o.buyer.username)} no ha pagado a tiempo. <button class="btn live sm" id="second" style="margin-top:8px">🥈 Ofrecer a otro postor</button></div>` : ''}
         ${o.lateShipment ? `<div class="notice bad">⏰ ${asBuyer ? 'El vendedor no envió en 5 días. Puedes cancelar y recibir tu reembolso completo.' : 'El envío está atrasado: el comprador ya puede cancelar con reembolso.'}</div>` : ''}
         <ol class="timeline">${steps.map(([t, at, bad]) => `<li class="${at ? 'done' : ''} ${bad ? 'bad' : ''}"><b>${esc(t)}</b><span class="small muted">${at ? esc(fmtDate(at)) : 'Pendiente'}</span></li>`).join('')}</ol>
+        ${o.pickupCode ? `<div class="pickup-code"><small>Tu código de entrega</small><b>${esc(o.pickupCode)}</b><span>Díselo al vendedor <u>solo cuando tengas el artículo en tus manos</u>. Con él confirma la entrega.</span></div>` : ''}
         ${o.tracking ? `<div class="item"><span class="grow">${I.truck} ${esc(o.carrier)} · <b>${esc(o.tracking)}</b></span>${o.trackingUrl ? `<a class="btn ghost sm" href="${esc(o.trackingUrl)}" target="_blank" rel="noopener noreferrer">Rastrear</a>` : ''}</div>` : ''}
+        ${o.shipProof ? `<a class="proof" href="${esc(o.shipProof)}" target="_blank" rel="noopener"><img src="${esc(o.shipProof)}" alt="Comprobante de envío"><span>📸 Comprobante de envío</span></a>` : ''}
         ${o.shipBy && o.status === 'paid' && !o.lateShipment ? `<p class="small muted">${asSeller ? 'Envíalo' : 'El vendedor debe enviarlo'} antes del <b>${esc(fmtDate(o.shipBy))}</b></p>` : ''}
         <div class="stat" style="margin-top:12px">
           <div class="row"><span class="grow muted">Artículos</span><b>${o.source === 'giveaway' ? 'Gratis' : money(o.subtotal)}</b></div>
@@ -1471,11 +1631,20 @@
         ${a ? `<div class="addr"><b style="color:var(--text)">${esc(a.name)}</b><br>${esc(a.street)}${a.neighborhood ? `, ${esc(a.neighborhood)}` : ''}<br>${esc(a.city)}, ${esc(a.state)} · C.P. ${esc(a.zip)}<br>Tel. ${esc(a.phone)}</div>`
           : o.fulfillment === 'pickup' ? `<div class="addr">Entrega en persona: ${esc(o.pickupLocation)}</div>` : ''}
         <div class="stack" style="margin-top:14px" id="oa">${orderRow(o).match(/<div class="actions">([\s\S]*)<\/div><\/div>$/)[1]}</div>
-        <div class="btns" style="margin-top:10px">
+        <div class="btns wrap-btns" style="margin-top:10px">
           ${asSeller && o.status === 'paid' && o.fulfillment === 'ship' ? `<button class="btn ghost" id="slip">${I.print}Hoja de empaque</button><button class="btn primary" id="ship">${I.box}Marcar enviado</button>` : ''}
-          ${asSeller && o.status === 'paid' && o.fulfillment === 'pickup' ? `<button class="btn primary" data-act="deliver" data-id="${o.id}">Marcar entregado en persona</button>` : ''}
+          ${asSeller && o.status === 'paid' && o.fulfillment === 'pickup' ? `<button class="btn primary" data-act="deliver-code" data-id="${o.id}" data-code="${o.pickupVerified ? 1 : 0}">Marcar entregado en persona</button>` : ''}
+          ${['paid', 'shipped', 'delivered'].includes(o.status) && o.paidAt ? `<button class="btn ghost" id="rcpt">${I.print}Comprobante</button>` : ''}
           ${!o.supportTicket || o.supportTicket.status === 'closed' ? `<button class="btn ghost" id="problem">${I.help}${asBuyer ? 'Tengo un problema' : 'Contactar a soporte'}</button>` : `<a class="btn ghost" href="#/soporte/${o.supportTicket.id}">${I.help}Ver solicitud #${o.supportTicket.id}</a>`}
         </div>
+        ${o.invoice || o.canRequestInvoice ? `<div class="invoice-box">
+          <div class="row"><b class="grow">🧾 Factura</b>${o.invoice ? `<span class="pill ${o.invoice.status === 'issued' ? 'ok' : 'warn'}">${o.invoice.status === 'issued' ? 'Emitida' : 'Solicitada'}</span>` : ''}</div>
+          ${o.invoice && o.invoice.status === 'issued' ? `<div class="small">Folio fiscal: <b class="mono">${esc(o.invoice.folio)}</b></div>` : ''}
+          ${o.invoice && (asSeller || o.viewerRole === 'admin') && o.invoice.data ? `<div class="small tax-data">RFC <b>${esc(o.invoice.data.rfc)}</b> · ${esc(o.invoice.data.name)}<br>Régimen ${esc(o.invoice.data.regime)} · C.P. ${esc(o.invoice.data.zip)} · Uso ${esc(o.invoice.data.use)}${o.invoice.data.email ? `<br>Enviar a: <b>${esc(o.invoice.data.email)}</b>` : ''}</div>` : ''}
+          ${asSeller && o.invoice && o.invoice.status === 'requested' ? `<form class="row" id="invf" style="margin-top:8px;gap:8px"><input class="in grow" name="folio" placeholder="Folio fiscal (UUID) del CFDI" maxlength="36" required style="min-width:0"><button class="btn primary sm">Marcar emitida</button></form><p class="small muted">Emite el CFDI en tu sistema de facturación o en el portal del SAT y envíalo al correo del comprador; luego registra aquí el folio.</p>` : ''}
+          ${asBuyer && o.invoice && o.invoice.status === 'requested' ? '<p class="small muted">El vendedor emitirá tu CFDI y te llegará a tu correo. Te avisaremos aquí.</p>' : ''}
+          ${asBuyer && !o.invoice && o.canRequestInvoice ? `<p class="small muted">Puedes pedirla hasta 30 días después del pago.</p><button class="btn ghost sm" id="inv">Solicitar factura${state.me.taxInfo ? ` · RFC ${esc(state.me.taxInfo.rfc)}` : ''}</button>` : ''}
+        </div>` : ''}
         ${asBuyer && ['paid', 'shipped', 'delivered'].includes(o.status) && !o.transferred ? '<p class="small muted">🛡️ Protección al comprador: si reportas un problema, el pago al vendedor se pausa hasta que soporte lo revise.</p>' : ''}
       </div>`;
     bindBack();
@@ -1487,6 +1656,19 @@
     if (sh) sh.onclick = () => shipSheet([o], reload);
     const pr = $('#problem');
     if (pr) pr.onclick = () => ticketSheet({ orderId: o.id, category: asBuyer ? 'pedido' : 'vendedor', subject: `Pedido #${o.id}: ` });
+    const rc = $('#rcpt');
+    if (rc) rc.onclick = () => printReceipt(o);
+    const iv = $('#inv');
+    if (iv) iv.onclick = async () => {
+      const send = async () => { try { await api('POST', `/api/orders/${o.id}/invoice`); toast('🧾 Solicitud enviada al vendedor', 'ok'); reload(); } catch (e) { fail(e); } };
+      if (!state.me.taxInfo) return taxSheet(send);
+      send();
+    };
+    const ivf = $('#invf');
+    if (ivf) ivf.onsubmit = async (e) => {
+      e.preventDefault();
+      try { await api('POST', `/api/orders/${o.id}/invoice/issued`, { folio: e.target.folio.value }); toast('🧾 Factura registrada; avisamos al comprador', 'ok'); reload(); } catch (err) { fail(err); }
+    };
     const uc = $('#upd-card');
     if (uc) uc.onclick = () => cardSheet({ reason: 'Al guardar la tarjeta nueva reintentamos el cobro automáticamente.', onDone: () => setTimeout(reload, 1500) });
     const rt = $('#retry');
@@ -1513,13 +1695,15 @@
       <label class="f">Tema<select class="in" name="category">${Object.entries(TICKET_CATS).map(([k, l]) => `<option value="${k}" ${k === category ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
       <label class="f">Asunto<input class="in" name="subject" maxlength="120" value="${esc(subject)}" required></label>
       <label class="f">Cuéntanos qué pasó<textarea class="in" name="body" maxlength="4000" required placeholder="Incluye todos los detalles que puedas: qué esperabas, qué pasó y desde cuándo."></textarea></label>
+      <div class="f"><span>Fotos como evidencia <span class="muted">(hasta 3: paquete, artículo, guía…)</span></span><div class="ev-pick" id="evp"></div></div>
       ${orderId ? `<p class="small muted">Se vinculará al pedido #${orderId}.${category === 'pedido' ? ' Mientras soporte lo revisa, el pago al vendedor queda en pausa.' : ''}</p>` : ''}
       <button class="btn primary block">Enviar solicitud</button></form>`);
+    const photos = photoPicker($('#evp', s.el));
     $('#tkf', s.el).onsubmit = async (e) => {
       e.preventDefault();
       const f = e.target;
       try {
-        const t = await api('POST', '/api/support/tickets', { category: f.category.value, subject: f.subject.value, body: f.body.value, orderId });
+        const t = await api('POST', '/api/support/tickets', { category: f.category.value, subject: f.subject.value, body: f.body.value, orderId, images: photos });
         s.close();
         toast('Recibimos tu solicitud. Te responderemos aquí mismo.', 'ok', 5000);
         go(`#/soporte/${t.id}`);
@@ -1562,9 +1746,10 @@
         <div class="row"><b class="grow">${esc(t.subject)}</b><span class="pill ${sk}">${sl}</span></div>
         <div class="small muted">${esc(t.categoryLabel)} · ${t.canStaff ? `@${esc(t.user.username)} · ` : ''}abierta ${ago(t.createdAt)}${t.order ? ` · <a href="#/pedido/${t.order.id}">Pedido #${t.order.id}</a>` : ''}</div>
         ${t.canStaff && t.order && t.order.hold ? `<div class="notice warn" style="margin-top:12px">Pedido #${t.order.id} retenido. <div class="btns" style="margin-top:8px"><button class="btn ghost sm" data-resolve="release">Liberar al vendedor</button><button class="btn live sm" data-resolve="refund">Reembolsar al comprador</button></div></div>` : ''}
-        <div class="thread">${t.messages.map((m) => `<div class="msg ${m.isStaff ? 'staff' : ''} ${m.mine ? 'mine' : ''}"><div class="small"><b>${esc(m.author)}</b> · ${ago(m.createdAt)}</div><div class="body">${esc(m.body)}</div></div>`).join('')}</div>
+        <div class="thread">${t.messages.map((m) => `<div class="msg ${m.isStaff ? 'staff' : ''} ${m.mine ? 'mine' : ''}"><div class="small"><b>${esc(m.author)}</b> · ${ago(m.createdAt)}</div><div class="body">${esc(m.body)}</div>${evidenceImgs(m.images)}</div>`).join('')}</div>
         ${t.status === 'closed' ? `<div class="notice">Solicitud cerrada${t.resolution ? `: ${esc(t.resolution)}` : ''}.</div>`
           : `<form class="stack" id="rf">${t.canStaff && t.user.id !== state.me.id ? `<div class="canned">${CANNED.map(([l], i) => `<button type="button" class="chip" data-canned="${i}">${esc(l)}</button>`).join('')}</div>` : ''}<textarea class="in" name="body" maxlength="4000" placeholder="${t.canStaff && t.user.id !== state.me.id ? 'Responder como soporte…' : 'Escribe tu respuesta…'}" required></textarea>
+            <div class="ev-pick" id="evr"></div>
             <div class="btns"><button type="button" class="btn ghost" id="closet">${t.canStaff && t.user.id !== state.me.id ? 'Cerrar como resuelta' : 'Ya se resolvió'}</button><button class="btn primary">Enviar</button></div></form>`}
       </div>`;
     bindBack();
@@ -1575,7 +1760,8 @@
       ta.value = CANNED[Number(b.dataset.canned)][1].replace('{u}', t.user.username);
       ta.focus();
     }; });
-    if (f) f.onsubmit = async (e) => { e.preventDefault(); try { await api('POST', `/api/support/tickets/${t.id}/reply`, { body: e.target.body.value }); reload(); } catch (err) { fail(err); } };
+    const replyPhotos = $('#evr') ? photoPicker($('#evr')) : [];
+    if (f) f.onsubmit = async (e) => { e.preventDefault(); try { await api('POST', `/api/support/tickets/${t.id}/reply`, { body: e.target.body.value, images: replyPhotos }); reload(); } catch (err) { fail(err); } };
     const c = $('#closet');
     if (c) c.onclick = async () => { try { await api('POST', `/api/support/tickets/${t.id}/close`, {}); toast('Solicitud cerrada', 'ok'); reload(); } catch (err) { fail(err); } };
     $$('[data-resolve]').forEach((b) => { b.onclick = async () => {
@@ -1597,6 +1783,21 @@
             if (!(await confirmSheet('¿Confirmas que lo recibiste?', 'Esto libera el pago al vendedor.', 'Sí, lo recibí'))) return;
             await api('POST', `/api/orders/${id}/deliver`);
             toast('¡Gracias! Califica tu compra ⭐', 'ok');
+          } else if (b.dataset.act === 'deliver-code') {
+            if (b.dataset.code !== '1') {
+              if (!(await confirmSheet('¿Ya lo entregaste?', 'Confirma solo si el comprador ya tiene el artículo.', 'Sí, entregado'))) return;
+              await api('POST', `/api/orders/${id}/deliver`);
+            } else {
+              const code = await new Promise((resolve) => {
+                const cs = sheet(`<h3>Código de entrega</h3><p class="small muted" style="margin-top:0">Pídele al comprador el código de 4 dígitos que aparece en su pedido. Así queda comprobado que lo recibió.</p>
+                  <form class="stack" id="pcf"><input class="in code-in" name="c" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" autocomplete="one-time-code" required placeholder="••••"><button class="btn primary block">Confirmar entrega</button></form>`, { onClose: () => resolve(null) });
+                $('#pcf', cs.el).onsubmit = (e) => { e.preventDefault(); resolve(e.target.c.value); cs.close(); };
+                setTimeout(() => $('.code-in', cs.el).focus(), 50);
+              });
+              if (!code) return;
+              await api('POST', `/api/orders/${id}/deliver`, { code });
+            }
+            toast('✅ Entrega confirmada. El pago se libera.', 'ok');
           } else if (b.dataset.act === 'cancel-late') {
             if (!(await confirmSheet('¿Cancelar y pedir reembolso?', 'El vendedor no envió en el plazo de 5 días. Se cancela el pedido y te devolvemos el pago completo.', 'Cancelar y reembolsar', 'live'))) return;
             await api('POST', `/api/orders/${id}/cancel`);
@@ -1949,12 +2150,18 @@
     const s = sheet(`<h3>Datos de envío</h3><form class="stack" id="sf">
       <label class="f">Paquetería<select class="in" name="carrier">${['Estafeta', 'DHL', 'FedEx', 'Correos de México', 'Paquetexpress', 'J&T', '99 Minutos', 'Otra'].map((c) => `<option>${c}</option>`).join('')}</select></label>
       <label class="f">Número de guía<input class="in" name="tracking" maxlength="60" required></label>
+      <div class="f"><span>Foto de la guía o del paquete <span class="muted">(recomendado: te protege si hay un reclamo)</span></span><button type="button" class="proof-pick" id="pp">${I.photo}<span>Agregar foto</span></button></div>
       <p class="small muted">Se aplicará a ${pack.length} pedido${pack.length > 1 ? 's' : ''} del paquete y se notificará al comprador.</p>
       <button class="btn primary block">Confirmar envío</button></form>`);
+    let proof = null;
+    $('#pp', s.el).onclick = async () => {
+      const u = await pickImage(1600);
+      if (u) { proof = u; $('#pp', s.el).innerHTML = `<img src="${esc(u)}" alt=""><span>✅ Foto lista · cambiar</span>`; }
+    };
     $('#sf', s.el).onsubmit = async (e) => {
       e.preventDefault();
       try {
-        for (const o of pack) await api('POST', `/api/orders/${o.id}/ship`, { carrier: e.target.carrier.value, tracking: e.target.tracking.value });
+        for (const o of pack) await api('POST', `/api/orders/${o.id}/ship`, { carrier: e.target.carrier.value, tracking: e.target.tracking.value, proof: proof || undefined });
         s.close(); toast('📦 Enviado', 'ok'); refreshMe(); (after || pageSales)();
       } catch (err) { fail(err); }
     };
@@ -2089,6 +2296,13 @@
       await refreshMe();
     }
     const [e, cs] = await Promise.all([api('GET', '/api/seller/earnings'), api('GET', '/api/seller/stripe/status').catch(() => null)]);
+    setTimeout(() => {
+      const anchor = $('#view .section');
+      if (anchor && !$('#stmt')) {
+        anchor.insertAdjacentHTML('afterbegin', '<button class="btn ghost block" id="stmt" style="margin-bottom:12px">📄 Estado de cuenta mensual (para tu contabilidad)</button>');
+        $('#stmt').onclick = statementSheet;
+      }
+    }, 0);
     const st = e.stripe;
     const SCHED = { daily: 'cada día', weekly: 'cada semana', monthly: 'cada mes', manual: 'cuando lo solicites' };
     const bankLine = cs && cs.bank ? `<div class="bank-line">${I.wallet}<div class="grow"><div class="small muted">Stripe deposita a</div><b>${esc(cs.bank.name)} •••• ${esc(cs.bank.last4)}</b>${cs.payoutSchedule ? `<div class="small muted">${esc(SCHED[cs.payoutSchedule.interval] || cs.payoutSchedule.interval)}${cs.payoutSchedule.delayDays ? ` · ${cs.payoutSchedule.delayDays} días hábiles de tránsito` : ''}</div>` : ''}</div></div>` : '';
@@ -2277,6 +2491,7 @@
       <div class="list">
         <button class="item btn-item" id="card">${I.wallet}<span class="grow"><b>Tarjeta para pujar</b><span class="small muted block">${me.card ? `${me.card.expired ? '⚠️ Vencida · ' : ''}Vence ${esc(me.card.exp.slice(5))}/${esc(me.card.exp.slice(2, 4))} · solo se cobra si ganas` : 'Necesaria para pujar en subastas'}</span></span>${me.card ? cardChip(me.card) : '<span class="pill warn">Agregar</span>'}</button>
         ${me.card ? '<button class="item btn-item danger" id="card-rm">' + I.trash + '<span class="grow">Quitar tarjeta</span></button>' : ''}
+        <button class="item btn-item" id="tax">${I.doc}<span class="grow"><b>Datos fiscales</b><span class="small muted block">${me.taxInfo ? `RFC ${esc(me.taxInfo.rfc)} · ${esc(me.taxInfo.name)}` : 'Para pedir factura de tus compras'}</span></span>${me.taxInfo ? '<span class="pill ok">Listos</span>' : I.chev}</button>
       </div>
       <h2>Seguridad</h2>
       <div class="list">
@@ -2426,6 +2641,7 @@
       };
     };
     $('#card').onclick = () => cardSheet({ onDone: () => pageAccount({ query }) });
+    $('#tax').onclick = () => taxSheet(() => pageAccount({ query }));
     const crm = $('#card-rm');
     if (crm) crm.onclick = async () => {
       if (!(await confirmSheet('¿Quitar tu tarjeta?', 'No podrás pujar hasta agregar otra. Se elimina de Stripe.', 'Quitar', 'live'))) return;
@@ -2656,6 +2872,8 @@
         ${sec.lockedAccounts.length ? `<div class="list">${sec.lockedAccounts.map((u) => `<div class="item"><div class="grow"><a href="#/u/${esc(u.username)}"><b>@${esc(u.username)}</b></a><div class="small muted">${u.failedLogins} intentos fallidos · hasta ${esc(new Date(u.lockedUntil).toLocaleString('es-MX', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' }))}</div></div><button class="btn ghost sm" data-unlock="${u.id}">Desbloquear</button></div>`).join('')}</div>` : '<p class="small muted">Ninguna.</p>'}
         <h2>🌐 IPs con más intentos fallidos (24 h)</h2>
         ${sec.suspiciousIps.length ? `<div class="list">${sec.suspiciousIps.map((r) => `<div class="item"><div class="grow"><b class="mono">${esc(r.ip)}</b><div class="small muted">${r.attempts} intentos contra ${r.accounts} cuenta${r.accounts === 1 ? '' : 's'} · último ${ago(r.last)}</div></div>${r.accounts >= 3 || r.attempts >= 20 ? '<span class="pill bad">sospechosa</span>' : ''}</div>`).join('')}</div>` : '<p class="small muted">Sin intentos fallidos en las últimas 24 horas.</p>'}
+        <h2>🕵️ Posibles pujas del propio vendedor</h2>
+        ${sec.shillSuspects && sec.shillSuspects.length ? `<div class="list">${sec.shillSuspects.map((x) => `<div class="item"><div class="grow"><b>Subasta #${x.auctionId}</b> de <a href="#/u/${esc(x.seller)}">@${esc(x.seller)}</a>${x.title ? ` · ${esc(x.title)}` : ''}<div class="small muted">Pujaron desde la IP del vendedor: ${x.bidders.map((b) => `@${esc(b)}`).join(', ') || '—'} · ${ago(x.createdAt)}</div></div><span class="pill warn">revisar</span></div>`).join('')}</div><p class="small muted">Puede ser una red compartida (misma casa o datos móviles). Si es un patrón, suspende la cuenta del postor y del vendedor.</p>` : '<p class="small muted">✅ Sin pujas sospechosas.</p>'}
         <h2>🚨 Pagos con riesgo de fraude</h2>
         ${sec.riskyPayments.length ? `<div class="list">${sec.riskyPayments.map((p) => `<div class="item"><div class="grow"><b>Pago #${p.id} · ${money(p.amount)}</b><div class="small muted">@${esc(p.buyer || '?')} · ${ago(p.createdAt)}${p.score != null ? ` · puntaje ${p.score}/100` : ''}</div></div><span class="pill bad">${p.level === 'highest' ? 'Muy alto' : 'Elevado'}</span></div>`).join('')}</div><p class="small muted">Sus pedidos quedan retenidos: revísalos en la pestaña <a href="#/admin?tab=retenidos">Retenidos</a> y, si es fraude, reembolsa.</p>` : '<p class="small muted">✅ Ningún pago marcado como riesgoso.</p>'}
         <h2>📜 Cambios sensibles recientes</h2>
