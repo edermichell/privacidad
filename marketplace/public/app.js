@@ -88,7 +88,8 @@
     pending_payment: ['Por pagar', 'warn'], paid: ['Pagado · por enviar', 'acc'], shipped: ['En camino', 'acc'],
     delivered: ['Entregado', 'ok'], cancelled: ['Cancelado', 'bad'],
   };
-  const SOURCE = { auction: 'Subasta', buy_now: 'Compra', giveaway: 'Sorteo' };
+  const SOURCE = { auction: 'Subasta', buy_now: 'Compra', giveaway: 'Sorteo', offer: 'Oferta' };
+  const badgesRow = (list, small = false) => (list && list.length ? `<div class="badges ${small ? 'sm' : ''}">${list.map((b) => `<span class="badge b-${esc(b.key)}" title="${esc(b.desc)}">${b.icon}${small ? '' : ` ${esc(b.label)}`}</span>`).join('')}</div>` : '');
 
   const state = { me: null, config: { commissionRate: 0.05, categories: Object.keys(CAT_STYLE), conditions: ['Nuevo'] } };
 
@@ -470,12 +471,18 @@
     view.innerHTML = `<div class="pagehead"><button class="icon-btn" data-back>${I.back}</button><form class="search" id="sf">${I.search}<input name="q" value="${esc(q)}" placeholder="Buscar" enterkeyhint="search"></form></div><div id="res"><div class="spinner"></div></div>`;
     bindBack();
     $('#sf').onsubmit = (e) => { e.preventDefault(); go(`#/buscar?q=${encodeURIComponent(e.target.q.value.trim())}`); };
+
     const r = await api('GET', `/api/search?q=${encodeURIComponent(q)}`);
-    $('#res').innerHTML = `
+    $('#res').innerHTML = `${q.length >= 2 ? `<div class="section" style="padding-bottom:0"><button class="btn ghost block save-search" id="svs">🔔 Guardar búsqueda "${esc(q)}" y avisarme de nuevos artículos</button></div>` : ''}
       ${r.users.length ? `<div class="section"><h2>Tiendas</h2><div class="list">${r.users.map((u) => `<a class="item" href="#/u/${esc(u.username)}">${avatar(u, 'md')}<div class="grow"><div class="t">${esc(u.displayName)}</div><div class="small muted">@${esc(u.username)}</div></div>${I.chev}</a>`).join('')}</div></div>` : ''}
       ${r.shows.length ? `<div class="section"><h2>Transmisiones</h2></div><div class="grid">${r.shows.map(showCard).join('')}</div>` : ''}
       ${r.listings.length ? `<div class="section"><h2>Artículos</h2></div><div class="pgrid">${r.listings.map(productCard).join('')}</div>` : ''}
       ${!r.users.length && !r.shows.length && !r.listings.length ? `<div class="section">${empty(`Sin resultados para "${q}"`, I.search)}</div>` : ''}`;
+    const sv = $('#svs');
+    if (sv) sv.onclick = async () => {
+      if (!requireLogin()) return;
+      try { await api('POST', '/api/saved-searches', { q }); sv.disabled = true; sv.textContent = `✅ Te avisaremos cuando publiquen "${q}"`; } catch (e) { fail(e); }
+    };
   }
 
   // ─────────── Transmisión en vivo ───────────
@@ -570,7 +577,7 @@
         <div class="host">
           <a href="#/u/${esc(show.seller.username)}">${avatar(show.seller)}</a>
           <a href="#/u/${esc(show.seller.username)}" style="min-width:0"><div class="n">${esc(show.seller.username)}</div>
-            <div class="r">${data.sellerStats.rating ? `★ ${data.sellerStats.rating} · ` : ''}${data.sellerStats.sales} ventas</div></a>
+            <div class="r">${data.sellerStats.rating ? `★ ${data.sellerStats.rating} · ` : ''}${data.sellerStats.sales} ventas ${(data.sellerBadges || []).map((b) => `<span title="${esc(b.label)}">${b.icon}</span>`).join('')}</div></a>
           ${isOwner ? '' : `<button class="follow-btn ${data.isFollowing ? 'on' : ''}" id="follow">${data.isFollowing ? 'Siguiendo' : 'Seguir'}</button>`}
         </div>
         <div class="grow"></div>
@@ -1274,11 +1281,18 @@
       ${d.liveShow ? `<a class="item" href="#/show/${d.liveShow.id}" style="border:1px solid var(--live)"><span class="pill live">EN VIVO</span><div class="grow ellipsis">${esc(d.liveShow.title)}</div>${I.chev}</a>` : ''}
       ${l.description ? `<p style="white-space:pre-wrap">${esc(l.description)}</p>` : ''}
       <a class="item" href="#/u/${esc(d.seller.username)}" style="margin:14px 0">${avatar(d.seller, 'md')}<div class="grow"><div class="t">${esc(d.seller.displayName)}</div><div class="small muted">@${esc(d.seller.username)} · ${d.sellerStats.rating ? `★ ${d.sellerStats.rating} · ` : ''}${d.sellerStats.sales} ventas</div></div>${I.chev}</a>
-      <div class="meta">${I.box}<span>Envío nacional ${money(d.shippingCost)}</span></div>
+      ${badgesRow(d.sellerBadges)}
+      <div class="meta">${I.box}<span>Envío nacional ${money(d.shippingCost)}${d.freeShippingMin ? ` · <b class="free-ship">🚚 gratis desde ${money(d.freeShippingMin)}</b>` : ''}</span></div>
       ${d.pickupLocation ? `<div class="meta">${I.home}<span>Entrega en persona: ${esc(d.pickupLocation)}</span></div>` : ''}
       <div style="height:16px"></div>
       ${mine ? `<a class="btn ghost block" href="#/tienda/publicar/${l.id}">Editar publicación</a>`
         : l.status === 'available' && l.allowBuyNow ? '<button class="btn primary block" id="buy">Comprar ahora</button>' : '<button class="btn block" disabled>No disponible</button>'}
+      ${mine && d.pendingOffers ? `<a class="btn ghost block" href="#/ofertas" style="margin-top:8px">💬 Tienes ${d.pendingOffers} oferta${d.pendingOffers === 1 ? '' : 's'} por responder</a>` : ''}
+      ${!mine && l.status === 'available' && l.allowBuyNow ? (d.myOffer ? `<div class="offer-state ${d.myOffer.status}">
+          ${d.myOffer.status === 'countered' ? `<div class="grow"><b>↩️ Te contraofrecen ${money(d.myOffer.counterAmount)}</b><div class="small muted">Tu oferta: ${money(d.myOffer.amount)} · vence ${esc(fmtDate(d.myOffer.expiresAt))}</div></div><button class="btn primary sm" data-oa="accept">Aceptar</button>`
+            : `<div class="grow"><b>💬 Ofreciste ${money(d.myOffer.amount)}</b><div class="small muted">Esperando al vendedor · vence ${esc(fmtDate(d.myOffer.expiresAt))}</div></div>`}
+          <button class="btn ghost sm" data-oa="withdraw">Retirar</button></div>`
+        : '<button class="btn ghost block" id="offer" style="margin-top:8px">💬 Hacer una oferta</button>') : ''}
       ${mine ? '' : `<div class="trust">
         <div><span class="ic">🔒</span><b>Pago seguro</b>Con Stripe; nunca vemos tu tarjeta</div>
         <div><span class="ic">🛡️</span><b>Compra protegida</b>El vendedor cobra cuando recibes</div>
@@ -1288,6 +1302,14 @@
     bindBack();
     const b = $('#buy');
     if (b) b.onclick = () => buyFlow(l, d.liveShow && d.liveShow.id);
+    const ob = $('#offer');
+    if (ob) ob.onclick = () => offerSheet(l, () => pageListing({ params }));
+    $$('[data-oa]').forEach((x) => { x.onclick = async () => {
+      try {
+        const r = await api('POST', `/api/offers/${d.myOffer.id}/action`, { action: x.dataset.oa });
+        if (x.dataset.oa === 'accept') { toast('🤝 ¡Trato hecho!', 'ok'); go(`#/pedido/${r.orderId}`); } else { toast('Oferta retirada'); pageListing({ params }); }
+      } catch (e) { fail(e); }
+    }; });
     bindGallery(view);
     const fv = $('#fav');
     if (fv) fv.onclick = async () => {
@@ -1347,6 +1369,7 @@
       <div class="profile-banner" style="${d.banner ? `background-image:url('${esc(d.banner)}')` : ''}"></div>
       <div class="store-head with-banner">${avatar(u, 'lg')}<h2>${esc(u.displayName)}</h2><div class="muted">@${esc(u.username)}</div>
         ${u.bio ? `<p>${esc(u.bio)}</p>` : ''}
+        ${badgesRow(d.badges)}${d.freeShippingMin ? `<div class="small free-ship" style="margin-top:6px">🚚 Envío gratis en compras desde ${money(d.freeShippingMin)}</div>` : ''}
         <div class="profile-stats"><div><b>${d.stats.followers}</b><span class="small muted">Seguidores</span></div><div><b>${d.stats.sales}</b><span class="small muted">Ventas</span></div><div><b>${d.stats.rating ? `★ ${d.stats.rating}` : '—'}</b><span class="small muted">${d.stats.reviews} reseñas</span></div></div>
         ${d.pickupLocation ? `<div class="meta" style="justify-content:center">${I.home}<span>Entrega en ${esc(d.pickupLocation)}</span></div>` : ''}
         <div class="btns" style="margin-top:12px">${mine ? '<a class="btn ghost" href="#/cuenta">Editar perfil</a><a class="btn primary" href="#/tienda">Mi tienda</a>'
@@ -1844,7 +1867,14 @@
       if (mode === 'pickup') return 0;
       const seen = new Set();
       let t = 0;
-      sel.forEach((o) => { const k = `${o.seller.id}:${o.showId || 'o' + o.id}`; if (!seen.has(k) && !o.shippingCovered) t += o.shippingRate; seen.add(k); });
+      const sums = new Map();
+      sel.forEach((o) => { const k = `${o.seller.id}:${o.showId || 'o' + o.id}`; sums.set(k, (sums.get(k) || 0) + o.subtotal); });
+      sel.forEach((o) => {
+        const k = `${o.seller.id}:${o.showId || 'o' + o.id}`;
+        const free = o.freeShipMin && sums.get(k) >= o.freeShipMin;
+        if (!seen.has(k) && !o.shippingCovered && !free) t += o.shippingRate;
+        seen.add(k);
+      });
       return t;
     };
     const s = sheet(`<h3>Pagar ${sel.length} pedido${sel.length > 1 ? 's' : ''}</h3>
@@ -1973,6 +2003,90 @@
     }
   }
 
+  // ─────────── Ofertas ───────────
+  function offerSheet(l, after) {
+    if (!requireLogin()) return;
+    const min = Math.ceil(l.price * 0.4);
+    const sug = [0.9, 0.85, 0.8].map((p) => Math.round((l.price * p) / 100) * 100);
+    const s = sheet(`<h3>💬 Hacer una oferta</h3>
+      <div class="row" style="margin-bottom:10px"><div class="thumb">${thumb(l.image)}</div><div class="grow"><div class="t ellipsis">${esc(l.title)}</div><div class="small muted">Precio: <b>${money(l.price)}</b></div></div></div>
+      <div class="chips" style="padding:0;margin-bottom:10px">${sug.map((v) => `<button type="button" class="chip" data-v="${v}">${money(v)}</button>`).join('')}</div>
+      <form class="stack" id="ofr"><div class="money-in"><input class="in" name="a" inputmode="decimal" placeholder="Tu oferta" required></div>
+        <input class="in" name="m" maxlength="200" placeholder="Mensaje para el vendedor (opcional)">
+        <p class="small muted">Mínimo ${money(min)}. El vendedor tiene 48 h para aceptar, rechazar o contraofertar. Si acepta, el artículo es tuyo${state.me.card ? ' y se cobra a tu tarjeta guardada' : ' y lo pagas desde tus pedidos'}.</p>
+        <button class="btn primary block">Enviar oferta</button></form>`);
+    $$('[data-v]', s.el).forEach((c) => { c.onclick = () => { $('#ofr', s.el).a.value = centsToInput(Number(c.dataset.v)); }; });
+    $('#ofr', s.el).onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        await api('POST', `/api/listings/${l.id}/offers`, { amount: toCents(e.target.a.value), message: e.target.m.value });
+        s.close(); toast('💬 Oferta enviada. Te avisamos cuando responda.', 'ok', 4000); if (after) after();
+      } catch (err) { fail(err); }
+    };
+  }
+
+  const OFFER_STATUS = { pending: ['Pendiente', 'warn'], countered: ['Contraoferta', 'acc'], accepted: ['Aceptada', 'ok'], rejected: ['Rechazada', 'bad'], withdrawn: ['Retirada', ''], expired: ['Vencida', ''] };
+  let offersTab = 'recibidas';
+  async function pageOffers({ query } = {}) {
+    if (!requireLogin()) return;
+    if (query && query.get('tab')) offersTab = query.get('tab');
+    const role = offersTab === 'enviadas' ? 'sent' : 'received';
+    const list = await api('GET', `/api/offers?role=${role}`);
+    view.innerHTML = `${pageHead('Ofertas')}
+      <div class="seg" style="margin:4px 16px 0"><button data-t="recibidas" class="${offersTab === 'recibidas' ? 'on' : ''}">Recibidas</button><button data-t="enviadas" class="${offersTab === 'enviadas' ? 'on' : ''}">Enviadas</button></div>
+      <div class="section">${list.length ? `<div class="stack">${list.map((o) => {
+        const [lbl, k] = OFFER_STATUS[o.status] || [o.status, ''];
+        const other = role === 'sent' ? o.seller : o.buyer;
+        const active = o.status === 'pending' || o.status === 'countered';
+        let acts = '';
+        if (role === 'received' && o.status === 'pending') acts = `<button class="btn primary sm" data-r="accept" data-id="${o.id}">Aceptar ${money(o.amount)}</button><button class="btn ghost sm" data-r="counter" data-id="${o.id}">Contraofertar</button><button class="btn ghost sm" data-r="reject" data-id="${o.id}">Rechazar</button>`;
+        if (role === 'sent' && o.status === 'countered') acts = `<button class="btn primary sm" data-b="accept" data-id="${o.id}">Aceptar ${money(o.counterAmount)}</button>`;
+        if (role === 'sent' && active) acts += `<button class="btn ghost sm" data-b="withdraw" data-id="${o.id}">Retirar</button>`;
+        if (o.orderId) acts += `<a class="btn ghost sm" href="#/pedido/${o.orderId}">Ver pedido</a>`;
+        return `<div class="order offer-card ${active ? 'active' : ''}"><div class="top"><a class="thumb" href="#/p/${o.listing ? o.listing.id : ''}" style="width:60px;height:60px;border-radius:10px;overflow:hidden;background:var(--card-2);flex-shrink:0;display:grid;place-items:center">${thumb(o.listing && o.listing.image)}</a>
+          <div class="grow" style="min-width:0"><div class="t ellipsis"><b>${esc(o.listing ? o.listing.title : 'Artículo eliminado')}</b></div>
+          <div class="small muted">${role === 'sent' ? 'Vendedor' : 'De'} @${esc(other.username)} · ${ago(o.updatedAt)}</div>
+          <div class="offer-amounts"><span>Precio ${money(o.listing ? o.listing.price : 0)}</span><span class="arrow">→</span><b>${money(o.amount)}</b>${o.counterAmount ? `<span class="arrow">↩</span><b class="acc">${money(o.counterAmount)}</b>` : ''}</div>
+          ${o.message ? `<div class="small offer-msg">“${esc(o.message)}”</div>` : ''}
+          ${active ? `<div class="small muted">Vence ${esc(fmtDate(o.expiresAt))}</div>` : ''}</div><span class="pill ${k}">${lbl}</span></div>
+          ${acts ? `<div class="actions">${acts}</div>` : ''}</div>`;
+      }).join('')}</div>` : empty(role === 'sent' ? 'No has hecho ofertas. Busca un artículo y toca "Hacer una oferta".' : 'Aún no recibes ofertas.', I.tag || I.bag)}</div>`;
+    bindBack();
+    $$('.seg [data-t]').forEach((b) => { b.onclick = () => { offersTab = b.dataset.t; pageOffers(); }; });
+    const reload = () => pageOffers();
+    $$('[data-r]').forEach((b) => { b.onclick = async () => {
+      const o = list.find((x) => String(x.id) === b.dataset.id);
+      try {
+        if (b.dataset.r === 'counter') {
+          const v = await new Promise((resolve) => {
+            const cs = sheet(`<h3>Contraoferta</h3><p class="small muted" style="margin-top:0">Te ofrecen ${money(o.amount)}; tu precio es ${money(o.listing.price)}. Propón un punto medio:</p>
+              <form class="stack" id="cof"><div class="money-in"><input class="in" name="a" inputmode="decimal" value="${esc(centsToInput(Math.round((o.amount + o.listing.price) / 200) * 100))}" required></div><button class="btn primary block">Enviar contraoferta</button></form>`, { onClose: () => resolve(null) });
+            $('#cof', cs.el).onsubmit = (e) => { e.preventDefault(); resolve(toCents(e.target.a.value)); cs.close(); };
+          });
+          if (!v) return;
+          await api('POST', `/api/offers/${o.id}/respond`, { action: 'counter', amount: v });
+          toast('↩️ Contraoferta enviada', 'ok');
+        } else {
+          if (b.dataset.r === 'accept' && !(await confirmSheet(`¿Vender por ${money(o.amount)}?`, `Se crea el pedido para @${o.buyer.username}${o.listing ? ` y se aparta "${o.listing.title}"` : ''}.`, 'Aceptar oferta'))) return;
+          await api('POST', `/api/offers/${o.id}/respond`, { action: b.dataset.r });
+          toast(b.dataset.r === 'accept' ? '🤝 ¡Vendido! Se creó el pedido.' : 'Oferta rechazada', 'ok');
+        }
+        refreshMe(); reload();
+      } catch (e) { fail(e); }
+    }; });
+    $$('[data-b]').forEach((b) => { b.onclick = async () => {
+      try { const r = await api('POST', `/api/offers/${b.dataset.id}/action`, { action: b.dataset.b }); if (b.dataset.b === 'accept') { toast('🤝 ¡Trato hecho!', 'ok'); go(`#/pedido/${r.orderId}`); } else reload(); } catch (e) { fail(e); }
+    }; });
+  }
+
+  // ─────────── Búsquedas guardadas ───────────
+  async function savedSearchesSheet() {
+    const list = await api('GET', '/api/saved-searches');
+    const s = sheet(`<h3>🔔 Búsquedas guardadas</h3><p class="small muted" style="margin-top:0">Te avisamos cuando alguien publique algo que coincida.</p>
+      ${list.length ? `<div class="list">${list.map((x) => `<div class="item"><span class="grow"><a href="#/buscar?q=${encodeURIComponent(x.q)}"><b>${esc(x.q)}</b></a><span class="small muted block">${x.category ? esc(x.category) : 'Todas las categorías'}${x.maxPrice ? ` · hasta ${money(x.maxPrice)}` : ''}</span></span><button class="btn ghost sm" data-del="${x.id}" aria-label="Borrar">${I.trash}</button></div>`).join('')}</div>` : empty('Busca algo y toca "Guardar búsqueda" para recibir avisos.', I.bell)}`);
+    $$('[data-del]', s.el).forEach((b) => { b.onclick = async () => { try { await api('DELETE', `/api/saved-searches/${b.dataset.del}`); s.close(); savedSearchesSheet(); } catch (e) { fail(e); } }; });
+  }
+
   // ─────────── Tarjeta para pujar ───────────
   async function cardSheet({ reason = '', onDone } = {}) {
     if (!requireLogin()) return;
@@ -2075,6 +2189,7 @@
       <div class="commission"><div><b style="font-size:17px;color:var(--text)">Comisión de venta</b><div class="small muted">Sin mensualidades · no se cobra sobre el envío</div></div><b>${rate}%</b></div>
       <div class="section" style="padding-top:0"><div class="btns"><a class="btn primary" href="#/tienda/evento">${I.cal}Programa un evento</a><a class="btn ghost" href="#/tienda/publicar">${I.plus}Nueva publicación</a></div>
         <div style="height:10px"></div><button class="btn live block" id="golive">🔴 Transmitir ahora</button></div>
+      ${state.me && state.me.counts && state.me.counts.offers ? `<div class="section" style="padding-bottom:0"><a class="item offers-cta" href="#/ofertas"><span class="pill warn">${state.me.counts.offers}</span><div class="grow"><b>Ofertas por responder</b><div class="small muted">Vencen en 48 h</div></div>${I.chev}</a></div>` : ''}
       ${d.awaitingPayment ? `<div class="section"><a class="item" href="#/tienda/ventas"><span class="pill warn">${d.awaitingPayment}</span><div class="grow">Pedidos esperando pago del comprador</div>${I.chev}</a></div>` : ''}
       <div class="section"><h2>Historial de transmisiones</h2>
         ${d.pastShows.length ? `<div class="list">${d.pastShows.map((s) => `<a class="item" href="#/show/${s.id}"><div class="grow"><div class="t ellipsis">${esc(s.title)}</div><div class="small muted">${esc(fmtDate(s.endedAt || s.scheduledAt))} · ${s.sold} vendidos</div></div><b>${money(s.revenue)}</b></a>`).join('')}</div>` : empty('Aún no has transmitido', I.live)}
@@ -2478,12 +2593,15 @@
         <h2 style="margin:8px 0 0">Como vendedor</h2>
         <div class="two"><label class="f">Envío por defecto<div class="money-in"><input class="in" name="ship" inputmode="decimal" value="${esc(centsToInput(me.shippingCost))}"></div></label>
         <label class="f">Entrega en persona<input class="in" name="pickup" maxlength="120" value="${esc(me.pickupLocation)}" placeholder="Opcional"></label></div>
+        <label class="f">🚚 Envío gratis en compras desde <span class="muted">(opcional, mín. $100)</span><div class="money-in"><input class="in" name="freeship" inputmode="decimal" value="${esc(me.freeShippingMin ? centsToInput(me.freeShippingMin) : '')}" placeholder="Ej. 1000"></div></label>
         <button class="btn primary block">Guardar</button>
       </form>
       <div class="section"><div class="list">
         <a class="item" href="#/notificaciones">${I.bell}<span class="grow">Notificaciones</span>${I.chev}</a>
         <a class="item" href="#/mensajes">${I.chat}<span class="grow">Mensajes</span>${I.chev}</a>
         <a class="item" href="#/favoritos">${I.heart}<span class="grow">Favoritos</span>${I.chev}</a>
+        <a class="item" href="#/ofertas">💬<span class="grow">Ofertas</span>${me.counts.offers ? `<span class="pill warn">${me.counts.offers}</span>` : ''}${I.chev}</a>
+        <button class="item btn-item" id="svl">🔔<span class="grow">Búsquedas guardadas</span>${I.chev}</button>
         <a class="item" href="#/ayuda">${I.help}<span class="grow">Ayuda y soporte</span>${I.chev}</a>
         ${me.role === 'admin' ? `<a class="item" href="#/admin">🛡️<span class="grow">Administración</span>${I.chev}</a>` : ''}
       </div>
@@ -2525,7 +2643,7 @@
       const addr = readAddress(f);
       const hasAddr = Object.values(addr).some((v) => v.trim());
       try {
-        state.me = await api('PATCH', '/api/me', { displayName: f.displayName.value, bio: f.bio.value, avatar: av, banner, shippingCost: toCents(f.ship.value || '0'), pickupLocation: f.pickup.value, address: hasAddr ? addr : null });
+        state.me = await api('PATCH', '/api/me', { displayName: f.displayName.value, bio: f.bio.value, avatar: av, banner, shippingCost: toCents(f.ship.value || '0'), pickupLocation: f.pickup.value, address: hasAddr ? addr : null, freeShippingMin: f.freeship.value.trim() ? toCents(f.freeship.value) : null });
         toast('Guardado ✅', 'ok');
       } catch (err) { fail(err); }
     };
@@ -2642,6 +2760,7 @@
     };
     $('#card').onclick = () => cardSheet({ onDone: () => pageAccount({ query }) });
     $('#tax').onclick = () => taxSheet(() => pageAccount({ query }));
+    $('#svl').onclick = savedSearchesSheet;
     const crm = $('#card-rm');
     if (crm) crm.onclick = async () => {
       if (!(await confirmSheet('¿Quitar tu tarjeta?', 'No podrás pujar hasta agregar otra. Se elimina de Stripe.', 'Quitar', 'live'))) return;
@@ -3006,6 +3125,7 @@
     [/^\/pedido\/(\d+)$/, pageOrder, 'orders'],
     [/^\/ayuda$/, pageHelp, 'account'],
     [/^\/favoritos$/, pageFavorites, 'account'],
+    [/^\/ofertas$/, pageOffers, 'shop'],
     [/^\/soporte\/(\d+)$/, pageTicket, 'account'],
     [/^\/tienda$/, pageShop, 'shop'],
     [/^\/tienda\/ventas$/, pageSales, 'shop'],

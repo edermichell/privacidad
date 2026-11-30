@@ -225,6 +225,13 @@ function createApp({
   });
   route('PATCH', '/api/listings/:id', ({ user, params, body }) => market.updateListing(user.id, params.id, body));
   route('DELETE', '/api/listings/:id', ({ user, params }) => market.archiveListing(user.id, params.id));
+  route('POST', '/api/listings/:id/offers', ({ user, params, body }) => market.makeOffer(user.id, params.id, body), { rate: 'bid' });
+  route('GET', '/api/offers', ({ user, query }) => market.listOffers(user.id, { role: query.get('role') || 'received' }));
+  route('POST', '/api/offers/:id/respond', ({ user, params, body }) => market.respondOffer(user.id, params.id, body), { rate: 'bid' });
+  route('POST', '/api/offers/:id/action', ({ user, params, body }) => market.buyerOfferAction(user.id, params.id, body), { rate: 'bid' });
+  route('GET', '/api/saved-searches', ({ user }) => market.listSavedSearches(user.id));
+  route('POST', '/api/saved-searches', ({ user, body }) => market.saveSearch(user.id, body));
+  route('DELETE', '/api/saved-searches/:id', ({ user, params }) => market.deleteSavedSearch(user.id, params.id));
   route('POST', '/api/listings/:id/buy', ({ user, params, body }) => market.buyNow(user.id, params.id, body), { rate: 'bid' });
 
   route('GET', '/api/orders', ({ user }) => market.buyerOrders(user.id));

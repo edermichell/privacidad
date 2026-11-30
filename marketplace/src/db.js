@@ -378,6 +378,37 @@ const MIGRATIONS = [
   ALTER TABLE bids ADD COLUMN ip TEXT;
   ALTER TABLE auctions ADD COLUMN flagged INTEGER NOT NULL DEFAULT 0;
   `,
+  `
+  -- Ofertas, búsquedas guardadas y envío gratis desde un monto
+  CREATE TABLE offers (
+    id INTEGER PRIMARY KEY,
+    listing_id INTEGER NOT NULL REFERENCES listings(id) ON DELETE CASCADE,
+    buyer_id INTEGER NOT NULL REFERENCES users(id),
+    seller_id INTEGER NOT NULL REFERENCES users(id),
+    amount INTEGER NOT NULL,                 -- centavos ofrecidos por el comprador
+    counter_amount INTEGER,                  -- contraoferta del vendedor
+    message TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',  -- pending | countered | accepted | rejected | withdrawn | expired
+    order_id INTEGER REFERENCES orders(id),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+  );
+  CREATE INDEX offers_seller ON offers(seller_id, status, updated_at);
+  CREATE INDEX offers_buyer ON offers(buyer_id, status, updated_at);
+  CREATE INDEX offers_listing ON offers(listing_id, status);
+  CREATE TABLE saved_searches (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    q TEXT NOT NULL,
+    category TEXT,
+    max_price INTEGER,
+    last_notified_at INTEGER,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX saved_searches_user ON saved_searches(user_id);
+  ALTER TABLE users ADD COLUMN free_ship_min INTEGER;   -- envío gratis desde este subtotal (centavos)
+  `,
 ];
 
 function migrate(raw) {

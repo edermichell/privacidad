@@ -758,3 +758,25 @@ a.item.urgent { border-left: 3px solid var(--live); background: linear-gradient(
 .wrap-btns { display: flex; flex-wrap: wrap; gap: 8px; }
 .wrap-btns > .btn { flex: 1 1 calc(50% - 8px); min-width: 0; }
 .wrap-btns > .btn.primary { flex-basis: 100%; }
+
+/* ═════════ Ofertas, insignias, envío gratis ═════════ */
+.badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; justify-content: inherit; }
+.store-head .badges { justify-content: center; }
+.badge { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; background: var(--card-2); border: 1px solid var(--line); cursor: help; }
+.badge.b-verified { background: rgba(47,209,139,.12); border-color: rgba(47,209,139,.4); color: #8ff0c6; }
+.badge.b-fast { background: rgba(255,197,61,.12); border-color: rgba(255,197,61,.4); color: #ffd97a; }
+.badge.b-top { background: linear-gradient(120deg, rgba(255,197,61,.22), rgba(255,122,26,.18)); border-color: rgba(255,197,61,.6); color: #ffe08a; box-shadow: 0 0 12px rgba(255,197,61,.25); }
+.badge.b-trusted { background: rgba(139,108,255,.14); border-color: rgba(139,108,255,.45); color: #cbbcff; }
+.free-ship { color: #8ff0c6; }
+.offer-state { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 10px 12px; border-radius: 14px; background: var(--card); border: 1px solid rgba(255,197,61,.35); }
+.offer-state.countered { border-color: rgba(139,108,255,.6); background: linear-gradient(120deg, rgba(139,108,255,.14), var(--card)); }
+.offer-card.active { border: 1px solid rgba(255,197,61,.35); }
+.offer-amounts { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 13px; color: var(--muted); flex-wrap: wrap; }
+.offer-amounts b { color: var(--text); font-size: 15px; }
+.offer-amounts b.acc { color: #cbbcff; }
+.offer-amounts .arrow { opacity: .6; }
+.offer-msg { margin-top: 4px; padding: 6px 10px; border-radius: 10px; background: var(--card-2); font-style: italic; }
+.offer-card .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.offers-cta { border: 1px solid rgba(255,197,61,.45); background: linear-gradient(90deg, rgba(255,197,61,.1), transparent); }
+.save-search { border-style: dashed; }
+.save-search { white-space: normal; height: auto; min-height: 46px; padding: 10px 14px; line-height: 1.3; }

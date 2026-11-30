@@ -230,6 +230,7 @@ function createMarket({
       shippingCost: o.shipping_cost,
       shippingRate,
       shippingCovered,
+      freeShipMin: seller.free_ship_min || null,
       total: o.price * o.quantity + o.shipping_cost,
       commission: o.commission,
       sellerNet: o.seller_net,
@@ -645,6 +646,7 @@ function createMarket({
       ...publicUser(u),
       address: parseJson(u.address),
       shippingCost: u.shipping_cost,
+      freeShippingMin: u.free_ship_min || null,
       pickupLocation: u.pickup_location,
       role: u.role,
       banner: u.banner || null,
@@ -660,6 +662,7 @@ function createMarket({
         messages: db.get('SELECT COUNT(*) n FROM messages WHERE to_id = ? AND is_read = 0', userId).n,
         toPay: db.get("SELECT COUNT(*) n FROM orders WHERE buyer_id = ? AND status = 'pending_payment'", userId).n,
         toShip: db.get("SELECT COUNT(*) n FROM orders WHERE seller_id = ? AND status = 'paid'", userId).n,
+        offers: db.get("SELECT COUNT(*) n FROM offers WHERE seller_id = ? AND status = 'pending' AND expires_at > ?", userId, now()).n,
       },
     };
   }
@@ -674,6 +677,10 @@ function createMarket({
     const pickup = patch.pickupLocation !== undefined
       ? str(patch.pickupLocation, 120, 'Punto de entrega', { required: false }) : u.pickup_location;
     const address = patch.address !== undefined ? (patch.address ? JSON.stringify(cleanAddress(patch.address)) : null) : u.address;
+    if (patch.freeShippingMin !== undefined) {
+      const v = patch.freeShippingMin ? cents(patch.freeShippingMin, 'Envío gratis desde', { min: 10000 }) : null;
+      db.run('UPDATE users SET free_ship_min = ? WHERE id = ?', v, userId);
+    }
     if (patch.taxInfo !== undefined) {
       db.run('UPDATE users SET tax_info = ? WHERE id = ?', patch.taxInfo ? JSON.stringify(cleanTaxInfo(patch.taxInfo)) : null, userId);
     }
@@ -728,6 +735,24 @@ function createMarket({
     };
   }
 
+  /** Insignias de confianza calculadas con la actividad real (no se pueden comprar ni editar). */
+  function badgesOf(userId) {
+    const u = userById(userId);
+    if (!u || u.deleted_at) return [];
+    const out = [];
+    if (u.stripe_transfers_active) out.push({ key: 'verified', icon: '✅', label: 'Vendedor verificado', desc: 'Stripe verificó su identidad y su cuenta bancaria' });
+    const ship = db.get(
+      `SELECT COUNT(*) n, AVG(shipped_at - paid_at) avg FROM orders WHERE seller_id = ? AND shipped_at IS NOT NULL AND paid_at IS NOT NULL AND paid_at > ?`,
+      userId, now() - 90 * DAY,
+    );
+    if (ship.n >= 3 && ship.avg <= 48 * HOUR) out.push({ key: 'fast', icon: '⚡', label: 'Envío rápido', desc: 'Envía en menos de 48 h en promedio' });
+    const st = sellerStats(userId);
+    if (st.sales >= 20 && st.reviews >= 5 && st.rating >= 4.7) out.push({ key: 'top', icon: '🏆', label: 'Top vendedor', desc: `${st.sales} ventas con ★ ${st.rating}` });
+    const bought = db.get("SELECT COUNT(*) n FROM orders WHERE buyer_id = ? AND paid_at IS NOT NULL AND status != 'cancelled'", userId).n;
+    if (bought >= 5 && !u.strikes) out.push({ key: 'trusted', icon: '💎', label: 'Comprador confiable', desc: `${bought} compras pagadas sin faltas` });
+    return out;
+  }
+
   function profile(username, viewerId) {
     const u = db.get('SELECT * FROM users WHERE username = ?', String(username));
     if (!u) fail(404, 'Usuario no encontrado');
@@ -735,6 +760,8 @@ function createMarket({
       user: publicUser(u),
       banner: u.banner || null,
       stats: sellerStats(u.id),
+      badges: badgesOf(u.id),
+      freeShippingMin: u.free_ship_min || null,
       pickupLocation: u.pickup_location,
       isFollowing: viewerId ? !!db.get('SELECT 1 FROM follows WHERE follower_id = ? AND seller_id = ?', viewerId, u.id) : false,
       shows: db.all("SELECT * FROM shows WHERE seller_id = ? AND status != 'ended' ORDER BY status = 'live' DESC, scheduled_at", u.id).map(showOut),
@@ -862,6 +889,7 @@ function createMarket({
     return {
       show: showOut(s),
       sellerStats: sellerStats(s.seller_id),
+      sellerBadges: badgesOf(s.seller_id),
       isFollowing: viewerId ? !!db.get('SELECT 1 FROM follows WHERE follower_id = ? AND seller_id = ?', viewerId, s.seller_id) : false,
       reminded: viewerId ? !!db.get('SELECT 1 FROM show_reminders WHERE show_id = ? AND user_id = ?', s.id, viewerId) : false,
       isOwner,
@@ -1269,7 +1297,9 @@ function createMarket({
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       sellerId, v.title, v.description, v.category, v.condition, v.image, v.images, v.price, v.startBid, v.allowBuyNow, v.quantity, now(),
     );
-    return listingOut(db.get('SELECT * FROM listings WHERE id = ?', id));
+    const created = db.get('SELECT * FROM listings WHERE id = ?', id);
+    if (created.allow_buy_now) setImmediate(() => { try { matchSavedSearches(created); } catch (e) { console.error('Búsquedas guardadas', e); } });
+    return listingOut(created);
   }
 
   const ownListing = (sellerId, id) => {
@@ -1316,8 +1346,12 @@ function createMarket({
       listing: listingOut(l),
       seller: publicUser(seller),
       sellerStats: sellerStats(seller.id),
+      sellerBadges: badgesOf(seller.id),
       shippingCost: seller.shipping_cost,
+      freeShippingMin: seller.free_ship_min || null,
       pickupLocation: seller.pickup_location,
+      myOffer: viewerId ? offerOut(db.get("SELECT * FROM offers WHERE listing_id = ? AND buyer_id = ? AND status IN ('pending','countered') AND expires_at > ? ORDER BY id DESC LIMIT 1", l.id, viewerId, now())) : null,
+      pendingOffers: viewerId === l.seller_id ? db.get("SELECT COUNT(*) n FROM offers WHERE listing_id = ? AND status = 'pending' AND expires_at > ?", l.id, now()).n : 0,
       liveShow: live ? { id: live.id, title: live.title } : null,
       favorited: viewerId ? !!db.get('SELECT 1 FROM favorites WHERE user_id = ? AND listing_id = ?', viewerId, l.id) : false,
       favorites: db.get('SELECT COUNT(*) n FROM favorites WHERE listing_id = ?', l.id).n,
@@ -1459,6 +1493,12 @@ function createMarket({
     const allocations = [];
     const items = [];
     const shippingBySeller = new Map();
+    // Envío gratis: si lo que se paga de un vendedor (por show) llega a su mínimo, el envío no se cobra.
+    const groupTotals = new Map();
+    for (const o of rows) {
+      const g = `${o.seller_id}:${o.show_id || 'o' + o.id}`;
+      groupTotals.set(g, (groupTotals.get(g) || 0) + o.price * o.quantity);
+    }
     for (const o of rows) {
       const seller = userById(o.seller_id);
       if (seller.suspended_at) fail(403, `@${seller.username} no está disponible; cancela ese pedido`);
@@ -1474,7 +1514,8 @@ function createMarket({
            AND status IN ('paid','shipped','delivered') AND shipping_cost > 0`, userId, o.seller_id, o.show_id,
         );
         if (!already && !charged.has(group)) {
-          shipping = show ? show.shipping_cost : seller.shipping_cost;
+          const free = seller.free_ship_min && groupTotals.get(group) >= seller.free_ship_min;
+          shipping = free ? 0 : show ? show.shipping_cost : seller.shipping_cost;
           charged.add(group);
         }
       }
@@ -2868,6 +2909,147 @@ function createMarket({
     return { id, mine: true, body, createdAt: now() };
   }
 
+  // ───────────────────────── Búsquedas guardadas ─────────────────────────
+  const norm = (x) => String(x || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  const MAX_SAVED = 10;
+  function savedSearchOut(r) {
+    return { id: r.id, q: r.q, category: r.category, maxPrice: r.max_price, createdAt: r.created_at };
+  }
+  function saveSearch(userId, { q, category, maxPrice } = {}) {
+    q = str(q, 60, 'Búsqueda', { min: 2 });
+    const cat = category ? String(category) : null;
+    if (cat && !CATEGORIES.includes(cat)) fail(400, 'Categoría inválida');
+    const max = maxPrice ? cents(maxPrice, 'Precio máximo', { min: 100 }) : null;
+    if (db.get('SELECT COUNT(*) n FROM saved_searches WHERE user_id = ?', userId).n >= MAX_SAVED) fail(400, `Máximo ${MAX_SAVED} búsquedas guardadas. Borra alguna para agregar otra.`);
+    if (db.get('SELECT 1 FROM saved_searches WHERE user_id = ? AND lower(q) = lower(?) AND IFNULL(category, \'\') = IFNULL(?, \'\')', userId, q, cat)) fail(409, 'Ya tienes guardada esa búsqueda');
+    const id = db.insert('INSERT INTO saved_searches (user_id, q, category, max_price, created_at) VALUES (?, ?, ?, ?, ?)', userId, q, cat, max, now());
+    return savedSearchOut(db.get('SELECT * FROM saved_searches WHERE id = ?', id));
+  }
+  function listSavedSearches(userId) {
+    return db.all('SELECT * FROM saved_searches WHERE user_id = ? ORDER BY id DESC', userId).map(savedSearchOut);
+  }
+  function deleteSavedSearch(userId, id) {
+    db.run('DELETE FROM saved_searches WHERE id = ? AND user_id = ?', Number(id), userId);
+    return { ok: true };
+  }
+  /** Al publicar: avisa a quien tenga una búsqueda guardada que coincida (máx. 1 aviso cada 10 min por búsqueda). */
+  function matchSavedSearches(l) {
+    const title = norm(`${l.title} ${l.description || ''}`);
+    const seller = userById(l.seller_id);
+    let sent = 0;
+    for (const r of db.all('SELECT * FROM saved_searches WHERE user_id != ? LIMIT 5000', l.seller_id)) {
+      if (r.category && r.category !== l.category) continue;
+      if (r.max_price && l.price > r.max_price) continue;
+      if (!norm(r.q).split(/\s+/).filter(Boolean).every((w) => title.includes(w))) continue;
+      if (r.last_notified_at && now() - r.last_notified_at < 10 * 60000) continue;
+      if (db.get('SELECT 1 FROM show_bans WHERE seller_id = ? AND user_id = ?', l.seller_id, r.user_id)) continue;
+      db.run('UPDATE saved_searches SET last_notified_at = ? WHERE id = ?', now(), r.id);
+      notify(r.user_id, `🔔 Nuevo para "${r.q}": ${l.title} por ${money(l.price)} (@${seller.username})`, `#/p/${l.id}`);
+      sent++;
+    }
+    return sent;
+  }
+
+  // ───────────────────────── Ofertas ("haz una oferta") ─────────────────────────
+  const OFFER_TTL = 48 * HOUR;
+  const OFFER_MIN_PCT = 0.4;
+  function offerOut(o) {
+    if (!o) return null;
+    const l = db.get('SELECT id, title, image, price, status, quantity FROM listings WHERE id = ?', o.listing_id);
+    const expired = ['pending', 'countered'].includes(o.status) && o.expires_at <= now();
+    return {
+      id: o.id, amount: o.amount, counterAmount: o.counter_amount, message: o.message, status: expired ? 'expired' : o.status,
+      orderId: o.order_id, createdAt: o.created_at, updatedAt: o.updated_at, expiresAt: o.expires_at,
+      listing: l ? { id: l.id, title: l.title, image: l.image, price: l.price, available: l.status === 'available' && l.quantity > 0 } : null,
+      buyer: publicUser(userById(o.buyer_id)), seller: publicUser(userById(o.seller_id)),
+    };
+  }
+  const mustOffer = (id) => db.get('SELECT * FROM offers WHERE id = ?', Number(id)) || fail(404, 'Oferta no encontrada');
+  const liveOffer = (o) => {
+    if (!['pending', 'countered'].includes(o.status) || o.expires_at <= now()) fail(400, 'Esta oferta ya no está activa');
+  };
+
+  function makeOffer(buyerId, listingId, { amount, message } = {}) {
+    const l = db.get('SELECT * FROM listings WHERE id = ?', Number(listingId)) || fail(404, 'Publicación no encontrada');
+    if (l.seller_id === buyerId) fail(400, 'No puedes ofertar en tu propia publicación');
+    if (l.status !== 'available' || !l.allow_buy_now || l.quantity < 1) fail(400, 'Esta publicación no acepta ofertas ahora');
+    assertCanBuy(buyerId);
+    assertNotBanned(l.seller_id, buyerId);
+    const value = cents(amount, 'Oferta', { min: 100 });
+    if (value >= l.price) fail(400, 'Tu oferta es igual o mayor al precio: mejor cómpralo directo');
+    if (value < Math.ceil(l.price * OFFER_MIN_PCT)) fail(400, `La oferta mínima es ${money(Math.ceil(l.price * OFFER_MIN_PCT))} (40% del precio)`);
+    assertBuyerLimit(buyerId, value);
+    if (db.get("SELECT COUNT(*) n FROM offers WHERE buyer_id = ? AND created_at > ?", buyerId, now() - DAY).n >= 20) fail(429, 'Llegaste al máximo de 20 ofertas por día');
+    const msg = str(message, 200, 'Mensaje', { required: false }) || null;
+    // Una oferta activa por artículo: la nueva reemplaza a la anterior.
+    db.run("UPDATE offers SET status = 'withdrawn', updated_at = ? WHERE listing_id = ? AND buyer_id = ? AND status IN ('pending','countered')", now(), l.id, buyerId);
+    const id = db.insert(
+      'INSERT INTO offers (listing_id, buyer_id, seller_id, amount, message, created_at, updated_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      l.id, buyerId, l.seller_id, value, msg, now(), now(), now() + OFFER_TTL,
+    );
+    const buyer = userById(buyerId);
+    notify(l.seller_id, `💬 @${buyer.username} ofrece ${money(value)} por "${l.title}" (precio ${money(l.price)}).`, '#/ofertas?tab=recibidas');
+    return offerOut(mustOffer(id));
+  }
+
+  /** Crea el pedido de una oferta aceptada (aparta el artículo) y lanza el cobro si hay tarjeta guardada. */
+  function acceptInto(o, price) {
+    const orderId = db.tx(() => {
+      const l = db.get('SELECT * FROM listings WHERE id = ?', o.listing_id);
+      if (!l || l.status !== 'available' || l.quantity < 1) fail(409, 'El artículo ya no está disponible');
+      const left = l.quantity - 1;
+      db.run('UPDATE listings SET quantity = ?, status = ? WHERE id = ?', left, left > 0 ? 'available' : 'sold', l.id);
+      const id = createOrder({ buyerId: o.buyer_id, sellerId: o.seller_id, showId: null, listing: l, price, quantity: 1, source: 'offer' });
+      db.run("UPDATE offers SET status = 'accepted', order_id = ?, updated_at = ? WHERE id = ?", id, now(), o.id);
+      // Si se agotó, las demás ofertas por ese artículo se cierran.
+      if (left === 0) db.run("UPDATE offers SET status = 'rejected', updated_at = ? WHERE listing_id = ? AND id != ? AND status IN ('pending','countered')", now(), l.id, o.id);
+      return id;
+    });
+    const buyer = userById(o.buyer_id);
+    if (buyer.card_pm) setImmediate(() => autoCharge(orderId, { reason: 'oferta aceptada' }).catch(() => {}));
+    return orderId;
+  }
+
+  function respondOffer(sellerId, offerId, { action, amount } = {}) {
+    const o = mustOffer(offerId);
+    if (o.seller_id !== sellerId) fail(404, 'Oferta no encontrada');
+    if (o.status !== 'pending' || o.expires_at <= now()) fail(400, 'Esta oferta ya no está pendiente');
+    const l = db.get('SELECT title, price FROM listings WHERE id = ?', o.listing_id);
+    if (action === 'accept') {
+      const orderId = acceptInto(o, o.amount);
+      notify(o.buyer_id, `🎉 @${userById(sellerId).username} aceptó tu oferta de ${money(o.amount)} por "${l.title}". ${userById(o.buyer_id).card_pm ? 'Cobramos a tu tarjeta guardada.' : 'Completa tu pago.'}`, `#/pedido/${orderId}`);
+    } else if (action === 'reject') {
+      db.run("UPDATE offers SET status = 'rejected', updated_at = ? WHERE id = ?", now(), o.id);
+      notify(o.buyer_id, `@${userById(sellerId).username} no aceptó tu oferta por "${l.title}". Puedes ofrecer otra cantidad.`, `#/p/${o.listing_id}`);
+    } else if (action === 'counter') {
+      const value = cents(amount, 'Contraoferta', { min: 100 });
+      if (value <= o.amount || value >= l.price) fail(400, `La contraoferta debe estar entre ${money(o.amount)} y ${money(l.price)}`);
+      db.run("UPDATE offers SET status = 'countered', counter_amount = ?, updated_at = ?, expires_at = ? WHERE id = ?", value, now(), now() + OFFER_TTL, o.id);
+      notify(o.buyer_id, `↩️ @${userById(sellerId).username} te contraofrece ${money(value)} por "${l.title}". Tienes 48 h para aceptarla.`, '#/ofertas?tab=enviadas');
+    } else fail(400, 'Acción inválida');
+    return offerOut(mustOffer(o.id));
+  }
+
+  function buyerOfferAction(buyerId, offerId, { action } = {}) {
+    const o = mustOffer(offerId);
+    if (o.buyer_id !== buyerId) fail(404, 'Oferta no encontrada');
+    liveOffer(o);
+    if (action === 'withdraw') {
+      db.run("UPDATE offers SET status = 'withdrawn', updated_at = ? WHERE id = ?", now(), o.id);
+    } else if (action === 'accept') {
+      if (o.status !== 'countered') fail(400, 'No hay contraoferta que aceptar');
+      assertCanBuy(buyerId);
+      const orderId = acceptInto(o, o.counter_amount);
+      notify(o.seller_id, `🤝 @${userById(buyerId).username} aceptó tu contraoferta de ${money(o.counter_amount)}.`, `#/pedido/${orderId}`);
+    } else fail(400, 'Acción inválida');
+    return offerOut(mustOffer(o.id));
+  }
+
+  function listOffers(userId, { role = 'received' } = {}) {
+    const col = role === 'sent' ? 'buyer_id' : 'seller_id';
+    return db.all(`SELECT * FROM offers WHERE ${col} = ? ORDER BY (status IN ('pending','countered') AND expires_at > ?) DESC, updated_at DESC LIMIT 100`, userId, now()).map(offerOut);
+  }
+
   function search(q) {
     q = String(q || '').trim().slice(0, 60);
     if (!q) return { shows: [], listings: [], users: [] };
@@ -2912,7 +3094,8 @@ function createMarket({
     getOrder, releaseEligible, createTicket, getTicket, listTickets, replyTicket, closeTicket,
     adminUsers, adminResetStrikes, adminTickets, adminHeldOrders, adminResolveOrder, adminSecurity, adminUnlock,
     adminOrders, adminUserDetail, adminLogoutUser, adminFinance, adminExportCsv, adminBroadcast,
-    requestInvoice, markInvoiceIssued, sellerStatement, showLeaderboard,
+    requestInvoice, markInvoiceIssued, sellerStatement, showLeaderboard, badgesOf,
+    makeOffer, respondOffer, buyerOfferAction, listOffers, saveSearch, listSavedSearches, deleteSavedSearch, matchSavedSearches,
     cardSetup, cardConfirm, cardRemove, autoCharge, retryCharge, secondChanceOptions, offerSecondChance, setShowNotes,
     banUser, listBans, report, adminOverview, adminReports, resolveReport, suspendUser, adminAudit,
     listNotifications, readNotifications, conversations, thread, sendMessage, search, stop,
