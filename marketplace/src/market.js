@@ -4,6 +4,7 @@
 const crypto = require('node:crypto');
 const { hashPassword, verifyPassword, newToken } = require('./auth');
 const { commissionFor, minNextBid } = require('./money');
+const { validSubscription } = require('./push');
 const { createSimulatedProvider, normAccount } = require('./payments');
 const { sha256, COMMON_PASSWORDS } = require('./security');
 const totp = require('./totp');
@@ -98,7 +99,9 @@ function createMarket({
   unpaidCancelMs = 72 * HOUR, //      y tras este, se cancela automáticamente con una falta (strike)
   maxStrikes = 3,
   newSellerHoldMs = NEW_SELLER_HOLD_MS,
-  requireCardToBid = null, //            null = solo con Stripe real: para pujar hay que tener tarjeta guardada
+  requireCardToBid = null,
+  ai = null, //                           asistente de soporte (src/ai.js); null = todo lo atiende el equipo
+  push = null, //                         notificaciones push (src/push.js) //            null = solo con Stripe real: para pujar hay que tener tarjeta guardada
   newBuyerLimit = 500000, //              tope (centavos) de compras/pujas sin pagar para cuentas sin compras pagadas
   referralZeroFee = true, //               0 % de comisión con compradores referidos por el vendedor // retención para vendedores con menos de 3 ventas depositadas
 }) {
@@ -279,6 +282,49 @@ function createMarket({
       userId, body, link, now(),
     );
     hub.toUser(userId, { type: 'notification', notification: { id, body, link, isRead: false, createdAt: now() } });
+    if (push) setImmediate(() => sendPush(userId, body, link).catch(() => {}));
+  }
+
+  // ───────────────────────── Notificaciones push ─────────────────────────
+  const pushRate = new Map(); // userId -> marcas de tiempo (máx. 12 por minuto por persona)
+  async function sendPush(userId, body, link) {
+    const subs = db.all('SELECT * FROM push_subscriptions WHERE user_id = ?', userId);
+    if (!subs.length) return 0;
+    const t = now();
+    const recent = (pushRate.get(userId) || []).filter((x) => t - x < 60_000);
+    if (recent.length >= 12) return 0;
+    recent.push(t);
+    pushRate.set(userId, recent);
+    const payload = { title: 'Remate Live', body: String(body).slice(0, 240), link: link || '#/notificaciones' };
+    let sent = 0;
+    for (const s of subs) {
+      const r = await push.send({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload);
+      if (r === 'ok') { sent++; db.run('UPDATE push_subscriptions SET last_ok_at = ? WHERE id = ?', now(), s.id); }
+      if (r === 'gone') db.run('DELETE FROM push_subscriptions WHERE id = ?', s.id);
+    }
+    return sent;
+  }
+  function pushSubscribe(userId, { subscription, userAgent } = {}) {
+    if (!push) fail(503, 'Las notificaciones push no están disponibles');
+    if (!validSubscription(subscription)) fail(400, 'Suscripción inválida');
+    const { endpoint, keys } = subscription;
+    db.run('DELETE FROM push_subscriptions WHERE endpoint = ?', endpoint); // si el aparato cambió de usuario
+    if (db.get('SELECT COUNT(*) n FROM push_subscriptions WHERE user_id = ?', userId).n >= 10) {
+      db.run('DELETE FROM push_subscriptions WHERE id = (SELECT id FROM push_subscriptions WHERE user_id = ? ORDER BY id LIMIT 1)', userId);
+    }
+    db.run('INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, user_agent, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      userId, endpoint, keys.p256dh, keys.auth, String(userAgent || '').slice(0, 160), now());
+    return { ok: true, devices: db.get('SELECT COUNT(*) n FROM push_subscriptions WHERE user_id = ?', userId).n };
+  }
+  function pushUnsubscribe(userId, { endpoint } = {}) {
+    db.run('DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?', userId, String(endpoint || ''));
+    return { ok: true };
+  }
+  async function pushTest(userId) {
+    if (!push) fail(503, 'Las notificaciones push no están disponibles');
+    const n = await sendPush(userId, '🔔 ¡Listo! Así te avisaremos de pujas, pagos y envíos.', '#/notificaciones');
+    if (!n) fail(400, 'No hay ningún celular activo para notificaciones. Actívalas de nuevo.');
+    return { sent: n };
   }
 
   function systemChat(showId, body) {
@@ -296,6 +342,14 @@ function createMarket({
       userId || null, action, String(detail).slice(0, 500), ip, now());
   }
   const admins = () => db.all("SELECT id FROM users WHERE role = 'admin' AND suspended_at IS NULL").map((r) => r.id);
+  // Equipo: support (atiende solicitudes), finance (además resuelve temas de dinero), admin (todo).
+  const STAFF_ROLES = ['support', 'finance', 'admin'];
+  const isStaff = (u) => !!u && STAFF_ROLES.includes(u.role) && !u.suspended_at;
+  const canMoney = (u) => !!u && ['finance', 'admin'].includes(u.role) && !u.suspended_at;
+  const staffIds = (money = false) => db.all(
+    `SELECT id FROM users WHERE role IN (${money ? "'finance','admin'" : "'support','finance','admin'"}) AND suspended_at IS NULL AND deleted_at IS NULL`,
+  ).map((r) => r.id);
+  const notifyStaff = (body, link, { money = false } = {}) => staffIds(money).forEach((id) => notify(id, body, link));
   const notifyAdmins = (body, link = '#/admin') => admins().forEach((id) => notify(id, body, link));
 
   // ───────────────────────── Usuarios y sesiones ─────────────────────────
@@ -656,6 +710,8 @@ function createMarket({
       twoFactor: !!u.totp_enabled,
       card: cardOf(u),
       taxInfo: parseJson(u.tax_info),
+      staff: isStaff(u) ? { role: u.role, canMoney: canMoney(u), myOpen: db.get("SELECT COUNT(*) n FROM tickets WHERE assignee_id = ? AND status != 'closed'", u.id).n } : null,
+      pushDevices: db.get('SELECT COUNT(*) n FROM push_subscriptions WHERE user_id = ?', u.id).n,
       recoveryCodesLeft: u.totp_enabled ? (parseJson(u.recovery_codes) || []).length : 0,
       counts: {
         notifications: db.get('SELECT COUNT(*) n FROM notifications WHERE user_id = ? AND is_read = 0', userId).n,
@@ -2332,7 +2388,7 @@ function createMarket({
   function getOrder(userId, id) {
     const o = mustOrder(id);
     const u = mustUser(userId);
-    if (o.buyer_id !== userId && o.seller_id !== userId && u.role !== 'admin') fail(404, 'Pedido no encontrado');
+    if (o.buyer_id !== userId && o.seller_id !== userId && !isStaff(u)) fail(404, 'Pedido no encontrado');
     const viewerRole = o.buyer_id === userId ? 'buyer' : o.seller_id === userId ? 'seller' : 'admin';
     return { ...orderOut(o), viewerRole, pickupCode: viewerRole === 'buyer' && o.status === 'paid' ? o.pickup_code || null : null };
   }
@@ -2345,14 +2401,18 @@ function createMarket({
     return {
       id: t.id, category: t.category, categoryLabel: TICKET_CATEGORIES[t.category] || t.category, subject: t.subject,
       status: t.status, resolution: t.resolution, createdAt: t.created_at, updatedAt: t.updated_at,
-      priority: urgent ? 'alta' : 'normal',
+      priority: urgent || (t.money && t.status === 'open') ? 'alta' : 'normal',
+      channel: t.channel || 'human', money: !!t.money,
+      assignee: t.assignee_id ? publicUser(userById(t.assignee_id)) : null,
+      escalationReason: t.escalation_reason || null,
+      firstResponseAt: t.first_response_at || null,
       user: publicUser(userById(t.user_id)),
       order: o ? { id: o.id, title: o.title, status: o.status, hold: !!o.hold } : null,
     };
   }
   const mustTicket = (userId, id) => {
     const t = db.get('SELECT * FROM tickets WHERE id = ?', Number(id));
-    if (!t || (t.user_id !== userId && mustUser(userId).role !== 'admin')) fail(404, 'Solicitud no encontrada');
+    if (!t || (t.user_id !== userId && !isStaff(mustUser(userId)))) fail(404, 'Solicitud no encontrada');
     return t;
   };
 
@@ -2390,21 +2450,37 @@ function createMarket({
       return tid;
     });
     if (held) notify(o.seller_id, `🛟 El comprador reportó un problema con el pedido #${o.id}. El depósito queda en pausa mientras soporte lo revisa.`, `#/pedido/${o.id}`);
-    notifyAdmins(`🛟 Nueva solicitud de soporte #${id}: ${subject}`, `#/soporte/${id}`);
+    // Temas de dinero → equipo humano (con informe); lo demás lo contesta primero el asistente IA.
+    const money = category === 'pago' || MONEY_RE.test(`${subject} ${body}`);
+    const channel = ai && !money ? 'ai' : 'human';
+    db.run('UPDATE tickets SET money = ?, channel = ? WHERE id = ?', money ? 1 : 0, channel, id);
+    if (channel === 'ai') {
+      setImmediate(() => aiTurn(id).catch((e) => console.error('Asistente IA', id, e && e.message)));
+    } else {
+      notifyStaff(`${money ? '💰' : '🛟'} Nueva solicitud #${id}${money ? ' (dinero)' : ''}: ${subject}`, `#/soporte/${id}`, { money });
+      if (ai) setImmediate(() => aiReport(id).catch(() => {}));
+    }
     audit(userId, 'ticket_created', `#${id}${held ? ' (pedido retenido)' : ''}`);
     return getTicket(userId, id);
   }
 
   function getTicket(userId, id) {
     const t = mustTicket(userId, id);
+    const staffView = isStaff(mustUser(userId)) && t.user_id !== userId;
     const messages = db.all(
-      `SELECT m.id, m.body, m.is_staff, m.user_id, m.created_at, m.images, u.username FROM ticket_messages m LEFT JOIN users u ON u.id = m.user_id
-       WHERE m.ticket_id = ? ORDER BY m.id`, t.id,
+      `SELECT m.id, m.body, m.is_staff, m.is_ai, m.internal, m.user_id, m.created_at, m.images, u.username FROM ticket_messages m LEFT JOIN users u ON u.id = m.user_id
+       WHERE m.ticket_id = ? ${staffView ? '' : 'AND m.internal = 0'} ORDER BY m.id`, t.id,
     ).map((m) => ({
-      id: m.id, body: m.body, isStaff: !!m.is_staff, mine: m.user_id === userId,
-      author: m.is_staff ? 'Soporte Remate Live' : `@${m.username}`, createdAt: m.created_at, images: parseJson(m.images) || [],
+      id: m.id, body: m.body, isStaff: !!m.is_staff, isAi: !!m.is_ai, internal: !!m.internal, mine: m.user_id === userId,
+      author: m.is_ai ? 'Asistente Remate Live (IA)' : m.is_staff ? (staffView && m.username ? `Soporte · @${m.username}` : 'Soporte Remate Live') : `@${m.username}`,
+      createdAt: m.created_at, images: parseJson(m.images) || [],
     }));
-    return { ...ticketOut(t), messages, canStaff: mustUser(userId).role === 'admin' };
+    const viewer = mustUser(userId);
+    return {
+      ...ticketOut(t), messages, canStaff: staffView, canMoney: canMoney(viewer),
+      aiReport: staffView ? parseJson(t.ai_summary) : null,
+      canAskHuman: !staffView && t.channel === 'ai' && t.status !== 'closed',
+    };
   }
 
   function listTickets(userId) {
@@ -2418,8 +2494,17 @@ function createMarket({
     const staff = t.user_id !== userId; // solo un admin puede responder una solicitud ajena
     db.insert('INSERT INTO ticket_messages (ticket_id, user_id, is_staff, body, created_at, images) VALUES (?, ?, ?, ?, ?, ?)', t.id, userId, staff ? 1 : 0, body, now(), evidence(images));
     db.run('UPDATE tickets SET status = ?, updated_at = ? WHERE id = ?', staff ? 'answered' : 'open', now(), t.id);
-    if (staff) notify(t.user_id, `💬 Soporte respondió tu solicitud #${t.id}: ${t.subject}`, `#/soporte/${t.id}`);
-    else notifyAdmins(`💬 Nueva respuesta en la solicitud #${t.id}`, `#/soporte/${t.id}`);
+    if (staff) {
+      // Una persona tomó el caso: la IA deja de contestar y queda asignado a quien respondió.
+      db.run("UPDATE tickets SET channel = 'human', first_response_at = COALESCE(first_response_at, ?), assignee_id = COALESCE(assignee_id, ?) WHERE id = ?", now(), userId, t.id);
+      notify(t.user_id, `💬 Soporte respondió tu solicitud #${t.id}: ${t.subject}`, `#/soporte/${t.id}`);
+    } else if (t.channel === 'ai' && ai) {
+      setImmediate(() => aiTurn(t.id).catch((e) => console.error('Asistente IA', t.id, e && e.message)));
+    } else if (t.assignee_id) {
+      notify(t.assignee_id, `💬 @${mustUser(userId).username} respondió en la solicitud #${t.id}`, `#/soporte/${t.id}`);
+    } else {
+      notifyStaff(`💬 Nueva respuesta en la solicitud #${t.id}`, `#/soporte/${t.id}`, { money: !!t.money });
+    }
     return getTicket(userId, t.id);
   }
 
@@ -2427,7 +2512,7 @@ function createMarket({
     const t = mustTicket(userId, id);
     if (t.status === 'closed') return getTicket(userId, t.id);
     const note = str(resolution || (t.user_id === userId ? 'Cerrada por el usuario' : 'Resuelta por soporte'), 300, 'Resolución', { required: false });
-    db.run("UPDATE tickets SET status = 'closed', resolution = ?, updated_at = ? WHERE id = ?", note, now(), t.id);
+    db.run("UPDATE tickets SET status = 'closed', resolution = ?, updated_at = ?, resolved_by = ? WHERE id = ?", note, now(), t.user_id === userId ? null : userId, t.id);
     // Si el comprador cierra su propia solicitud, el depósito del pedido se reanuda.
     if (t.order_id && t.user_id === userId) {
       const o = mustOrder(t.order_id);
@@ -2442,6 +2527,236 @@ function createMarket({
     return getTicket(userId, t.id);
   }
 
+
+  // ───────────────────────── Asistente IA y equipo de soporte ─────────────────────────
+  const MONEY_RE = /reembols|devoluci[oó]n|devu[eé]lv|cobr|cargo|me descontaron|pago|pagu[eé]|dinero|tarjeta|dep[oó]sito|retiro|transferencia|clabe|disputa|contracargo|fraude|estafa/i;
+  const MAX_AI_TURNS = 4;
+  const MAX_AI_PER_DAY = 20;
+
+  /** Contexto para la IA: solo datos de quien pregunta (nunca de otros usuarios). */
+  function aiContext(t) {
+    const u = mustUser(t.user_id);
+    const st = (o) => ({ pending_payment: 'por pagar', paid: 'pagado', shipped: 'enviado', delivered: 'entregado', cancelled: 'cancelado' }[o.status] || o.status);
+    const orders = db.all('SELECT * FROM orders WHERE buyer_id = ? OR seller_id = ? ORDER BY (id = ?) DESC, id DESC LIMIT 10', u.id, u.id, t.order_id || 0).map((o) => [
+      `Pedido #${o.id} (${o.buyer_id === u.id ? 'compra' : 'venta'}): "${o.title}", ${money(o.price * o.quantity)} + envío ${money(o.shipping_cost)}, ${st(o)}`,
+      o.paid_at ? `pagado ${new Date(o.paid_at).toLocaleDateString('es-MX')}` : '',
+      o.shipped_at ? `enviado ${new Date(o.shipped_at).toLocaleDateString('es-MX')} por ${o.carrier} guía ${o.tracking}` : '',
+      o.delivered_at ? `entregado ${new Date(o.delivered_at).toLocaleDateString('es-MX')}` : '',
+      o.hold ? 'en revisión de soporte' : '', o.refund_id ? 'reembolsado' : '',
+      o.fulfillment === 'pickup' ? 'entrega en persona' : '',
+    ].filter(Boolean).join(', '));
+    return [
+      `Usuario @${u.username}, cuenta desde ${new Date(u.created_at).toLocaleDateString('es-MX')}, faltas: ${u.strikes}, verificación en dos pasos: ${u.totp_enabled ? 'sí' : 'no'}, tarjeta para pujar: ${u.card_pm ? 'sí' : 'no'}, vende con Stripe: ${u.stripe_transfers_active ? 'activo' : u.stripe_account_id ? 'pendiente' : 'no'}.`,
+      `Solicitud #${t.id}, tema: ${TICKET_CATEGORIES[t.category] || t.category}, asunto: "${t.subject}"${t.order_id ? `, sobre el pedido #${t.order_id}` : ''}.`,
+      orders.length ? `Pedidos recientes:\n- ${orders.join('\n- ')}` : 'Sin pedidos.',
+    ].join('\n');
+  }
+  const aiMessages = (t) => db.all('SELECT * FROM ticket_messages WHERE ticket_id = ? AND internal = 0 ORDER BY id', t.id)
+    .map((m) => ({ fromUser: m.user_id === t.user_id && !m.is_staff, isAi: !!m.is_ai, body: m.body }));
+
+  function escalate(t, reason, { money: isMoney = false, summary = '' } = {}) {
+    const r = db.run(
+      "UPDATE tickets SET channel = 'human', escalated_at = COALESCE(escalated_at, ?), escalation_reason = ?, money = MAX(money, ?), status = 'open', updated_at = ? WHERE id = ? AND channel = 'ai'",
+      now(), String(reason || '').slice(0, 200), isMoney ? 1 : 0, now(), t.id,
+    );
+    if (!r.changes) return;
+    if (summary) db.run('UPDATE tickets SET ai_summary = COALESCE(ai_summary, ?) WHERE id = ?', JSON.stringify({ summary, recommendation: '', facts: [], risks: [], customerAsks: '' }), t.id);
+    audit(t.user_id, 'ticket_escalated', `#${t.id}: ${reason}`);
+    notifyStaff(`${isMoney ? '💰' : '🙋'} La solicitud #${t.id} pasó a una persona: ${reason}`, `#/soporte/${t.id}`, { money: isMoney });
+    if (ai) setImmediate(() => aiReport(t.id).catch(() => {}));
+  }
+
+  /** Un turno del asistente IA: responde o pasa el caso al equipo humano. */
+  async function aiTurn(ticketId) {
+    let t = db.get('SELECT * FROM tickets WHERE id = ?', ticketId);
+    if (!ai || !t || t.channel !== 'ai' || t.status === 'closed') return null;
+    const today = db.get("SELECT COUNT(*) n FROM ticket_messages m JOIN tickets k ON k.id = m.ticket_id WHERE k.user_id = ? AND m.is_ai = 1 AND m.created_at > ?", t.user_id, now() - DAY).n;
+    if (t.ai_turns >= MAX_AI_TURNS || today >= MAX_AI_PER_DAY) { escalate(t, 'El asistente ya respondió varias veces sin resolverlo'); return null; }
+    let out;
+    try {
+      out = await ai.respond({ context: aiContext(t), messages: aiMessages(t) });
+    } catch (e) {
+      console.error('Asistente IA (error de API)', ticketId, e && e.message);
+      escalate(t, 'El asistente no está disponible');
+      return null;
+    }
+    t = db.get('SELECT * FROM tickets WHERE id = ?', ticketId);
+    if (t.channel !== 'ai' || t.status === 'closed') return null; // una persona lo tomó mientras tanto
+    const reply = String(out.reply || '').trim().slice(0, 2000);
+    if (reply) {
+      db.insert('INSERT INTO ticket_messages (ticket_id, user_id, is_staff, is_ai, body, created_at) VALUES (?, NULL, 1, 1, ?, ?)', t.id, reply, now());
+      db.run("UPDATE tickets SET ai_turns = ai_turns + 1, status = 'answered', updated_at = ?, first_response_at = COALESCE(first_response_at, ?) WHERE id = ?", now(), now(), t.id);
+      notify(t.user_id, `🤖 El asistente respondió tu solicitud #${t.id}: ${t.subject}`, `#/soporte/${t.id}`);
+    }
+    if (out.escalate || out.money) escalate(t, out.reason || (out.money ? 'Tema de dinero' : 'Requiere una persona'), { money: !!out.money, summary: out.summary });
+    return out;
+  }
+
+  /** Informe interno (IA) para casos que atiende una persona. Se guarda en el ticket. */
+  async function aiReport(ticketId) {
+    const t = db.get('SELECT * FROM tickets WHERE id = ?', ticketId);
+    if (!ai || !t) return null;
+    const r = await ai.report({ context: `${aiContext(t)}\n\n${reportFacts(t)}`, messages: aiMessages(t) });
+    if (r) db.run('UPDATE tickets SET ai_summary = ? WHERE id = ?', JSON.stringify(r), t.id);
+    return r;
+  }
+
+  /** Datos de pagos para el informe (montos, referencias de Stripe, riesgo, disputas). */
+  function reportFacts(t) {
+    const ps = db.all('SELECT * FROM payments WHERE buyer_id = ? ORDER BY id DESC LIMIT 8', t.user_id);
+    return ps.length ? `Pagos recientes:\n- ${ps.map((p) => `Pago #${p.id}: ${money(p.amount)}, estado ${p.status}${p.payment_intent ? `, ref ${p.payment_intent}` : ''}${p.risk_level ? `, riesgo ${p.risk_level}` : ''}${p.disputed ? ', EN DISPUTA' : ''}, ${new Date(p.created_at).toLocaleDateString('es-MX')}`).join('\n- ')}` : 'Sin pagos.';
+  }
+
+  /** La persona pide hablar con alguien del equipo. */
+  function requestHuman(userId, ticketId) {
+    const t = mustTicket(userId, ticketId);
+    if (t.user_id !== userId) fail(404, 'Solicitud no encontrada');
+    if (t.channel !== 'ai') return getTicket(userId, t.id);
+    db.insert('INSERT INTO ticket_messages (ticket_id, user_id, is_staff, is_ai, body, created_at) VALUES (?, NULL, 1, 1, ?, ?)', t.id, 'Listo, pasé tu caso a una persona del equipo. Te responderá aquí mismo.', now());
+    escalate(t, 'La persona pidió hablar con alguien del equipo', { money: !!t.money || MONEY_RE.test(t.subject) });
+    return getTicket(userId, t.id);
+  }
+
+  function assertStaff(userId) {
+    const u = mustUser(userId);
+    if (!isStaff(u)) fail(403, 'Solo el equipo de soporte');
+    return u;
+  }
+
+  /** Consola del equipo: colas de trabajo. */
+  function staffQueue(staffId, { queue = 'mine' } = {}) {
+    const me = assertStaff(staffId);
+    const W = {
+      mine: ["t.assignee_id = ? AND t.status != 'closed'", [me.id]],
+      unassigned: ["t.assignee_id IS NULL AND t.channel = 'human' AND t.status != 'closed'", []],
+      money: ["t.money = 1 AND t.status != 'closed'", []],
+      ai: ["t.channel = 'ai' AND t.status != 'closed'", []],
+      closed: ["t.status = 'closed'", []],
+      all: ["t.status != 'closed'", []],
+    };
+    const [where, args] = W[queue] || W.mine;
+    const counts = Object.fromEntries(Object.entries(W).map(([k, [w, a]]) => [k, db.get(`SELECT COUNT(*) n FROM tickets t WHERE ${w}`, ...a).n]));
+    const rank = (x) => (x.status === 'open' ? (x.priority === 'alta' ? 0 : 1) : x.status === 'answered' ? 2 : 3);
+    const list = db.all(`SELECT * FROM tickets t WHERE ${where} ORDER BY t.updated_at DESC LIMIT 200`, ...args).map(ticketOut)
+      .sort((a, b) => rank(a) - rank(b) || (a.status === 'open' ? a.updatedAt - b.updatedAt : b.updatedAt - a.updatedAt));
+    return { me: { id: me.id, role: me.role, canMoney: canMoney(me) }, counts, tickets: list };
+  }
+
+  function assignTicket(staffId, ticketId, { to } = {}) {
+    const me = assertStaff(staffId);
+    const t = mustTicket(staffId, ticketId);
+    let target = null;
+    if (to === 'me') target = me.id;
+    else if (to) { const u = mustUser(Number(to)); if (!isStaff(u)) fail(400, 'Esa persona no es del equipo'); target = u.id; }
+    db.run("UPDATE tickets SET assignee_id = ?, channel = CASE WHEN ? IS NOT NULL THEN 'human' ELSE channel END, updated_at = ? WHERE id = ?", target, target, now(), t.id);
+    audit(staffId, 'ticket_assigned', `#${t.id} → ${target ? `#${target}` : 'sin asignar'}`);
+    if (target && target !== me.id) notify(target, `📌 @${me.username} te asignó la solicitud #${t.id}: ${t.subject}`, `#/soporte/${t.id}`);
+    return getTicket(staffId, t.id);
+  }
+
+  function addInternalNote(staffId, ticketId, { body } = {}) {
+    assertStaff(staffId);
+    const t = mustTicket(staffId, ticketId);
+    const text = str(body, 2000, 'Nota', { min: 2 });
+    db.insert('INSERT INTO ticket_messages (ticket_id, user_id, is_staff, internal, body, created_at) VALUES (?, ?, 1, 1, ?, ?)', t.id, staffId, text, now());
+    return getTicket(staffId, t.id);
+  }
+
+  /** Informe completo del caso para el equipo (datos reales + resumen de la IA si existe). */
+  function ticketReport(staffId, ticketId) {
+    const me = assertStaff(staffId);
+    const t = mustTicket(staffId, ticketId);
+    const u = mustUser(t.user_id);
+    const n = (sql, ...p) => db.get(sql, ...p).n || 0;
+    const orders = db.all('SELECT * FROM orders WHERE buyer_id = ? OR seller_id = ? ORDER BY (id = ?) DESC, id DESC LIMIT 12', u.id, u.id, t.order_id || 0).map((o) => {
+      const p = o.payment_id ? db.get('SELECT * FROM payments WHERE id = ?', o.payment_id) : null;
+      return {
+        ...orderOut(o), role: o.buyer_id === u.id ? 'compra' : 'venta',
+        payment: p ? { id: p.id, amount: p.amount, status: p.status, provider: p.provider, intent: p.payment_intent, charge: p.charge_id, risk: p.risk_level, disputed: !!p.disputed } : null,
+        transferId: o.transfer_id, refundId: o.refund_id,
+      };
+    });
+    const flags = [];
+    if (now() - u.created_at < 7 * DAY) flags.push('Cuenta creada hace menos de 7 días');
+    if (u.strikes) flags.push(`${u.strikes} falta(s) por no pagar`);
+    if (u.suspended_at) flags.push('Cuenta suspendida');
+    if (!u.totp_enabled) flags.push('Sin verificación en dos pasos');
+    const risky = n("SELECT COUNT(*) n FROM payments WHERE buyer_id = ? AND risk_level IN ('elevated','highest')", u.id);
+    if (risky) flags.push(`${risky} pago(s) con riesgo de fraude según Stripe`);
+    const disputes = n('SELECT COUNT(*) n FROM payments WHERE buyer_id = ? AND disputed = 1', u.id);
+    if (disputes) flags.push(`${disputes} disputa(s) con el banco`);
+    if (db.get("SELECT 1 FROM audit_log WHERE user_id = ? AND action = 'payout_bank_changed' AND created_at > ?", u.id, now() - 14 * DAY)) flags.push('Cambió su cuenta de depósito en los últimos 14 días');
+    if (db.get("SELECT 1 FROM audit_log WHERE user_id = ? AND action = 'shill_suspect'", u.id)) flags.push('Marcado por posible puja del propio vendedor');
+    const prev = db.all('SELECT * FROM tickets WHERE user_id = ? AND id != ? ORDER BY id DESC LIMIT 5', u.id, t.id).map(ticketOut);
+    audit(staffId, 'ticket_report', `#${t.id}`);
+    return {
+      generatedAt: now(), generatedBy: me.username, ticket: ticketOut(t), aiReport: parseJson(t.ai_summary),
+      user: {
+        ...publicUser(u), createdAt: u.created_at, role: u.role, strikes: u.strikes, suspended: !!u.suspended_at, twoFactor: !!u.totp_enabled,
+        card: cardOf(u), stripe: stripeStatus(u), bank: u.stripe_bank_label, badges: badgesOf(u.id),
+        purchases: n("SELECT COUNT(*) n FROM orders WHERE buyer_id = ? AND paid_at IS NOT NULL", u.id),
+        sales: n("SELECT COUNT(*) n FROM orders WHERE seller_id = ? AND paid_at IS NOT NULL", u.id),
+        previousTickets: n('SELECT COUNT(*) n FROM tickets WHERE user_id = ?', u.id) - 1,
+      },
+      flags, orders, previousTickets: prev,
+      activity: db.all('SELECT action, detail, ip, created_at FROM audit_log WHERE user_id = ? ORDER BY id DESC LIMIT 20', u.id)
+        .map((a) => ({ action: a.action, detail: a.detail, ip: a.ip, createdAt: a.created_at })),
+      canMoney: canMoney(me),
+    };
+  }
+
+  async function regenerateReport(staffId, ticketId) {
+    assertStaff(staffId);
+    const t = mustTicket(staffId, ticketId);
+    if (!ai) fail(503, 'El asistente IA no está configurado (falta ANTHROPIC_API_KEY)');
+    const r = await aiReport(t.id);
+    if (!r) fail(502, 'El asistente no pudo generar el resumen; intenta de nuevo');
+    return ticketReport(staffId, t.id);
+  }
+
+  /** Administración: equipo, roles y desempeño. */
+  function adminTeam(adminId) {
+    assertAdmin(adminId);
+    const since = now() - 30 * DAY;
+    const team = db.all("SELECT * FROM users WHERE role IN ('support','finance','admin') AND deleted_at IS NULL ORDER BY role, username").map((u) => {
+      const r = db.get(
+        `SELECT COUNT(*) n, AVG(first_response_at - created_at) frt FROM tickets WHERE resolved_by = ? AND updated_at > ?`, u.id, since,
+      );
+      return {
+        ...publicUser(u), role: u.role, twoFactor: !!u.totp_enabled, suspended: !!u.suspended_at,
+        open: db.get("SELECT COUNT(*) n FROM tickets WHERE assignee_id = ? AND status != 'closed'", u.id).n,
+        resolved30d: r.n, avgFirstResponseMin: r.frt ? Math.round(r.frt / 60000) : null,
+      };
+    });
+    const total = db.get('SELECT COUNT(*) n FROM tickets WHERE created_at > ?', since).n;
+    const aiOnly = db.get("SELECT COUNT(*) n FROM tickets WHERE created_at > ? AND status = 'closed' AND channel = 'ai'", since).n;
+    const frt = db.get('SELECT AVG(first_response_at - created_at) v FROM tickets WHERE created_at > ? AND first_response_at IS NOT NULL', since).v;
+    return {
+      team, aiEnabled: !!ai, aiModel: ai ? ai.model : null,
+      stats: {
+        tickets30d: total, resolvedByAi: aiOnly, aiPct: total ? Math.round((aiOnly / total) * 100) : 0,
+        avgFirstResponseMin: frt ? Math.round(frt / 60000) : null,
+        open: db.get("SELECT COUNT(*) n FROM tickets WHERE status != 'closed'").n,
+        money: db.get("SELECT COUNT(*) n FROM tickets WHERE money = 1 AND status != 'closed'").n,
+        unassigned: db.get("SELECT COUNT(*) n FROM tickets WHERE assignee_id IS NULL AND channel = 'human' AND status != 'closed'").n,
+      },
+    };
+  }
+
+  /** Asigna un rol del equipo. "admin" solo se da desde el servidor (npm run admin). */
+  function adminSetRole(adminId, userId, { role } = {}) {
+    const admin = assertAdmin(adminId);
+    if (!['user', 'support', 'finance'].includes(role)) fail(400, 'Rol inválido (usuario, soporte o finanzas)');
+    const u = mustUser(Number(userId));
+    if (u.role === 'admin') fail(400, 'Un administrador solo se cambia desde el servidor');
+    if (u.id === admin.id) fail(400, 'No puedes cambiar tu propio rol');
+    db.run('UPDATE users SET role = ? WHERE id = ?', role, u.id);
+    if (role === 'user') db.run("UPDATE tickets SET assignee_id = NULL WHERE assignee_id = ? AND status != 'closed'", u.id);
+    audit(adminId, 'role_changed', `@${u.username}: ${u.role} → ${role}`);
+    const label = { user: 'usuario', support: 'soporte', finance: 'finanzas' }[role];
+    notify(u.id, role === 'user' ? 'Tu acceso al equipo de soporte se retiró.' : `🎧 Ahora eres parte del equipo de Remate Live (${label}). Entra a Cuenta → Centro de soporte. Activa la verificación en dos pasos.`, role === 'user' ? '#/' : '#/equipo');
+    return { ok: true, role };
+  }
 
   async function connectDashboard(sellerId, { code } = {}) {
     requireSecondFactor(sellerId, code);
@@ -2602,13 +2917,13 @@ function createMarket({
   }
 
   function adminHeldOrders(adminId) {
-    assertAdmin(adminId);
+    if (!canMoney(mustUser(adminId))) fail(403, 'Solo finanzas o administración');
     return db.all('SELECT * FROM orders WHERE hold = 1 ORDER BY id DESC LIMIT 100').map(orderOut);
   }
 
   /** Resuelve un pedido en revisión: liberar el depósito al vendedor o reembolsar al comprador. */
   async function adminResolveOrder(adminId, orderId, { action, note } = {}) {
-    assertAdmin(adminId);
+    if (!canMoney(mustUser(adminId))) fail(403, 'Solo finanzas o administración pueden mover dinero');
     const o = mustOrder(orderId);
     const text = str(note, 300, 'Nota', { required: false });
     if (action === 'release') {
@@ -3068,6 +3383,8 @@ function createMarket({
       newBuyerLimit,
       cardToBid,
       taxRegimes: TAX_REGIMES,
+      pushKey: push ? push.publicKey : null,
+      aiSupport: !!ai,
       cfdiUses: CFDI_USES,
     };
   }
@@ -3094,6 +3411,8 @@ function createMarket({
     getOrder, releaseEligible, createTicket, getTicket, listTickets, replyTicket, closeTicket,
     adminUsers, adminResetStrikes, adminTickets, adminHeldOrders, adminResolveOrder, adminSecurity, adminUnlock,
     adminOrders, adminUserDetail, adminLogoutUser, adminFinance, adminExportCsv, adminBroadcast,
+    pushSubscribe, pushUnsubscribe, pushTest, sendPush, aiTurn, aiReport, requestHuman, staffQueue, assignTicket,
+    addInternalNote, ticketReport, regenerateReport, adminTeam, adminSetRole,
     requestInvoice, markInvoiceIssued, sellerStatement, showLeaderboard, badgesOf,
     makeOffer, respondOffer, buyerOfferAction, listOffers, saveSearch, listSavedSearches, deleteSavedSearch, matchSavedSearches,
     cardSetup, cardConfirm, cardRemove, autoCharge, retryCharge, secondChanceOptions, offerSecondChance, setShowNotes,

@@ -25,3 +25,28 @@ self.addEventListener('fetch', (e) => {
     return res;
   }).catch(() => caches.match(req).then((hit) => hit || (req.mode === 'navigate' ? caches.match('/') : undefined))));
 });
+
+// ── Notificaciones push: llegan aunque la app esté cerrada ──
+self.addEventListener('push', (event) => {
+  let data = {};
+  try { data = event.data ? event.data.json() : {}; } catch { data = { body: event.data && event.data.text() }; }
+  const title = data.title || 'Remate Live';
+  event.waitUntil(self.registration.showNotification(title, {
+    body: data.body || '',
+    icon: '/icon.svg',
+    badge: '/icon.svg',
+    data: { link: typeof data.link === 'string' && data.link.startsWith('#/') ? data.link : '#/notificaciones' },
+    tag: data.tag || undefined,
+  }));
+});
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const url = `${self.location.origin}/${(event.notification.data && event.notification.data.link) || '#/notificaciones'}`;
+  event.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const w of wins) {
+      if (new URL(w.url).origin === self.location.origin) { await w.focus(); w.navigate(url).catch(() => {}); return; }
+    }
+    await self.clients.openWindow(url);
+  })());
+});

@@ -129,6 +129,18 @@ Los administradores se nombran desde el servidor (nunca desde la app): `npm run 
 - **Mis ventas** agrupadas por paquete (mismo comprador + mismo show) con dirección, marcar enviado con guía, entregas en persona y reembolsos (el inventario se repone).
 - **Ganancias con Stripe Connect**: alta guiada en Stripe, ventas brutas, comisión, saldo por liberar, depósitos automáticos al entregar y acceso al panel de Stripe.
 
+## Soporte con equipo y asistente IA
+
+- **Roles del equipo** (Administración → Equipo): **Soporte** atiende solicitudes y deja notas internas; **Finanzas** además reembolsa y libera pagos retenidos; **Administrador** se asigna solo desde el servidor (`npm run admin -- <usuario>`).
+- **Centro de soporte** (`#/equipo`): colas *Mis casos*, *Sin asignar*, *💰 Dinero*, *🤖 Con la IA*, abiertos y cerrados; tomar/liberar casos; notas internas que el usuario no ve; respuestas rápidas.
+- **Asistente IA (Claude)**: con `ANTHROPIC_API_KEY` en `.env` (script `scripts\set-ai-key.ps1`), las dudas generales las responde el modelo `claude-opus-5-5` al momento con las políticas de Remate Live y **solo los datos de quien pregunta**. No tiene herramientas: no puede reembolsar ni prometer dinero. Pasa el caso a una persona si el tema es de dinero, si la persona lo pide, si no está seguro, si la API falla o tras 4 respuestas. Los temas de dinero van directo al equipo (notificando a finanzas). Si el modelo rechaza una consulta, el caso también pasa a una persona (por eso no se usa un modelo de respaldo).
+- **Informe completo del caso** (botón 📋 Informe): resumen de la IA con hechos, riesgos y sugerencia (no se ejecuta sola), datos de la cuenta, pedidos con referencias de pago de Stripe, riesgo y disputas, solicitudes previas y actividad reciente. Imprimible / PDF.
+- **Métricas**: % resuelto por la IA, primera respuesta promedio, casos por persona.
+
+## Notificaciones push
+
+Cada notificación de la app también llega al celular aunque la app esté cerrada (Web Push con claves VAPID que se generan solas en `DATA_DIR/vapid.json`). Se activan en **Cuenta → Notificaciones en este celular**. En iPhone hay que instalar la app primero (Compartir → Agregar a pantalla de inicio). Solo se aceptan servicios de push conocidos (Google, Mozilla, Apple, Microsoft) para que nadie use el servidor para llamar a direcciones internas.
+
 ## Arquitectura
 
 ```

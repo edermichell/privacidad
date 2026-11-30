@@ -8,6 +8,7 @@ const { createMarket, AppError } = require('./src/market');
 const { createHub } = require('./src/realtime');
 const { parseCookies } = require('./src/auth');
 const { createStripeProvider, createSimulatedProvider, createDisabledProvider } = require('./src/payments');
+const { createPush } = require('./src/push');
 const { rateLimiter, securityHeaders, clientIp, isSameOrigin, sniffImage } = require('./src/security');
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -74,6 +75,8 @@ function createApp({
   backups = true,
   newSellerHoldMs = null,
   requireCardToBid = null,
+  ai = null,
+  push = undefined, // por defecto: push con claves VAPID en DATA_DIR; null lo desactiva
 } = {}) {
   const uploadsDir = path.join(dataDir, 'uploads');
   fs.mkdirSync(uploadsDir, { recursive: true });
@@ -89,7 +92,14 @@ function createApp({
     resolveUser: (req) => market.userByToken(parseCookies(req.headers.cookie)[SESSION_COOKIE]),
     showSeller: (id) => market.showSeller(id),
   });
-  market = createMarket({ db, hub, commissionRate, payments: provider, requireSellerPayouts, requireCardToBid, ...(newSellerHoldMs != null ? { newSellerHoldMs } : {}) });
+  let pushProvider = push;
+  if (pushProvider === undefined) {
+    try { pushProvider = createPush({ dataDir, subject: publicUrl || undefined }); } catch (e) { console.error('Push no disponible:', e.message); pushProvider = null; }
+  }
+  market = createMarket({
+    db, hub, commissionRate, payments: provider, requireSellerPayouts, requireCardToBid, ai, push: pushProvider,
+    ...(newSellerHoldMs != null ? { newSellerHoldMs } : {}),
+  });
   market.resumeAuctions();
   // Respaldo diario de la base de datos (se conservan 14 días) en DATA_DIR/backups.
   const backupDir = path.join(dataDir, 'backups');
@@ -169,6 +179,9 @@ function createApp({
   route('POST', '/api/me/card/setup', ({ user }) => market.cardSetup(user.id), { rate: 'sensitive' });
   route('POST', '/api/me/card/confirm', ({ user, body }) => market.cardConfirm(user.id, body), { rate: 'sensitive' });
   route('DELETE', '/api/me/card', ({ user }) => market.cardRemove(user.id), { rate: 'sensitive' });
+  route('POST', '/api/push/subscribe', ({ user, body, req }) => market.pushSubscribe(user.id, { subscription: body.subscription, userAgent: req.headers['user-agent'] }));
+  route('POST', '/api/push/unsubscribe', ({ user, body }) => market.pushUnsubscribe(user.id, body));
+  route('POST', '/api/push/test', ({ user }) => market.pushTest(user.id), { rate: 'dm' });
   route('POST', '/api/uploads', ({ body }) => ({ url: saveImage(body && body.dataUrl) }), { rate: 'upload' });
 
   route('GET', '/api/search', ({ query }) => market.search(query.get('q')), pub);
@@ -240,6 +253,12 @@ function createApp({
   route('POST', '/api/support/tickets', ({ user, body }) => market.createTicket(user.id, body), { rate: 'dm' });
   route('GET', '/api/support/tickets/:id', ({ user, params }) => market.getTicket(user.id, params.id));
   route('POST', '/api/support/tickets/:id/reply', ({ user, params, body }) => market.replyTicket(user.id, params.id, body), { rate: 'dm' });
+  route('POST', '/api/support/tickets/:id/human', ({ user, params }) => market.requestHuman(user.id, params.id), { rate: 'dm' });
+  route('GET', '/api/staff/queue', ({ user, query }) => market.staffQueue(user.id, { queue: query.get('queue') || 'mine' }));
+  route('POST', '/api/staff/tickets/:id/assign', ({ user, params, body }) => market.assignTicket(user.id, params.id, body));
+  route('POST', '/api/staff/tickets/:id/note', ({ user, params, body }) => market.addInternalNote(user.id, params.id, body), { rate: 'dm' });
+  route('GET', '/api/staff/tickets/:id/report', ({ user, params }) => market.ticketReport(user.id, params.id));
+  route('POST', '/api/staff/tickets/:id/report', ({ user, params }) => market.regenerateReport(user.id, params.id), { rate: 'sensitive' });
   route('POST', '/api/support/tickets/:id/close', ({ user, params, body }) => market.closeTicket(user.id, params.id, body));
   route('POST', '/api/orders/checkout', ({ user, body }) => market.checkout(user.id, body), { rate: 'pay' });
   route('POST', '/api/orders/pay', ({ user, body }) => market.checkout(user.id, body), { rate: 'pay' });
@@ -283,6 +302,8 @@ function createApp({
   route('GET', '/api/admin/tickets', ({ user, query }) => market.adminTickets(user.id, query.get('status') || undefined));
   route('GET', '/api/admin/held', ({ user }) => market.adminHeldOrders(user.id));
   route('GET', '/api/admin/security', ({ user }) => market.adminSecurity(user.id));
+  route('GET', '/api/admin/team', ({ user }) => market.adminTeam(user.id));
+  route('POST', '/api/admin/users/:id/role', ({ user, params, body }) => market.adminSetRole(user.id, params.id, body), { rate: 'sensitive' });
   route('GET', '/api/admin/version', ({ user }) => { market.adminOverview(user.id); return { version: VERSION, startedAt: STARTED_AT }; });
   route('GET', '/api/admin/orders', ({ user, query }) => market.adminOrders(user.id, { q: query.get('q'), filter: query.get('filter') }));
   route('GET', '/api/admin/users/:id', ({ user, params }) => market.adminUserDetail(user.id, params.id));
@@ -513,6 +534,10 @@ function configFromEnv(env = process.env) {
     requireSellerPayouts: env.REQUIRE_SELLER_PAYOUTS ? env.REQUIRE_SELLER_PAYOUTS === '1' : payments.name === 'stripe',
     // Tarjeta guardada obligatoria para pujar (por defecto: sí con Stripe real).
     requireCardToBid: env.REQUIRE_CARD_TO_BID ? env.REQUIRE_CARD_TO_BID === '1' : null,
+    // Asistente de soporte con Claude: se activa al poner ANTHROPIC_API_KEY en .env.
+    ai: env.ANTHROPIC_API_KEY && env.AI_SUPPORT !== '0'
+      ? require('./src/ai').createAiSupport({ apiKey: env.ANTHROPIC_API_KEY, model: env.AI_SUPPORT_MODEL || undefined })
+      : null,
     payments,
   };
 }

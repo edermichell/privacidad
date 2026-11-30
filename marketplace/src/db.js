@@ -409,6 +409,32 @@ const MIGRATIONS = [
   CREATE INDEX saved_searches_user ON saved_searches(user_id);
   ALTER TABLE users ADD COLUMN free_ship_min INTEGER;   -- envío gratis desde este subtotal (centavos)
   `,
+  `
+  -- Centro de soporte con equipo (roles), asistente IA y notificaciones push
+  ALTER TABLE tickets ADD COLUMN channel TEXT NOT NULL DEFAULT 'human';  -- ai | human
+  ALTER TABLE tickets ADD COLUMN money INTEGER NOT NULL DEFAULT 0;       -- involucra dinero: lo atiende una persona
+  ALTER TABLE tickets ADD COLUMN assignee_id INTEGER REFERENCES users(id);
+  ALTER TABLE tickets ADD COLUMN ai_summary TEXT;                        -- informe interno (JSON)
+  ALTER TABLE tickets ADD COLUMN ai_turns INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE tickets ADD COLUMN escalated_at INTEGER;
+  ALTER TABLE tickets ADD COLUMN escalation_reason TEXT;
+  ALTER TABLE tickets ADD COLUMN first_response_at INTEGER;
+  ALTER TABLE tickets ADD COLUMN resolved_by INTEGER REFERENCES users(id);
+  ALTER TABLE ticket_messages ADD COLUMN is_ai INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE ticket_messages ADD COLUMN internal INTEGER NOT NULL DEFAULT 0;  -- nota interna: el usuario no la ve
+  CREATE INDEX IF NOT EXISTS tickets_assignee ON tickets(assignee_id, status);
+  CREATE TABLE push_subscriptions (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    endpoint TEXT NOT NULL UNIQUE,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    user_agent TEXT,
+    created_at INTEGER NOT NULL,
+    last_ok_at INTEGER
+  );
+  CREATE INDEX push_user ON push_subscriptions(user_id);
+  `,
 ];
 
 function migrate(raw) {

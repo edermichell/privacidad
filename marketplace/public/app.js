@@ -1712,6 +1712,47 @@
   const TICKET_CATS = { pedido: 'Problema con un pedido', pago: 'Pagos y reembolsos', cuenta: 'Mi cuenta', vendedor: 'Vender en Remate Live', otro: 'Otro' };
   const TICKET_STATUS = { open: ['Abierta', 'warn'], answered: ['Respondida', 'acc'], closed: ['Cerrada', ''] };
 
+  async function reportSheet(ticketId) {
+    const r = await api('GET', `/api/staff/tickets/${ticketId}/report`);
+    const u = r.user;
+    const ai = r.aiReport;
+    const html = `<div class="report">
+      <div class="report-h"><div><b>Informe del caso #${r.ticket.id}</b><div class="small muted">${esc(r.ticket.subject)} · ${esc(r.ticket.categoryLabel)}${r.ticket.money ? ' · 💰 dinero' : ''}</div></div><span class="small muted">${esc(new Date(r.generatedAt).toLocaleString('es-MX'))}</span></div>
+      ${r.flags.length ? `<div class="report-flags">${r.flags.map((f) => `<span class="pill bad">⚠️ ${esc(f)}</span>`).join('')}</div>` : '<div class="small" style="color:var(--ok)">✅ Sin señales de riesgo</div>'}
+      ${ai ? `<h4>🤖 Resumen de la IA</h4><p>${esc(ai.summary)}</p>${ai.customerAsks ? `<p class="small"><b>Pide:</b> ${esc(ai.customerAsks)}</p>` : ''}${ai.facts && ai.facts.length ? `<ul class="small">${ai.facts.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}${ai.risks && ai.risks.length ? `<p class="small"><b>Riesgos:</b> ${ai.risks.map(esc).join(' · ')}</p>` : ''}${ai.recommendation ? `<p class="small"><b>Sugerencia:</b> ${esc(ai.recommendation)}</p>` : ''}<p class="small muted">La IA solo sugiere: las acciones las decide una persona.</p>` : ''}
+      <h4>👤 Usuario</h4>
+      <table class="kv"><tr><td>Cuenta</td><td>@${esc(u.username)} · ${esc(u.displayName)} · desde ${esc(new Date(u.createdAt).toLocaleDateString('es-MX'))}</td></tr>
+        <tr><td>Historial</td><td>${u.purchases} compras · ${u.sales} ventas · ${u.strikes} faltas · ${u.previousTickets} solicitudes previas</td></tr>
+        <tr><td>Seguridad</td><td>${u.twoFactor ? '2FA activa' : 'sin 2FA'} · ${u.card ? `tarjeta ${esc(u.card.brand)} •••• ${esc(u.card.last4)}` : 'sin tarjeta'} · Stripe ${u.stripe.transfersActive ? 'activo' : u.stripe.connected ? 'pendiente' : 'no conectado'}${u.bank ? ` · ${esc(u.bank)}` : ''}${u.suspended ? ' · SUSPENDIDA' : ''}</td></tr></table>
+      <h4>📦 Pedidos y pagos</h4>
+      ${r.orders.length ? `<table class="kv orders-t"><tr><th>Pedido</th><th>Estado</th><th>Total</th><th>Pago</th></tr>${r.orders.map((o) => `<tr><td><a href="#/pedido/${o.id}">#${o.id}</a> ${esc(o.title)} <span class="muted">(${o.role})</span></td><td>${esc(STATUS[o.status][0])}${o.hold ? ' · retenido' : ''}${o.refundId ? ' · reembolsado' : ''}${o.transferred ? ' · depositado' : ''}</td><td>${money(o.total)}</td><td class="mono small">${o.payment ? `#${o.payment.id} ${esc(o.payment.status)}${o.payment.intent ? `<br>${esc(o.payment.intent)}` : ''}${o.payment.risk ? `<br>riesgo ${esc(o.payment.risk)}` : ''}${o.payment.disputed ? '<br>EN DISPUTA' : ''}` : '—'}</td></tr>`).join('')}</table>` : '<p class="small muted">Sin pedidos.</p>'}
+      <h4>🕒 Actividad reciente</h4>
+      <div class="small">${r.activity.map((a) => `<div>${esc(new Date(a.createdAt).toLocaleString('es-MX'))} · <b>${esc(a.action)}</b> ${esc(a.detail || '')}${a.ip ? ` · ${esc(a.ip)}` : ''}</div>`).join('') || 'Sin actividad'}</div>
+    </div>`;
+    const s = sheet(`${html}<div class="btns" style="margin-top:12px;flex-wrap:wrap">${state.config.aiSupport ? '<button class="btn ghost" id="regen">🤖 Actualizar resumen IA</button>' : ''}<button class="btn primary" id="prt">🖨️ Imprimir / PDF</button></div>`);
+    $('#prt', s.el).onclick = () => printDoc(`<div class="slip doc">${html}</div>`);
+    const rg = $('#regen', s.el);
+    if (rg) rg.onclick = async () => { rg.disabled = true; rg.textContent = 'Analizando…'; try { await api('POST', `/api/staff/tickets/${ticketId}/report`); s.close(); reportSheet(ticketId); } catch (e) { fail(e); rg.disabled = false; } };
+  }
+
+  let staffQueueTab = 'mine';
+  async function pageStaff({ query } = {}) {
+    if (!requireLogin()) return;
+    if (query && query.get('q')) staffQueueTab = query.get('q');
+    const r = await api('GET', `/api/staff/queue?queue=${staffQueueTab}`);
+    const Q = [['mine', '📌 Mis casos'], ['unassigned', '🙋 Sin asignar'], ['money', '💰 Dinero'], ['ai', '🤖 Con la IA'], ['all', 'Abiertos'], ['closed', 'Cerrados']];
+    const role = { support: 'Soporte', finance: 'Finanzas', admin: 'Administración' }[r.me.role];
+    view.innerHTML = `${pageHead('Centro de soporte')}
+      <div class="section" style="padding-bottom:0"><div class="staff-hero"><div class="grow"><b>Hola, @${esc(state.me.username)}</b><div class="small muted">${role}${r.me.canMoney ? ' · puedes resolver temas de dinero' : ' · los temas de dinero los resuelve finanzas'}</div></div>
+        <div class="staff-kpi"><b>${r.counts.unassigned}</b><span>sin asignar</span></div><div class="staff-kpi ${r.counts.money ? 'hot' : ''}"><b>${r.counts.money}</b><span>de dinero</span></div></div></div>
+      <div class="chips">${Q.map(([k, l]) => `<button class="chip ${k === staffQueueTab ? 'on' : ''}" data-q="${k}">${l} · ${r.counts[k]}</button>`).join('')}</div>
+      <div class="section">${r.tickets.length ? `<div class="list">${r.tickets.map((t) => `<a class="item ${t.priority === 'alta' ? 'urgent' : ''}" href="#/soporte/${t.id}"><span class="sec-ic">${t.money ? '💰' : t.channel === 'ai' ? '🤖' : '🙋'}</span><div class="grow" style="min-width:0"><div class="t ellipsis">${t.priority === 'alta' ? '<span class="pill bad">Urgente</span> ' : ''}${esc(t.subject)}</div>
+          <div class="small muted">#${t.id} · @${esc(t.user.username)} · ${esc(t.categoryLabel)}${t.assignee ? ` · 📌 @${esc(t.assignee.username)}` : ''} · ${t.status === 'open' ? `esperando ${ago(t.updatedAt).replace(/^hace /, '')}` : ago(t.updatedAt)}</div></div>
+          <span class="pill ${TICKET_STATUS[t.status][1]}">${TICKET_STATUS[t.status][0]}</span></a>`).join('')}</div>` : empty(staffQueueTab === 'mine' ? 'No tienes casos asignados. Toma uno de "Sin asignar".' : 'Nada por aquí 🎉', I.help)}</div>`;
+    bindBack();
+    $$('[data-q]').forEach((b) => { b.onclick = () => { staffQueueTab = b.dataset.q; pageStaff(); }; });
+  }
+
   function ticketSheet({ orderId, category = 'otro', subject = '' } = {}) {
     if (!requireLogin()) return;
     const s = sheet(`<h3>Contactar a soporte</h3><form class="stack" id="tkf">
@@ -1749,7 +1790,7 @@
     const tickets = state.me ? await api('GET', '/api/support/tickets') : [];
     view.innerHTML = `${pageHead('Ayuda y soporte')}
       <div class="section">
-        <div class="help-hero">${I.help}<div><b>¿En qué te ayudamos?</b><div class="small muted">Respuestas rápidas abajo, o escríbenos y te contestamos aquí mismo.</div></div></div>
+        <div class="help-hero">${I.help}<div><b>¿En qué te ayudamos?</b><div class="small muted">${state.config.aiSupport ? '🤖 Nuestro asistente te responde al momento. Los temas de dinero (reembolsos, cobros, depósitos) los atiende siempre una persona del equipo.' : 'Respuestas rápidas abajo, o escríbenos y te contestamos aquí mismo.'}</div></div></div>
         <button class="btn primary block" id="newt">${I.chat}Contactar a soporte</button>
         ${tickets.length ? `<h2>Mis solicitudes</h2><div class="list">${tickets.map((t) => `<a class="item" href="#/soporte/${t.id}"><div class="grow"><div class="t ellipsis">${esc(t.subject)}</div><div class="small muted">#${t.id} · ${esc(t.categoryLabel)} · ${ago(t.updatedAt)}</div></div><span class="pill ${TICKET_STATUS[t.status][1]}">${TICKET_STATUS[t.status][0]}</span></a>`).join('')}</div>` : ''}
         <h2>Preguntas frecuentes</h2>
@@ -1768,11 +1809,20 @@
       <div class="section">
         <div class="row"><b class="grow">${esc(t.subject)}</b><span class="pill ${sk}">${sl}</span></div>
         <div class="small muted">${esc(t.categoryLabel)} · ${t.canStaff ? `@${esc(t.user.username)} · ` : ''}abierta ${ago(t.createdAt)}${t.order ? ` · <a href="#/pedido/${t.order.id}">Pedido #${t.order.id}</a>` : ''}</div>
-        ${t.canStaff && t.order && t.order.hold ? `<div class="notice warn" style="margin-top:12px">Pedido #${t.order.id} retenido. <div class="btns" style="margin-top:8px"><button class="btn ghost sm" data-resolve="release">Liberar al vendedor</button><button class="btn live sm" data-resolve="refund">Reembolsar al comprador</button></div></div>` : ''}
-        <div class="thread">${t.messages.map((m) => `<div class="msg ${m.isStaff ? 'staff' : ''} ${m.mine ? 'mine' : ''}"><div class="small"><b>${esc(m.author)}</b> · ${ago(m.createdAt)}</div><div class="body">${esc(m.body)}</div>${evidenceImgs(m.images)}</div>`).join('')}</div>
+        ${t.canStaff ? `<div class="staff-bar">
+            <span class="pill ${t.channel === 'ai' ? 'acc' : ''}">${t.channel === 'ai' ? '🤖 Atiende la IA' : '🙋 Atiende el equipo'}</span>${t.money ? '<span class="pill bad">💰 Dinero</span>' : ''}
+            <span class="small muted grow">${t.assignee ? `Asignado a @${esc(t.assignee.username)}` : 'Sin asignar'}${t.escalationReason ? ` · ${esc(t.escalationReason)}` : ''}</span>
+            ${!t.assignee || t.assignee.id !== state.me.id ? '<button class="btn primary sm" id="take">Tomar caso</button>' : '<button class="btn ghost sm" id="drop">Liberar</button>'}
+            <button class="btn ghost sm" id="rep">📋 Informe</button></div>
+          ${t.aiReport ? `<div class="ai-report"><div class="row"><b class="grow">🤖 Resumen para el equipo</b></div><p>${esc(t.aiReport.summary)}</p>${t.aiReport.recommendation ? `<p class="small"><b>Sugerencia:</b> ${esc(t.aiReport.recommendation)}</p>` : ''}</div>` : ''}` : ''}
+        ${t.canStaff && t.canMoney && t.order && t.order.hold ? `<div class="notice warn" style="margin-top:12px">Pedido #${t.order.id} retenido. <div class="btns" style="margin-top:8px"><button class="btn ghost sm" data-resolve="release">Liberar al vendedor</button><button class="btn live sm" data-resolve="refund">Reembolsar al comprador</button></div></div>` : ''}
+        ${t.canStaff && !t.canMoney && t.money ? '<div class="notice">💰 Caso de dinero: los reembolsos y liberaciones los hace finanzas o administración. Deja una nota interna con lo que encontraste.</div>' : ''}
+        <div class="thread">${t.messages.map((m) => `<div class="msg ${m.isStaff ? 'staff' : ''} ${m.isAi ? 'ai' : ''} ${m.internal ? 'internal' : ''} ${m.mine ? 'mine' : ''}">${m.internal ? '<div class="small internal-tag">🔒 Nota interna (solo equipo)</div>' : ''}<div class="small"><b>${esc(m.author)}</b> · ${ago(m.createdAt)}</div><div class="body">${esc(m.body)}</div>${evidenceImgs(m.images)}</div>`).join('')}</div>
         ${t.status === 'closed' ? `<div class="notice">Solicitud cerrada${t.resolution ? `: ${esc(t.resolution)}` : ''}.</div>`
           : `<form class="stack" id="rf">${t.canStaff && t.user.id !== state.me.id ? `<div class="canned">${CANNED.map(([l], i) => `<button type="button" class="chip" data-canned="${i}">${esc(l)}</button>`).join('')}</div>` : ''}<textarea class="in" name="body" maxlength="4000" placeholder="${t.canStaff && t.user.id !== state.me.id ? 'Responder como soporte…' : 'Escribe tu respuesta…'}" required></textarea>
             <div class="ev-pick" id="evr"></div>
+            ${t.canStaff && t.user.id !== state.me.id ? '<label class="small row" style="gap:8px"><input type="checkbox" name="internal"> 🔒 Nota interna (el usuario no la ve)</label>' : ''}
+            ${t.canAskHuman ? '<button type="button" class="btn ghost block" id="human">🙋 Prefiero hablar con una persona</button>' : ''}
             <div class="btns"><button type="button" class="btn ghost" id="closet">${t.canStaff && t.user.id !== state.me.id ? 'Cerrar como resuelta' : 'Ya se resolvió'}</button><button class="btn primary">Enviar</button></div></form>`}
       </div>`;
     bindBack();
@@ -1784,7 +1834,24 @@
       ta.focus();
     }; });
     const replyPhotos = $('#evr') ? photoPicker($('#evr')) : [];
-    if (f) f.onsubmit = async (e) => { e.preventDefault(); try { await api('POST', `/api/support/tickets/${t.id}/reply`, { body: e.target.body.value, images: replyPhotos }); reload(); } catch (err) { fail(err); } };
+    if (f) f.onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        if (e.target.internal && e.target.internal.checked) await api('POST', `/api/staff/tickets/${t.id}/note`, { body: e.target.body.value });
+        else await api('POST', `/api/support/tickets/${t.id}/reply`, { body: e.target.body.value, images: replyPhotos });
+        reload();
+        if (t.channel === 'ai' && !t.canStaff) setTimeout(reload, 6000); // el asistente suele contestar en segundos
+      } catch (err) { fail(err); }
+    };
+    const hb = $('#human');
+    if (hb) hb.onclick = async () => { try { await api('POST', `/api/support/tickets/${t.id}/human`); toast('🙋 Una persona del equipo tomará tu caso', 'ok'); reload(); } catch (e) { fail(e); } };
+    const tk = $('#take');
+    if (tk) tk.onclick = async () => { try { await api('POST', `/api/staff/tickets/${t.id}/assign`, { to: 'me' }); toast('📌 Caso asignado a ti', 'ok'); reload(); } catch (e) { fail(e); } };
+    const dr = $('#drop');
+    if (dr) dr.onclick = async () => { try { await api('POST', `/api/staff/tickets/${t.id}/assign`, { to: null }); reload(); } catch (e) { fail(e); } };
+    const rp = $('#rep');
+    if (rp) rp.onclick = () => reportSheet(t.id);
+    if (t.channel === 'ai' && !t.canStaff && t.status === 'open') setTimeout(() => { if (location.hash === `#/soporte/${t.id}`) reload(); }, 6000);
     const c = $('#closet');
     if (c) c.onclick = async () => { try { await api('POST', `/api/support/tickets/${t.id}/close`, {}); toast('Solicitud cerrada', 'ok'); reload(); } catch (err) { fail(err); } };
     $$('[data-resolve]').forEach((b) => { b.onclick = async () => {
@@ -2488,11 +2555,54 @@
   }
 
   // ─────────── Notificaciones y mensajes ───────────
+  const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && location.protocol === 'https:';
+  const b64ToBytes = (b64) => { const p = '='.repeat((4 - (b64.length % 4)) % 4); const raw = atob((b64 + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(raw, (c) => c.charCodeAt(0)); };
+  async function pushEnable() {
+    if (!state.config.pushKey) throw new Error('Las notificaciones push no están disponibles en este servidor.');
+    if (!pushSupported()) throw new Error(/iPhone|iPad/.test(navigator.userAgent) ? 'En iPhone primero instala la app: botón Compartir → "Agregar a pantalla de inicio", ábrela desde ahí y vuelve a intentarlo.' : 'Tu navegador no admite notificaciones push.');
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') throw new Error('No diste permiso. Actívalo en los ajustes del navegador (candado junto a la dirección → Notificaciones).');
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(state.config.pushKey) });
+    await api('POST', '/api/push/subscribe', { subscription: sub.toJSON() });
+    await refreshMe();
+  }
+  async function pushDisable() {
+    if (pushSupported()) {
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.getSubscription();
+      if (sub) { await api('POST', '/api/push/unsubscribe', { endpoint: sub.endpoint }); await sub.unsubscribe(); }
+    }
+    await refreshMe();
+  }
+  const pushOnHere = async () => { if (!pushSupported() || Notification.permission !== 'granted') return false; const reg = await navigator.serviceWorker.ready; return !!(await reg.pushManager.getSubscription()); };
+  function pushSheet(after) {
+    const s = sheet(`<h3>🔔 Notificaciones en este celular</h3>
+      <div class="card-why"><div><span>🔥</span><span>Te superaron en una puja, ganaste una subasta o te contraofertaron.</span></div>
+        <div><span>📦</span><span>Pagos, envíos, entregas y respuestas de soporte.</span></div>
+        <div><span>🔴</span><span>Cuando una tienda que sigues empieza a transmitir.</span></div></div>
+      <div id="pst" class="stack"><div class="spinner"></div></div>`);
+    const paint = async () => {
+      const on = await pushOnHere();
+      $('#pst', s.el).innerHTML = on
+        ? '<div class="notice ok">✅ Activadas en este celular.</div><button class="btn ghost block" id="ptest">Enviar notificación de prueba</button><button class="btn ghost block" id="poff">Desactivar en este celular</button>'
+        : `<button class="btn primary block" id="pon">Activar notificaciones</button>${/iPhone|iPad/.test(navigator.userAgent) && !window.navigator.standalone ? '<p class="small muted">En iPhone: primero toca Compartir → "Agregar a pantalla de inicio" y abre Remate Live desde ese ícono.</p>' : ''}`;
+      const on1 = $('#pon', s.el); if (on1) on1.onclick = async () => { on1.disabled = true; try { await pushEnable(); toast('🔔 Notificaciones activadas', 'ok'); paint(); if (after) after(); } catch (e) { fail(e); on1.disabled = false; } };
+      const t1 = $('#ptest', s.el); if (t1) t1.onclick = async () => { try { await api('POST', '/api/push/test'); toast('Enviada: debería llegarte en segundos'); } catch (e) { fail(e); } };
+      const o1 = $('#poff', s.el); if (o1) o1.onclick = async () => { try { await pushDisable(); toast('Notificaciones desactivadas'); paint(); if (after) after(); } catch (e) { fail(e); } };
+    };
+    paint();
+  }
+
   async function pageNotifications() {
     if (!requireLogin()) return;
     const list = await api('GET', '/api/notifications');
-    view.innerHTML = `${pageHead('Notificaciones')}${list.length ? list.map((n) => `<a class="notif ${n.isRead ? '' : 'unread'}" href="${esc(n.link || '#/')}">${n.isRead ? '<span style="width:8px"></span>' : '<i class="d"></i>'}<div class="grow"><div>${esc(n.body)}</div><div class="small muted">${ago(n.createdAt)}</div></div></a>`).join('') : `<div class="section">${empty('Sin notificaciones', I.bell)}</div>`}`;
+    const offerPush = state.config.pushKey && pushSupported() && Notification.permission === 'default';
+    view.innerHTML = `${pageHead('Notificaciones')}${offerPush ? '<div class="section" style="padding-bottom:0"><button class="push-cta" id="pcta">🔔<span class="grow"><b>Activa las notificaciones</b><span class="small block">Entérate al instante de pujas, pagos y envíos, aunque tengas la app cerrada.</span></span>' + I.chev + '</button></div>' : ''}${list.length ? list.map((n) => `<a class="notif ${n.isRead ? '' : 'unread'}" href="${esc(n.link || '#/')}">${n.isRead ? '<span style="width:8px"></span>' : '<i class="d"></i>'}<div class="grow"><div>${esc(n.body)}</div><div class="small muted">${ago(n.createdAt)}</div></div></a>`).join('') : `<div class="section">${empty('Sin notificaciones', I.bell)}</div>`}`;
     bindBack();
+    const pc = $('#pcta');
+    if (pc) pc.onclick = () => pushSheet(() => pageNotifications());
     if (list.some((n) => !n.isRead)) { await api('POST', '/api/notifications/read'); state.me.counts.notifications = 0; updateBadges(); }
   }
 
@@ -2605,6 +2715,9 @@
         <a class="item" href="#/ayuda">${I.help}<span class="grow">Ayuda y soporte</span>${I.chev}</a>
         ${me.role === 'admin' ? `<a class="item" href="#/admin">🛡️<span class="grow">Administración</span>${I.chev}</a>` : ''}
       </div>
+      ${me.staff ? `<h2>Equipo</h2><div class="list"><a class="item staff-cta" href="#/equipo">🎧<span class="grow"><b>Centro de soporte</b><span class="small muted block">${{ support: 'Soporte', finance: 'Finanzas', admin: 'Administración' }[me.staff.role]} · ${me.staff.myOpen} caso${me.staff.myOpen === 1 ? '' : 's'} asignado${me.staff.myOpen === 1 ? '' : 's'}</span></span>${I.chev}</a></div>` : ''}
+      <h2>Notificaciones</h2>
+      <div class="list"><button class="item btn-item" id="pushb">${I.bell}<span class="grow"><b>Notificaciones en este celular</b><span class="small muted block">${me.pushDevices ? `Activas en ${me.pushDevices} dispositivo${me.pushDevices === 1 ? '' : 's'}` : 'Pujas, pagos, envíos y soporte al instante'}</span></span>${me.pushDevices ? '<span class="pill ok">Activas</span>' : '<span class="pill warn">Activar</span>'}</button></div>
       <h2>Pagos</h2>
       <div class="list">
         <button class="item btn-item" id="card">${I.wallet}<span class="grow"><b>Tarjeta para pujar</b><span class="small muted block">${me.card ? `${me.card.expired ? '⚠️ Vencida · ' : ''}Vence ${esc(me.card.exp.slice(5))}/${esc(me.card.exp.slice(2, 4))} · solo se cobra si ganas` : 'Necesaria para pujar en subastas'}</span></span>${me.card ? cardChip(me.card) : '<span class="pill warn">Agregar</span>'}</button>
@@ -2761,6 +2874,7 @@
     $('#card').onclick = () => cardSheet({ onDone: () => pageAccount({ query }) });
     $('#tax').onclick = () => taxSheet(() => pageAccount({ query }));
     $('#svl').onclick = savedSearchesSheet;
+    $('#pushb').onclick = () => pushSheet(() => pageAccount({ query }));
     const crm = $('#card-rm');
     if (crm) crm.onclick = async () => {
       if (!(await confirmSheet('¿Quitar tu tarjeta?', 'No podrás pujar hasta agregar otra. Se elimina de Stripe.', 'Quitar', 'live'))) return;
@@ -2843,7 +2957,7 @@
   }
 
   // ─────────── Administración ───────────
-  const ADMIN_TABS = [['resumen', 'Resumen'], ['pedidos', 'Pedidos'], ['finanzas', 'Finanzas'], ['seguridad', 'Seguridad'], ['soporte', 'Soporte'], ['retenidos', 'Retenidos'], ['usuarios', 'Usuarios'], ['reportes', 'Reportes'], ['bitacora', 'Bitácora']];
+  const ADMIN_TABS = [['resumen', 'Resumen'], ['pedidos', 'Pedidos'], ['finanzas', 'Finanzas'], ['seguridad', 'Seguridad'], ['equipo', 'Equipo'], ['soporte', 'Soporte'], ['retenidos', 'Retenidos'], ['usuarios', 'Usuarios'], ['reportes', 'Reportes'], ['bitacora', 'Bitácora']];
   const SECURITY_ACTIONS = {
     payout_bank_changed: ['🏦', 'Cambió su cuenta de depósito'], password_changed: ['🔑', 'Cambió su contraseña'],
     '2fa_disabled': ['⚠️', 'Desactivó la verificación en dos pasos'], recovery_code_used: ['🆘', 'Usó un código de respaldo'],
@@ -2998,6 +3112,32 @@
         <h2>📜 Cambios sensibles recientes</h2>
         ${sec.sensitive.length ? `<div class="list">${sec.sensitive.map((a) => { const [ic, label] = SECURITY_ACTIONS[a.action] || ['•', a.action]; return `<div class="item small"><span class="sec-ic">${ic}</span><div class="grow"><b>${esc(label)}</b> ${a.username ? `@${esc(a.username)}` : ''}<div class="muted ellipsis">${esc(a.detail || '')}${a.ip ? ` · ${esc(a.ip)}` : ''}</div></div><span class="muted">${ago(a.createdAt)}</span></div>`; }).join('')}</div>` : '<p class="small muted">Sin cambios sensibles.</p>'}`;
       $$('[data-unlock]', el).forEach((b) => { b.onclick = async () => { try { await api('POST', `/api/admin/users/${b.dataset.unlock}/unlock`); toast('Cuenta desbloqueada 🔓', 'ok'); reload(); } catch (e) { fail(e); } }; });
+    } else if (tab === 'equipo') {
+      const d = await api('GET', '/api/admin/team');
+      const st = d.stats;
+      const ROLE = { support: ['Soporte', 'acc'], finance: ['Finanzas', 'warn'], admin: ['Admin', 'ok'] };
+      el.innerHTML = `<div class="statgrid">
+          <div class="stat ${d.aiEnabled ? '' : 'alert'}"><div class="small muted">Asistente IA</div><div class="v">${d.aiEnabled ? '🤖 Activo' : 'Apagado'}</div><div class="small muted">${d.aiEnabled ? esc(d.aiModel) : 'Pon ANTHROPIC_API_KEY en .env'}</div></div>
+          <div class="stat"><div class="small muted">Resueltos por la IA (30 días)</div><div class="v">${st.aiPct}%</div><div class="small muted">${st.resolvedByAi} de ${st.tickets30d} solicitudes</div></div>
+          <div class="stat"><div class="small muted">Primera respuesta promedio</div><div class="v">${st.avgFirstResponseMin == null ? '—' : st.avgFirstResponseMin < 60 ? `${st.avgFirstResponseMin} min` : `${Math.round(st.avgFirstResponseMin / 60)} h`}</div></div>
+          <div class="stat ${st.unassigned ? 'alert' : ''}"><div class="small muted">Abiertas / sin asignar / dinero</div><div class="v">${st.open} / ${st.unassigned} / ${st.money}</div></div>
+        </div>
+        <a class="btn primary block" href="#/equipo" style="margin:12px 0">🎧 Abrir el centro de soporte</a>
+        <h2>👥 Equipo</h2>
+        <div class="list">${d.team.map((u) => `<div class="item">${avatar(u, 'md')}<div class="grow"><div class="row"><b>@${esc(u.username)}</b><span class="pill ${ROLE[u.role][1]}">${ROLE[u.role][0]}</span>${u.twoFactor ? '' : '<span class="pill bad">sin 2FA</span>'}</div>
+          <div class="small muted">${u.open} abiertos · ${u.resolved30d} resueltos en 30 días${u.avgFirstResponseMin != null ? ` · responde en ~${u.avgFirstResponseMin} min` : ''}</div></div>
+          ${u.role !== 'admin' && u.id !== state.me.id ? `<select class="in role-sel" data-role="${u.id}"><option value="support" ${u.role === 'support' ? 'selected' : ''}>Soporte</option><option value="finance" ${u.role === 'finance' ? 'selected' : ''}>Finanzas</option><option value="user">Quitar del equipo</option></select>` : ''}</div>`).join('')}</div>
+        <h2>➕ Agregar al equipo</h2>
+        <form class="search" id="tms">${I.search}<input name="q" placeholder="Busca al usuario por su nombre" autocomplete="off"></form><div id="tmr" style="margin-top:8px"></div>
+        <p class="small muted"><b>Soporte</b>: atiende solicitudes y deja notas. <b>Finanzas</b>: además reembolsa y libera pagos retenidos. <b>Administrador</b> solo se asigna desde el servidor con <span class="mono">npm run admin</span>.</p>`;
+      const setRole = async (id, role) => { try { await api('POST', `/api/admin/users/${id}/role`, { role }); toast('Rol actualizado', 'ok'); reload(); } catch (e) { fail(e); } };
+      $$('[data-role]', el).forEach((sel) => { sel.onchange = () => setRole(sel.dataset.role, sel.value); });
+      $('#tms', el).onsubmit = async (e) => {
+        e.preventDefault();
+        const users = (await api('GET', `/api/admin/users?q=${encodeURIComponent(e.target.q.value.trim())}`)).filter((u) => u.role === 'user').slice(0, 8);
+        $('#tmr', el).innerHTML = users.length ? `<div class="list">${users.map((u) => `<div class="item">${avatar(u, 'sm')}<b class="grow">@${esc(u.username)}</b><button class="btn ghost sm" data-add="${u.id}" data-r="support">+ Soporte</button><button class="btn ghost sm" data-add="${u.id}" data-r="finance">+ Finanzas</button></div>`).join('')}</div>` : '<p class="small muted">Sin resultados.</p>';
+        $$('[data-add]', el).forEach((b) => { b.onclick = () => setRole(b.dataset.add, b.dataset.r); });
+      };
     } else if (tab === 'soporte') {
       const list = await api('GET', '/api/admin/tickets');
       const waiting = list.filter((t) => t.status === 'open');
@@ -3126,6 +3266,7 @@
     [/^\/ayuda$/, pageHelp, 'account'],
     [/^\/favoritos$/, pageFavorites, 'account'],
     [/^\/ofertas$/, pageOffers, 'shop'],
+    [/^\/equipo$/, pageStaff, 'account'],
     [/^\/soporte\/(\d+)$/, pageTicket, 'account'],
     [/^\/tienda$/, pageShop, 'shop'],
     [/^\/tienda\/ventas$/, pageSales, 'shop'],

@@ -78,7 +78,7 @@ test('soporte reembolsa un pedido retenido', async (t) => {
   const o = await paidOrder(s, 30000);
   s.market.createTicket(s.buyer.id, { category: 'pedido', subject: 'Nunca llegó', body: 'Ya pasaron semanas', orderId: o.id });
   assert.equal(s.market.adminHeldOrders(s.admin.id).length, 1);
-  await assert.rejects(s.market.adminResolveOrder(s.buyer.id, o.id, { action: 'refund' }), /Solo administradores/);
+  await assert.rejects(s.market.adminResolveOrder(s.buyer.id, o.id, { action: 'refund' }), /Solo finanzas o administración/);
   const r = await s.market.adminResolveOrder(s.admin.id, o.id, { action: 'refund' });
   assert.equal(r.status, 'cancelled');
   assert.equal(r.refunded, true);
