@@ -142,6 +142,16 @@ scripts/seed.js      Datos e ilustraciones de demostración
 - Activar pagos: `powershell -ExecutionPolicy Bypass -File scripts\set-stripe-keys.ps1`
 - **Actualizar** a la última versión: `powershell -ExecutionPolicy Bypass -File scripts\update-windows.ps1` (respalda la base, actualiza, reinicia y, si la versión nueva no arranca, regresa sola a la anterior).
 
+### Actualización automática (para trabajar desde el celular)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\auto-update-windows.ps1 -Install    # activar
+powershell -ExecutionPolicy Bypass -File scripts\auto-update-windows.ps1 -Status     # ver estado
+powershell -ExecutionPolicy Bypass -File scripts\auto-update-windows.ps1 -Uninstall  # desactivar
+```
+
+Cada 10 minutos (y al iniciar sesión en Windows) revisa si hay cambios en la rama. Si los hay, ejecuta `update-windows.ps1` (respaldo, reinicio y regreso automático si la versión nueva no arranca) y avisa a los administradores con una notificación en la app. Una versión que falló no se reintenta hasta que llegue otra. Si la app está caída, la vuelve a iniciar. Registro: `data\auto-update.log`. La versión instalada se ve en Administración → Resumen y en `/api/health`.
+
 ## Antes de producción
 
 1. **Video a escala.** El video usa WebRTC directo del vendedor a cada espectador: bien para decenas de personas. Para cientos o miles usa un servicio (LiveKit, Mux, Amazon IVS, Cloudflare Stream) y un servidor TURN.

@@ -11,6 +11,28 @@ const { createStripeProvider, createSimulatedProvider, createDisabledProvider } 
 const { rateLimiter, securityHeaders, clientIp, isSameOrigin, sniffImage } = require('./src/security');
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
+
+/** Versión instalada (commit corto de git), leída de .git sin ejecutar comandos. */
+function gitVersion(start = __dirname) {
+  try {
+    let dir = start;
+    while (!fs.existsSync(path.join(dir, '.git'))) {
+      const up = path.dirname(dir);
+      if (up === dir) return null;
+      dir = up;
+    }
+    const git = path.join(dir, '.git');
+    const head = fs.readFileSync(path.join(git, 'HEAD'), 'utf8').trim();
+    if (!head.startsWith('ref: ')) return head.slice(0, 7);
+    const ref = head.slice(5);
+    const loose = path.join(git, ref);
+    if (fs.existsSync(loose)) return fs.readFileSync(loose, 'utf8').trim().slice(0, 7);
+    const packed = fs.readFileSync(path.join(git, 'packed-refs'), 'utf8').split('\n').find((l) => l.endsWith(` ${ref}`));
+    return packed ? packed.slice(0, 7) : null;
+  } catch { return null; }
+}
+const VERSION = gitVersion();
+const STARTED_AT = Date.now();
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml',
@@ -113,7 +135,7 @@ function createApp({
   const pub = { auth: false };
   const meta = (req) => ({ ip: ipOf(req), userAgent: String(req.headers['user-agent'] || '') });
 
-  route('GET', '/api/health', () => ({ ok: true }), pub);
+  route('GET', '/api/health', () => ({ ok: true, version: VERSION }), pub);
   route('GET', '/api/config', () => ({ ...market.config(), stripePublishableKey }), pub);
   route('POST', '/api/auth/register', ({ body, res, req }) => { limit('auth', ipOf(req)); return withSession(res, market.register(body, meta(req))); }, pub);
   route('POST', '/api/auth/login', ({ body, res, req }) => {
@@ -250,6 +272,7 @@ function createApp({
   route('GET', '/api/admin/tickets', ({ user, query }) => market.adminTickets(user.id, query.get('status') || undefined));
   route('GET', '/api/admin/held', ({ user }) => market.adminHeldOrders(user.id));
   route('GET', '/api/admin/security', ({ user }) => market.adminSecurity(user.id));
+  route('GET', '/api/admin/version', ({ user }) => { market.adminOverview(user.id); return { version: VERSION, startedAt: STARTED_AT }; });
   route('GET', '/api/admin/orders', ({ user, query }) => market.adminOrders(user.id, { q: query.get('q'), filter: query.get('filter') }));
   route('GET', '/api/admin/users/:id', ({ user, params }) => market.adminUserDetail(user.id, params.id));
   route('POST', '/api/admin/users/:id/logout', ({ user, params }) => market.adminLogoutUser(user.id, params.id), { rate: 'sensitive' });
@@ -496,4 +519,4 @@ if (require.main === module) {
   process.on('SIGINT', shutdown);
 }
 
-module.exports = { createApp, configFromEnv, stripJpegMetadata };
+module.exports = { createApp, configFromEnv, stripJpegMetadata, gitVersion };

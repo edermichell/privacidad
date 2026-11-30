@@ -2578,6 +2578,9 @@
         ${o.paymentsInReview.length || o.disputed.length ? `<h2>⚠️ Pagos que requieren atención</h2><div class="list">${[...o.paymentsInReview.map((p) => ({ ...p, k: 'En revisión' })), ...o.disputed.map((p) => ({ ...p, k: 'Disputa' }))].map((p) => `<div class="item"><div class="grow"><b>Pago #${p.id} · ${money(p.amount)}</b><div class="small muted">${esc(p.paymentIntent || 'sin referencia')}</div></div><span class="pill bad">${p.k}</span></div>`).join('')}</div><p class="small muted">Resuélvelos en el panel de Stripe (reembolso o respuesta a la disputa).</p>` : '<p class="small muted">✅ Sin pagos en revisión ni disputas.</p>'}`;
       const bc = $('#bcast', el);
       if (bc) bc.onclick = broadcastSheet;
+      api('GET', '/api/admin/version').then((v) => {
+        el.insertAdjacentHTML('beforeend', `<p class="small muted" style="margin-top:14px">🛠️ Versión instalada: <b class="mono">${esc(v.version || 'desconocida')}</b> · en línea desde ${esc(fmtDate(v.startedAt))}</p>`);
+      }).catch(() => {});
     } else if (tab === 'pedidos') {
       const FILTERS = [['todos', 'Todos'], ['por_pagar', 'Por pagar'], ['cobro_rechazado', 'Cobro rechazado'], ['por_enviar', 'Por enviar'], ['atrasados', 'Atrasados'], ['retenidos', 'Retenidos'], ['por_depositar', 'Por depositar'], ['reembolsados', 'Reembolsados'], ['cancelados', 'Cancelados']];
       let filter = (query && query.get('filter')) || 'todos';
