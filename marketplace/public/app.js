@@ -89,7 +89,7 @@
     delivered: ['Entregado', 'ok'], cancelled: ['Cancelado', 'bad'],
   };
   const SOURCE = { auction: 'Subasta', buy_now: 'Compra', giveaway: 'Sorteo', offer: 'Oferta' };
-  const badgesRow = (list, small = false) => (list && list.length ? `<div class="badges ${small ? 'sm' : ''}">${list.map((b) => `<span class="badge b-${esc(b.key)}" title="${esc(b.desc)}">${b.icon}${small ? '' : ` ${esc(b.label)}`}</span>`).join('')}</div>` : '');
+  const badgesRow = (list, small = false) => (list && list.length ? `<div class="badges ${small ? 'sm' : ''}">${list.map((b) => `<span class="ubadge b-${esc(b.key)}" title="${esc(b.desc)}">${b.icon}${small ? '' : ` ${esc(b.label)}`}</span>`).join('')}</div>` : '');
 
   const state = { me: null, config: { commissionRate: 0.05, categories: Object.keys(CAT_STYLE), conditions: ['Nuevo'] } };
 
@@ -335,7 +335,7 @@
       ? `<div class="giveaway-strip">${I.trophy}<span>Sorteo: ${esc(s.giveaway.title)}${s.giveaway.more > 0 ? ` +${s.giveaway.more} más` : ''}</span></div>` : '';
     return `<a class="show-card" href="#/show/${s.id}">
       <div class="seller-line">${avatar(s.seller)}<span>${esc(s.seller.username)}</span></div>
-      <div class="cover">${s.cover ? `<img src="${esc(s.cover)}" alt="" loading="lazy">` : poster(s.title, s.category)}${badge}${g}</div>
+      <div class="cover ${live ? 'live' : ''}">${s.cover ? `<img src="${esc(s.cover)}" alt="" loading="lazy">` : poster(s.title, s.category)}${badge}${g}</div>
       <div class="show-title">${esc(s.title)}</div>
       <div class="meta">${I.box}<span>${esc(s.shippingNote || 'Envío nacional')} · ${money(s.shippingCost)}</span></div>
       ${s.pickupLocation ? `<div class="meta">${I.home}<span>Pickup en ${esc(s.pickupLocation)}</span></div>` : ''}
