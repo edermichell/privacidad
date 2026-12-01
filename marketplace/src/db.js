@@ -435,6 +435,13 @@ const MIGRATIONS = [
   );
   CREATE INDEX push_user ON push_subscriptions(user_id);
   `,
+  `
+  -- Estadísticas del vendedor: vistas por publicación y pico de espectadores por show
+  ALTER TABLE listings ADD COLUMN views INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE shows ADD COLUMN peak_viewers INTEGER NOT NULL DEFAULT 0;
+  CREATE INDEX IF NOT EXISTS orders_seller_paid ON orders(seller_id, paid_at);
+  CREATE INDEX IF NOT EXISTS follows_seller_time ON follows(seller_id, created_at);
+  `,
 ];
 
 function migrate(raw) {

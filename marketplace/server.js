@@ -224,7 +224,9 @@ function createApp({
     status: query.get('status') || undefined,
   }), pub);
   route('POST', '/api/listings', ({ user, body }) => market.createListing(user.id, body));
-  route('GET', '/api/listings/:id', ({ params, user }) => market.getListing(params.id, user && user.id), pub);
+  route('GET', '/api/listings/:id', ({ params, user, req }) => market.getListing(params.id, user && user.id, { viewKey: ipOf(req) }), pub);
+  route('POST', '/api/listings/:id/duplicate', ({ user, params }) => market.duplicateListing(user.id, params.id));
+  route('POST', '/api/listings/import', ({ user, body }) => market.importListings(user.id, body), { rate: 'upload' });
   route('POST', '/api/listings/:id/favorite', ({ user, params, body }) => market.setFavorite(user.id, params.id, body.on !== false));
   route('GET', '/api/favorites', ({ user }) => market.listFavorites(user.id));
   route('POST', '/api/shows/:id/react', ({ user, params, body }) => market.react(user.id, params.id, body.emoji));
@@ -278,6 +280,7 @@ function createApp({
 
   route('GET', '/api/seller/dashboard', ({ user }) => market.dashboard(user.id));
   route('GET', '/api/seller/orders', ({ user, query }) => market.sellerOrders(user.id, query.get('status') || undefined));
+  route('GET', '/api/seller/analytics', ({ user, query }) => market.sellerAnalytics(user.id, { days: query.get('days') }));
   route('GET', '/api/seller/earnings', ({ user }) => market.earnings(user.id));
   route('POST', '/api/seller/payout', ({ user, body }) => market.payout(user.id, body), { rate: 'sensitive' });
   route('POST', '/api/seller/withdraw', ({ user, body }) => market.payout(user.id, body), { rate: 'sensitive' });
@@ -383,6 +386,36 @@ function createApp({
     });
   }
 
+  /** Página mínima con etiquetas Open Graph que redirige a la app (sin scripts: solo meta refresh). */
+  function sharePage(req, res, kind, id, query) {
+    const data = market.sharePreview({ s: 'show', a: 'listing', t: 'store' }[kind], id);
+    const origin = publicUrl ? new URL(publicUrl).origin : `http://${req.headers.host || 'localhost'}`;
+    let hash = data ? data.hash : '#/';
+    // Enlace de invitación de una tienda: /t/<usuario>?invita=1 → registro con referido
+    if (data && kind === 't' && query.get('invita') === '1') {
+      hash = `#/entrar?ref=${encodeURIComponent(data.username)}&next=${encodeURIComponent(data.hash)}`;
+    }
+    const raster = data && data.image && /\.(jpg|png|webp|gif)$/.test(data.image) ? `${origin}${data.image}` : `${origin}/og-default.jpg`;
+    const e = (x) => String(x == null ? '' : x).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const title = data ? data.title : 'Remate Live';
+    const desc = data ? data.description : 'Subastas en vivo de coleccionables con la comisión más baja.';
+    const target = `${origin}/${hash}`;
+    const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${e(title)}</title>
+<meta name="description" content="${e(desc).slice(0, 300)}">
+<meta property="og:type" content="website"><meta property="og:site_name" content="Remate Live">
+<meta property="og:title" content="${e(title)}"><meta property="og:description" content="${e(desc).slice(0, 300)}">
+<meta property="og:image" content="${e(raster)}"><meta property="og:url" content="${e(`${origin}${url(req)}`)}">
+<meta name="twitter:card" content="summary_large_image">
+<meta http-equiv="refresh" content="0;url=${e(target)}">
+<link rel="canonical" href="${e(target)}">
+<style>body{font:16px system-ui;background:#09090e;color:#fff;display:grid;place-items:center;min-height:100vh;margin:0}a{color:#b9a6ff}</style></head>
+<body><p><a href="${e(target)}">Abrir en Remate Live</a></p></body></html>`;
+    res.writeHead(data ? 200 : 404, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=300' });
+    res.end(html);
+  }
+  const url = (req) => { try { return new URL(req.url, 'http://x').pathname; } catch { return '/'; } };
+
   async function handleWebhook(req, res) {
     const raw = await readBody(req, WEBHOOK_LIMIT);
     let event;
@@ -422,7 +455,7 @@ function createApp({
       if (!String(req.headers['content-type'] || '').startsWith('application/json')) {
         return sendJson(res, 415, { error: 'Content-Type debe ser application/json' });
       }
-      const raw = (await readBody(req, url.pathname === '/api/uploads' ? UPLOAD_LIMIT : JSON_LIMIT)).toString('utf8');
+      const raw = (await readBody(req, (url.pathname === '/api/uploads' || url.pathname === '/api/listings/import') ? UPLOAD_LIMIT : JSON_LIMIT)).toString('utf8');
       try { body = raw ? JSON.parse(raw) : {}; } catch { return sendJson(res, 400, { error: 'JSON inválido' }); }
       if (!body || typeof body !== 'object' || Array.isArray(body)) body = {};
     }
@@ -439,6 +472,9 @@ function createApp({
     try {
       if (url.pathname.startsWith('/api/')) return await handleApi(req, res, url);
       if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); res.end(); return; }
+      // Enlaces para compartir con vista previa (WhatsApp, Facebook, X…): /s/<show>, /a/<artículo>, /t/<tienda>
+      const share = /^\/(s|a|t)\/([A-Za-z0-9_.]{1,40})\/?$/.exec(url.pathname);
+      if (share) return sharePage(req, res, share[1], share[2], url.searchParams);
       if (url.pathname.startsWith('/uploads/')) {
         const name = path.basename(url.pathname);
         if (!/^[a-f0-9]{24}\.(png|jpg|webp|gif)$/.test(name)) { res.writeHead(404); res.end(); return; }

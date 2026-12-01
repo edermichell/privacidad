@@ -88,6 +88,14 @@
     pending_payment: ['Por pagar', 'warn'], paid: ['Pagado · por enviar', 'acc'], shipped: ['En camino', 'acc'],
     delivered: ['Entregado', 'ok'], cancelled: ['Cancelado', 'bad'],
   };
+  /** Comparte un enlace con vista previa (foto, título y precio) en WhatsApp, Facebook, etc. */
+  async function shareLink(path, title, text) {
+    const url = `${location.origin}${path}`;
+    try {
+      if (navigator.share) await navigator.share({ title, text, url });
+      else { await navigator.clipboard.writeText(url); toast('🔗 Enlace copiado: al pegarlo se verá con foto'); }
+    } catch { /* cancelado */ }
+  }
   const SOURCE = { auction: 'Subasta', buy_now: 'Compra', giveaway: 'Sorteo', offer: 'Oferta' };
   const badgesRow = (list, small = false) => (list && list.length ? `<div class="badges ${small ? 'sm' : ''}">${list.map((b) => `<span class="ubadge b-${esc(b.key)}" title="${esc(b.desc)}">${b.icon}${small ? '' : ` ${esc(b.label)}`}</span>`).join('')}</div>` : '');
 
@@ -649,13 +657,7 @@
       } catch (e) { fail(e); }
     };
 
-    $('#b-share').onclick = async () => {
-      const url = `${location.origin}/#/show/${showId}`;
-      try {
-        if (navigator.share) await navigator.share({ title: show.title, url });
-        else { await navigator.clipboard.writeText(url); toast('Enlace copiado'); }
-      } catch { /* cancelado */ }
-    };
+    $('#b-share').onclick = () => shareLink(`/s/${showId}`, show.title, show.status === 'live' ? '¡Estoy en vivo en Remate Live! Entra y puja 🔥' : 'Mira este show en Remate Live');
     $('#b-shop').onclick = () => openShop();
     $('#b-top').onclick = async () => {
       const top = await api('GET', `/api/shows/${showId}/top`);
@@ -1275,6 +1277,7 @@
     view.innerHTML = `${pageHead('Artículo')}
       <div class="section">${gallery(l.images)}
       <div class="row" style="margin-top:16px;align-items:flex-start"><h2 class="grow" style="margin:0 0 4px;display:block">${esc(l.title)}</h2>
+        <button class="fav-btn" id="lshare" aria-label="Compartir">${I.share}</button>
         ${mine ? '' : `<button class="fav-btn ${d.favorited ? 'on' : ''}" id="fav" aria-pressed="${d.favorited}" aria-label="Guardar en favoritos">${I.heart}<span>${d.favorites || ''}</span></button>`}</div>
       <div class="big-price">${money(l.price)}</div>
       <div class="row small muted" style="margin:6px 0 14px"><span class="pill">${esc(l.condition)}</span><span>${esc(l.category)}</span><span>· ${l.quantity} disponible${l.quantity === 1 ? '' : 's'}</span></div>
@@ -1302,6 +1305,7 @@
     bindBack();
     const b = $('#buy');
     if (b) b.onclick = () => buyFlow(l, d.liveShow && d.liveShow.id);
+    $('#lshare').onclick = () => shareLink(`/a/${l.id}`, l.title, `${l.title} por ${money(l.price)} en Remate Live`);
     const ob = $('#offer');
     if (ob) ob.onclick = () => offerSheet(l, () => pageListing({ params }));
     $$('[data-oa]').forEach((x) => { x.onclick = async () => {
@@ -2070,6 +2074,87 @@
     }
   }
 
+  // ─────────── Estadísticas del vendedor ───────────
+  let statsDays = 30;
+  async function pageStats() {
+    if (!requireLogin()) return;
+    const a = await api('GET', `/api/seller/analytics?days=${statsDays}`);
+    const t = a.totals;
+    const delta = (x, y) => { if (!y) return x ? '<span class="delta up">nuevo</span>' : ''; const p = Math.round(((x - y) / y) * 100); return `<span class="delta ${p >= 0 ? 'up' : 'down'}">${p >= 0 ? '▲' : '▼'} ${Math.abs(p)}%</span>`; };
+    const maxSrc = Math.max(1, ...a.bySource.map((x) => x.amount));
+    view.innerHTML = `${pageHead('Estadísticas')}
+      <div class="seg" style="margin:4px 16px 0">${[7, 30, 90].map((d) => `<button data-d="${d}" class="${d === a.days ? 'on' : ''}">${d} días</button>`).join('')}</div>
+      <div class="section">
+        <div class="statgrid">
+          <div class="stat hero"><div class="muted">Ventas</div><div class="v">${money(t.revenue)} ${delta(t.revenue, a.prev.revenue)}</div><div class="small muted">Neto para ti (con envíos, menos comisión): ${money(t.net)} · periodo anterior ${money(a.prev.revenue)}</div></div>
+          <div class="stat"><div class="small muted">Pedidos</div><div class="v">${t.orders}</div><div class="small">${delta(t.orders, a.prev.orders)} <span class="muted">${t.items} artículos</span></div></div>
+          <div class="stat"><div class="small muted">Ticket promedio</div><div class="v">${money(t.avgTicket)}</div></div>
+          <div class="stat"><div class="small muted">Compradores</div><div class="v">${t.buyers}</div><div class="small muted">${t.repeatBuyers} repitieron 🔁</div></div>
+          <div class="stat"><div class="small muted">Seguidores</div><div class="v">${t.followers}</div><div class="small muted">+${t.newFollowers} en el periodo</div></div>
+          <div class="stat"><div class="small muted">Vistas a tus artículos</div><div class="v">${t.views}</div><div class="small muted">${t.views ? `${Math.round((t.items / t.views) * 1000) / 10}% se vende` : 'comparte tus enlaces'}</div></div>
+        </div>
+        <div style="height:12px"></div>${salesChart(a.byDay, `Ventas por día · ${a.days} días`)}
+        ${a.bySource.length ? `<h2>¿Cómo vendes?</h2><div class="src-bars">${a.bySource.map((x) => `<div class="src-row"><span class="src-l">${esc(x.label)}</span><div class="src-bar"><i style="width:${Math.max(4, Math.round((x.amount / maxSrc) * 100))}%"></i></div><b>${money(x.amount)}</b><span class="small muted">${x.orders}</span></div>`).join('')}</div>` : ''}
+        <h2>🔥 Tus artículos estrella</h2>
+        ${a.topListings.length ? `<div class="list">${a.topListings.map((x, i) => `<a class="item" href="#/p/${x.id}"><span class="rank-n">${i + 1}</span><div class="thumb">${thumb(x.image)}</div><div class="grow" style="min-width:0"><div class="t ellipsis">${esc(x.title)}</div><div class="small muted">👁 ${x.views} vistas · ${x.orders} vendido${x.orders === 1 ? '' : 's'}</div></div><b>${money(x.amount)}</b></a>`).join('')}</div>` : empty('Aún no hay ventas ni vistas en este periodo. Comparte tus artículos 🔗', I.bag)}
+        <h2>🎥 Tus transmisiones</h2>
+        ${a.shows.length ? `<div class="list">${a.shows.map((x) => `<a class="item" href="#/show/${x.id}"><div class="grow" style="min-width:0"><div class="t ellipsis">${esc(x.title)}</div><div class="small muted">${esc(fmtDate(x.startedAt))}${x.minutes != null ? ` · ${x.minutes} min` : ' · en vivo'} · 👀 pico ${x.peakViewers} · ${x.buyers} comprador${x.buyers === 1 ? '' : 'es'}</div></div><div style="text-align:right"><b>${money(x.revenue)}</b><div class="small muted">${x.sold} vendidos</div></div></a>`).join('')}</div>` : empty('Cuando transmitas, aquí verás espectadores y ventas de cada show', I.live)}
+      </div>`;
+    bindBack();
+    $$('.seg [data-d]').forEach((b) => { b.onclick = () => { statsDays = Number(b.dataset.d); pageStats(); }; });
+  }
+
+  // ─────────── Inventario: importar desde CSV ───────────
+  function importSheet(after) {
+    const cats = state.config.categories || [];
+    const conds = state.config.conditions || [];
+    const s = sheet(`<h3>📥 Importar artículos</h3>
+      <p class="small muted" style="margin-top:0">Sube un CSV (Excel → Guardar como → CSV, o Google Sheets → Descargar → CSV). Columnas: <b>titulo</b> y <b>precio</b> obligatorias; opcionales <b>categoria</b>, <b>condicion</b>, <b>cantidad</b>, <b>descripcion</b>, <b>puja_inicial</b>, <b>compra_directa</b> (si/no). Máx. 300 por archivo. Las fotos las agregas después.</p>
+      <button class="btn ghost block" id="tpl">⬇️ Descargar plantilla</button>
+      <form class="stack" id="imf" style="margin-top:10px">
+        <label class="proof-pick" for="imfile">📄<span id="imname">Elegir archivo CSV</span></label><input type="file" id="imfile" accept=".csv,text/csv" hidden>
+        <textarea class="in mono" name="csv" rows="5" placeholder="…o pega aquí el contenido del CSV"></textarea>
+        <div id="imres"></div>
+        <button class="btn primary block" id="imgo">Revisar archivo</button></form>`);
+    $('#tpl', s.el).onclick = () => {
+      const rows = ['titulo,categoria,condicion,precio,cantidad,descripcion,puja_inicial,compra_directa',
+        `Charizard ex SIR,${cats[0] || 'Pokémon'},${conds[0] || 'Nuevo'},1250,1,Carta en perfecto estado,500,si`,
+        `Sobre Prismatic,${cats[0] || 'Pokémon'},Sellado,180,10,,,si`];
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob(['\uFEFF' + rows.join('\r\n')], { type: 'text/csv' }));
+      a.download = 'plantilla-remate-live.csv';
+      a.click();
+    };
+    $('#imfile', s.el).onchange = async (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      if (f.size > 500000) return toast('El archivo pasa de 500 KB', 'err');
+      $('#imf', s.el).csv.value = await f.text();
+      $('#imname', s.el).textContent = f.name;
+    };
+    let checked = false;
+    $('#imf', s.el).onsubmit = async (e) => {
+      e.preventDefault();
+      const btn = $('#imgo', s.el);
+      btn.disabled = true;
+      try {
+        const r = await api('POST', '/api/listings/import', { csv: e.target.csv.value, dryRun: !checked });
+        const errs = r.errors.length ? `<div class="notice warn"><b>${r.errors.length} fila${r.errors.length === 1 ? '' : 's'} con error</b> (no se importan):<ul class="small">${r.errors.slice(0, 8).map((x) => `<li>Fila ${x.row}${x.title ? ` "${esc(x.title)}"` : ''}: ${esc(x.error)}</li>`).join('')}${r.errors.length > 8 ? `<li>…y ${r.errors.length - 8} más</li>` : ''}</ul></div>` : '';
+        if (r.dryRun) {
+          $('#imres', s.el).innerHTML = `${r.valid ? `<div class="notice ok">✅ <b>${r.valid}</b> artículo${r.valid === 1 ? '' : 's'} listo${r.valid === 1 ? '' : 's'} para importar:<ul class="small">${r.preview.map((x) => `<li>${esc(x.title)} · ${esc(x.category)} · ${money(x.price)} × ${x.quantity}</li>`).join('')}</ul></div>` : ''}${errs}`;
+          checked = r.valid > 0;
+          btn.textContent = checked ? `Importar ${r.valid} artículo${r.valid === 1 ? '' : 's'}` : 'Revisar de nuevo';
+        } else {
+          s.close();
+          toast(`📦 ${r.created} artículos importados${r.errors.length ? ` · ${r.errors.length} con error` : ''}`, 'ok', 5000);
+          if (after) after();
+        }
+      } catch (err) { fail(err); }
+      btn.disabled = false;
+    };
+    $('#imf', s.el).csv.oninput = () => { checked = false; $('#imgo', s.el).textContent = 'Revisar archivo'; };
+  }
+
   // ─────────── Ofertas ───────────
   function offerSheet(l, after) {
     if (!requireLogin()) return;
@@ -2237,6 +2322,7 @@
     view.innerHTML = `<div class="pagehead"><h1 style="padding-left:6px">Mi tienda</h1>
         <button class="icon-btn" id="share" aria-label="Compartir">${I.share}</button><a class="icon-btn" href="#/cuenta" aria-label="Ajustes">${I.gear}</a></div>
       <div class="store-head">${avatar(d.user, 'lg')}<h2>${esc(d.user.username)}</h2><a class="muted" href="#/u/${esc(d.user.username)}">Ver perfil ›</a></div>
+      <a class="stats-cta" href="#/tienda/estadisticas"><span class="sc-ic">📊</span><span class="grow"><b>Estadísticas</b><span class="small block">Ventas, artículos estrella, espectadores y seguidores</span></span>${I.chev}</a>
       <div class="kpis">
         <a class="kpi" href="#/tienda/ventas">${I.box}<div class="l">Mis ventas ›</div><div class="v">${d.toShip}</div><div class="s">Por preparar</div></a>
         <a class="kpi" href="#/tienda/listados">${I.list}<div class="l">Listados ›</div><div class="v">${d.listings}</div><div class="s">Disponibles</div></a>
@@ -2263,15 +2349,10 @@
       </div>`;
     const inv = $('#invite');
     if (inv) inv.onclick = async () => {
-      const url = `${location.origin}/#/entrar?ref=${encodeURIComponent(d.user.username)}&next=${encodeURIComponent(`#/u/${d.user.username}`)}`;
-      try {
-        if (navigator.share) await navigator.share({ title: `${d.user.displayName} en Remate Live`, text: 'Sígueme en Remate Live: subastas en vivo de coleccionables', url });
-        else { await navigator.clipboard.writeText(url); toast('Enlace copiado 🔗'); }
-      } catch { /* cancelado */ }
+      await shareLink(`/t/${encodeURIComponent(d.user.username)}?invita=1`, `${d.user.displayName} en Remate Live`, 'Sígueme en Remate Live: subastas en vivo de coleccionables');
     };
     $('#share').onclick = async () => {
-      const url = `${location.origin}/#/u/${d.user.username}`;
-      try { if (navigator.share) await navigator.share({ title: d.user.displayName, url }); else { await navigator.clipboard.writeText(url); toast('Enlace de tu tienda copiado'); } } catch { /* cancelado */ }
+      await shareLink(`/t/${encodeURIComponent(d.user.username)}`, d.user.displayName, 'Mi tienda en Remate Live');
     };
     $('#golive').onclick = () => quickLive();
   }
@@ -2354,11 +2435,12 @@
     if (!requireLogin()) return;
     const labels = { available: 'Disponibles', in_auction: 'En subasta', sold: 'Agotados', archived: 'Archivados' };
     const items = await api('GET', `/api/listings?mine=1&status=${listingsTab}`);
-    view.innerHTML = `${pageHead('Listados', `<a class="btn primary sm" href="#/tienda/publicar">${I.plus}Nueva</a>`)}
+    view.innerHTML = `${pageHead('Listados', `<button class="btn ghost sm" id="imp">📥 Importar</button><a class="btn primary sm" href="#/tienda/publicar">${I.plus}Nueva</a>`)}
       <div class="chips">${Object.entries(labels).map(([k, l]) => `<button class="chip ${k === listingsTab ? 'on' : ''}" data-t="${k}">${l}</button>`).join('')}</div>
       <div class="section">${items.length ? `<div class="list">${items.map((l) => `<div class="item"><a class="thumb" href="#/p/${l.id}">${thumb(l.image)}</a>
         <div class="grow"><div class="t ellipsis">${esc(l.title)}</div><div class="small muted">${l.allowBuyNow ? money(l.price) : 'Solo subasta'} · inicia ${money(l.startBid)} · ${l.quantity} disp.</div></div>
         ${l.status !== 'in_auction' ? `<a class="btn ghost sm" href="#/tienda/publicar/${l.id}">Editar</a>` : '<span class="pill live">EN SUBASTA</span>'}
+        <button class="btn ghost sm" data-dup="${l.id}" aria-label="Duplicar" title="Duplicar">⧉</button>
         ${l.status === 'available' ? `<button class="btn ghost sm" data-arch="${l.id}" aria-label="Archivar">${I.close}</button>` : ''}</div>`).join('')}</div>`
         : empty('Sin publicaciones en esta lista', I.list)}</div>`;
     bindBack();
@@ -2367,6 +2449,10 @@
       if (!(await confirmSheet('¿Archivar publicación?', 'Dejará de mostrarse en tu tienda.', 'Archivar'))) return;
       try { await api('DELETE', `/api/listings/${b.dataset.arch}`); pageMyListings(); } catch (e) { fail(e); }
     }; });
+    $$('[data-dup]').forEach((b) => { b.onclick = async () => {
+      try { const n = await api('POST', `/api/listings/${b.dataset.dup}/duplicate`); toast('⧉ Publicación duplicada: ajusta lo que cambie', 'ok'); go(`#/tienda/publicar/${n.id}`); } catch (e) { fail(e); }
+    }; });
+    $('#imp').onclick = () => importSheet(() => { listingsTab = 'available'; pageMyListings(); });
   }
 
   async function pageListingForm({ params }) {
@@ -2974,7 +3060,7 @@
     ['✅ Cierre', 'Hola @{u}, damos por resuelto tu caso. Si necesitas algo más, abre una nueva solicitud. ¡Gracias por comprar en Remate Live!'],
   ];
 
-  function salesChart(days) {
+  function salesChart(days, label = 'Ventas · últimos 14 días') {
     const max = Math.max(1, ...days.map((d) => d.amount));
     const w = 28;
     const h = 120;
@@ -2985,7 +3071,7 @@
         <rect x="${i * (w + 6)}" y="${h - bh}" width="${w}" height="${Math.max(bh, 2)}" rx="5" class="${d.amount ? 'bar' : 'bar empty'}"/></g>`;
     }).join('');
     const total = days.reduce((t, d) => t + d.amount, 0);
-    return `<div class="stat chart"><div class="row"><span class="grow muted">Ventas · últimos 14 días</span><b>${money(total)}</b></div>
+    return `<div class="stat chart"><div class="row"><span class="grow muted">${esc(label)}</span><b>${money(total)}</b></div>
       <svg viewBox="0 0 ${days.length * (w + 6)} ${h}" role="img" aria-label="Ventas por día">${bars}</svg>
       <div class="row small muted"><span class="grow">${esc(new Date(days[0].day).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' }))}</span><span>Hoy</span></div></div>`;
   }
@@ -3274,6 +3360,7 @@
     [/^\/tienda\/publicar(?:\/(\d+))?$/, pageListingForm, 'shop'],
     [/^\/tienda\/evento(?:\/(\d+))?$/, pageShowForm, 'shop'],
     [/^\/tienda\/ganancias$/, pageEarnings, 'shop'],
+    [/^\/tienda\/estadisticas$/, pageStats, 'shop'],
     [/^\/notificaciones$/, pageNotifications, ''],
     [/^\/mensajes$/, pageInbox, ''],
     [/^\/mensajes\/(\d+)$/, pageThread, ''],

@@ -108,6 +108,12 @@ function createMarket({
   const timers = new Map();
   const chatRate = new Map();
   const cardToBid = requireCardToBid == null ? payments.name === 'stripe' : !!requireCardToBid;
+  if (hub.onViewersChange) {
+    hub.onViewersChange((showId) => {
+      try { db.run('UPDATE shows SET peak_viewers = MAX(peak_viewers, ?) WHERE id = ?', hub.viewers(showId), Number(showId)); } catch { /* base cerrada */ }
+    });
+  }
+  const viewSeen = new Map(); // listingId:viewer -> última vista (no se cuenta dos veces en 30 min)
   const MAX_CHARGE_ATTEMPTS = 5;
 
   // ───────────────────────── Serializadores ─────────────────────────
@@ -1394,8 +1400,17 @@ function createMarket({
     return { ok: true };
   }
 
-  function getListing(id, viewerId) {
+  function getListing(id, viewerId, { viewKey } = {}) {
     const l = db.get('SELECT * FROM listings WHERE id = ?', Number(id)) || fail(404, 'Publicación no encontrada');
+    if (viewerId !== l.seller_id) {
+      const k = `${l.id}:${viewerId || viewKey || 'anon'}`;
+      const last = viewSeen.get(k);
+      if (!last || now() - last > 30 * 60000) {
+        viewSeen.set(k, now());
+        if (viewSeen.size > 50000) viewSeen.clear();
+        db.run('UPDATE listings SET views = views + 1 WHERE id = ?', l.id);
+      }
+    }
     const seller = userById(l.seller_id);
     const live = db.get("SELECT id, title FROM shows WHERE seller_id = ? AND status = 'live' LIMIT 1", l.seller_id);
     return {
@@ -3147,6 +3162,186 @@ function createMarket({
     ).map((r) => ({ ...r }));
   }
 
+  /** Estadísticas del vendedor para un periodo (7, 30 o 90 días) comparado con el periodo anterior. */
+  function sellerAnalytics(sellerId, { days = 30 } = {}) {
+    mustUser(sellerId);
+    const d = [7, 30, 90].includes(Number(days)) ? Number(days) : 30;
+    const end = now();
+    const start = end - d * DAY;
+    const prevStart = start - d * DAY;
+    const OK = "status IN ('paid','shipped','delivered')";
+    const period = (from, to) => db.get(
+      `SELECT COUNT(*) orders, COALESCE(SUM(price * quantity), 0) revenue, COALESCE(SUM(quantity), 0) items,
+       COUNT(DISTINCT buyer_id) buyers, COALESCE(SUM(seller_net), 0) net FROM orders WHERE seller_id = ? AND ${OK} AND paid_at >= ? AND paid_at < ?`,
+      sellerId, from, to,
+    );
+    const cur = period(start, end + 1);
+    const prev = period(prevStart, start);
+    const repeat = db.get(
+      `SELECT COUNT(*) n FROM (SELECT buyer_id FROM orders WHERE seller_id = ? AND ${OK} AND paid_at >= ? GROUP BY buyer_id HAVING COUNT(*) >= 2)`, sellerId, start,
+    ).n;
+    // Ventas por día
+    const day0 = new Date(start);
+    day0.setHours(0, 0, 0, 0);
+    const byDay = Array.from({ length: d }, (_, i) => { const x = new Date(day0); x.setDate(x.getDate() + i + 1); return { day: x.getTime(), amount: 0, orders: 0 }; });
+    for (const r of db.all(`SELECT paid_at, price * quantity amount FROM orders WHERE seller_id = ? AND ${OK} AND paid_at >= ?`, sellerId, start)) {
+      for (let i = byDay.length - 1; i >= 0; i--) if (r.paid_at >= byDay[i].day) { byDay[i].amount += r.amount; byDay[i].orders++; break; }
+    }
+    const SRC = { auction: 'Subastas', buy_now: 'Compra directa', offer: 'Ofertas', giveaway: 'Sorteos' };
+    return {
+      days: d,
+      totals: {
+        revenue: cur.revenue, net: cur.net, orders: cur.orders, items: cur.items, buyers: cur.buyers, repeatBuyers: repeat,
+        avgTicket: cur.orders ? Math.round(cur.revenue / cur.orders) : 0,
+        newFollowers: db.get('SELECT COUNT(*) n FROM follows WHERE seller_id = ? AND created_at >= ?', sellerId, start).n,
+        followers: db.get('SELECT COUNT(*) n FROM follows WHERE seller_id = ?', sellerId).n,
+        views: db.get("SELECT COALESCE(SUM(views), 0) n FROM listings WHERE seller_id = ? AND status != 'archived'", sellerId).n,
+      },
+      prev: { revenue: prev.revenue, orders: prev.orders, buyers: prev.buyers },
+      byDay,
+      bySource: db.all(`SELECT source, COUNT(*) n, SUM(price * quantity) amount FROM orders WHERE seller_id = ? AND ${OK} AND paid_at >= ? GROUP BY source ORDER BY amount DESC`, sellerId, start)
+        .map((r) => ({ source: r.source, label: SRC[r.source] || r.source, orders: r.n, amount: r.amount })),
+      topListings: db.all(
+        `SELECT l.id, l.title, l.image, l.views, COUNT(o.id) orders, COALESCE(SUM(o.price * o.quantity), 0) amount
+         FROM listings l LEFT JOIN orders o ON o.listing_id = l.id AND o.${OK} AND o.paid_at >= ?
+         WHERE l.seller_id = ? GROUP BY l.id HAVING orders > 0 OR l.views > 0 ORDER BY amount DESC, l.views DESC LIMIT 8`, start, sellerId,
+      ).map((r) => ({ id: r.id, title: r.title, image: r.image, views: r.views, orders: r.orders, amount: r.amount })),
+      shows: db.all(
+        `SELECT s.id, s.title, s.started_at, s.ended_at, s.peak_viewers,
+         (SELECT COUNT(*) FROM orders o WHERE o.show_id = s.id AND o.${OK}) sold,
+         (SELECT COALESCE(SUM(price * quantity), 0) FROM orders o WHERE o.show_id = s.id AND o.${OK}) revenue,
+         (SELECT COUNT(DISTINCT buyer_id) FROM orders o WHERE o.show_id = s.id AND o.${OK}) buyers
+         FROM shows s WHERE s.seller_id = ? AND s.started_at IS NOT NULL ORDER BY s.started_at DESC LIMIT 10`, sellerId,
+      ).map((r) => ({
+        id: r.id, title: r.title, startedAt: r.started_at, minutes: r.ended_at && r.started_at ? Math.round((r.ended_at - r.started_at) / 60000) : null,
+        peakViewers: r.peak_viewers, sold: r.sold, revenue: r.revenue, buyers: r.buyers,
+      })),
+    };
+  }
+
+  /** Copia una publicación (mismos datos y fotos) para no capturarla de nuevo. */
+  function duplicateListing(sellerId, id) {
+    const l = ownListing(sellerId, id);
+    const nid = db.insert(
+      `INSERT INTO listings (seller_id, title, description, category, condition, image, images, price, start_bid, allow_buy_now, quantity, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      sellerId, l.title, l.description, l.category, l.condition, l.image, l.images, l.price, l.start_bid, l.allow_buy_now, Math.max(1, l.quantity || 1), now(),
+    );
+    return listingOut(db.get('SELECT * FROM listings WHERE id = ?', nid));
+  }
+
+  /** CSV → filas (acepta coma o punto y coma, comillas dobles y saltos de línea dentro de comillas). */
+  function parseCsv(text) {
+    const src = String(text || '').replace(/^﻿/, '');
+    const first = src.split(/\r?\n/, 1)[0] || '';
+    const sep = (first.match(/;/g) || []).length > (first.match(/,/g) || []).length ? ';' : ',';
+    const rows = [];
+    let row = [];
+    let cell = '';
+    let q = false;
+    for (let i = 0; i < src.length; i++) {
+      const c = src[i];
+      if (q) {
+        if (c === '"' && src[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') q = false; else cell += c;
+      } else if (c === '"') q = true;
+      else if (c === sep) { row.push(cell); cell = ''; }
+      else if (c === '\n' || c === '\r') {
+        if (c === '\r' && src[i + 1] === '\n') i++;
+        row.push(cell); rows.push(row); row = []; cell = '';
+      } else cell += c;
+    }
+    if (cell || row.length) { row.push(cell); rows.push(row); }
+    return rows.filter((r) => r.some((x) => x.trim()));
+  }
+
+  /**
+   * Importa publicaciones desde CSV (exportado de Excel o Google Sheets).
+   * Columnas: titulo, categoria, condicion, precio, cantidad, descripcion, puja_inicial, compra_directa.
+   * Con dryRun solo valida y devuelve la vista previa. Máx. 300 filas.
+   */
+  function importListings(sellerId, { csv, dryRun = false } = {}) {
+    mustUser(sellerId);
+    if (typeof csv !== 'string' || !csv.trim()) fail(400, 'Sube o pega un archivo CSV');
+    if (csv.length > 500000) fail(413, 'El archivo es demasiado grande (máx. 500 KB)');
+    const rows = parseCsv(csv);
+    if (rows.length < 2) fail(400, 'El archivo necesita una fila de encabezados y al menos un artículo');
+    const key = (h) => norm(h).replace(/[^a-z_]/g, '');
+    const head = rows[0].map(key);
+    const col = (names) => head.findIndex((h) => names.includes(h));
+    const C = {
+      title: col(['titulo', 'title', 'nombre', 'articulo']), category: col(['categoria', 'category']), condition: col(['condicion', 'condition', 'estado']),
+      price: col(['precio', 'price']), quantity: col(['cantidad', 'quantity', 'stock']), description: col(['descripcion', 'description']),
+      startBid: col(['puja_inicial', 'pujainicial', 'start_bid']), buyNow: col(['compra_directa', 'compradirecta', 'buy_now']),
+    };
+    if (C.title < 0 || C.price < 0) fail(400, 'Faltan columnas obligatorias: "titulo" y "precio"');
+    const data = rows.slice(1);
+    if (data.length > 300) fail(400, 'Máximo 300 artículos por archivo');
+    const findCat = (v) => CATEGORIES.find((c) => norm(c) === norm(v)) || (v ? null : 'Otros');
+    const findCond = (v) => CONDITIONS.find((c) => norm(c).startsWith(norm(v))) || (v ? null : 'Nuevo');
+    const pesos = (v) => { const n = Number(String(v || '').replace(/[$\s,]/g, '')); return Number.isFinite(n) && n > 0 ? Math.round(n * 100) : NaN; };
+    const ok = [];
+    const errors = [];
+    data.forEach((r, i) => {
+      const get = (k) => (C[k] >= 0 ? String(r[C[k]] || '').trim() : '');
+      try {
+        const category = findCat(get('category'));
+        if (!category) throw new AppError(400, `Categoría "${get('category')}" no existe. Usa: ${CATEGORIES.join(', ')}`);
+        const condition = findCond(get('condition'));
+        if (!condition) throw new AppError(400, `Condición "${get('condition')}" no existe. Usa: ${CONDITIONS.join(', ')}`);
+        const price = pesos(get('price'));
+        if (!Number.isInteger(price)) throw new AppError(400, 'Precio inválido');
+        const sb = get('startBid') ? pesos(get('startBid')) : undefined;
+        if (sb !== undefined && !Number.isInteger(sb)) throw new AppError(400, 'Puja inicial inválida');
+        const v = listingInput({
+          title: get('title'), category, condition, price, description: get('description'), image: null,
+          quantity: get('quantity') ? Number(get('quantity')) : 1, ...(sb !== undefined ? { startBid: sb } : {}),
+          allowBuyNow: get('buyNow') ? !/^(no|n|0|false)$/i.test(get('buyNow')) : true,
+        });
+        if (v.quantity < 1) throw new AppError(400, 'Cantidad: al menos 1');
+        ok.push({ row: i + 2, ...v });
+      } catch (e) {
+        errors.push({ row: i + 2, title: get('title').slice(0, 60), error: e instanceof AppError ? e.message : 'Fila inválida' });
+      }
+    });
+    if (dryRun || !ok.length) {
+      return { dryRun: true, valid: ok.length, errors, preview: ok.slice(0, 10).map((v) => ({ row: v.row, title: v.title, category: v.category, price: v.price, quantity: v.quantity })) };
+    }
+    db.tx(() => {
+      for (const v of ok) {
+        db.insert(
+          `INSERT INTO listings (seller_id, title, description, category, condition, image, images, price, start_bid, allow_buy_now, quantity, created_at)
+           VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?)`,
+          sellerId, v.title, v.description || '', v.category, v.condition, v.price, v.startBid, v.allowBuyNow, v.quantity, now(),
+        );
+      }
+    });
+    audit(sellerId, 'listings_imported', `${ok.length} artículos`);
+    return { dryRun: false, created: ok.length, errors };
+  }
+
+  /** Datos mínimos para la vista previa al compartir un enlace (WhatsApp, Facebook…). Solo información pública. */
+  function sharePreview(kind, id) {
+    if (kind === 'show') {
+      const s = db.get('SELECT * FROM shows WHERE id = ?', Number(id));
+      if (!s) return null;
+      const u = userById(s.seller_id);
+      return { title: s.status === 'live' ? `🔴 EN VIVO: ${s.title}` : s.title, description: `${s.description || 'Subastas en vivo de coleccionables'} · @${u.username} en Remate Live`, image: s.cover, hash: `#/show/${s.id}` };
+    }
+    if (kind === 'listing') {
+      const l = db.get('SELECT * FROM listings WHERE id = ?', Number(id));
+      if (!l || l.status === 'archived') return null;
+      const u = userById(l.seller_id);
+      return { title: `${l.title} · ${money(l.price)}`, description: `${l.condition} · ${l.category} · vendido por @${u.username} en Remate Live`, image: l.image, hash: `#/p/${l.id}` };
+    }
+    if (kind === 'store') {
+      const u = db.get('SELECT * FROM users WHERE username = ? AND deleted_at IS NULL', String(id));
+      if (!u) return null;
+      const st = sellerStats(u.id);
+      return { title: `${u.display_name} (@${u.username}) en Remate Live`, description: `${u.bio || 'Coleccionables en vivo'} · ${st.sales} ventas${st.rating ? ` · ★ ${st.rating}` : ''}`, image: u.banner || u.avatar, hash: `#/u/${u.username}`, username: u.username };
+    }
+    return null;
+  }
+
   function dashboard(sellerId) {
     const u = mustUser(sellerId);
     return {
@@ -3413,6 +3608,7 @@ function createMarket({
     adminOrders, adminUserDetail, adminLogoutUser, adminFinance, adminExportCsv, adminBroadcast,
     pushSubscribe, pushUnsubscribe, pushTest, sendPush, aiTurn, aiReport, requestHuman, staffQueue, assignTicket,
     addInternalNote, ticketReport, regenerateReport, adminTeam, adminSetRole,
+    sellerAnalytics, duplicateListing, importListings, sharePreview,
     requestInvoice, markInvoiceIssued, sellerStatement, showLeaderboard, badgesOf,
     makeOffer, respondOffer, buyerOfferAction, listOffers, saveSearch, listSavedSearches, deleteSavedSearch, matchSavedSearches,
     cardSetup, cardConfirm, cardRemove, autoCharge, retryCharge, secondChanceOptions, offerSecondChance, setShowNotes,

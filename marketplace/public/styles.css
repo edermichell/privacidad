@@ -992,3 +992,15 @@ a.item, .btn-item { transition: transform .15s ease, border-color .15s ease, bac
 @media print { .kv td, .kv th { border-bottom: 1px solid #ccc; color: #000 !important; } .report .pill { border: 1px solid #000; color: #000; background: none; } }
 .item .role-sel { width: 150px; flex: 0 0 150px; }
 .item .role-sel { height: 42px; padding: 0 10px; line-height: 1.2; font-size: 14px; }
+
+/* ═════════ Estadísticas, importación ═════════ */
+.stats-cta { display: flex; align-items: center; gap: 12px; margin: 12px 16px 0; padding: 14px; border-radius: 16px; background: linear-gradient(120deg, rgba(139,108,255,.25), rgba(255,59,138,.14)); border: 1px solid rgba(139,108,255,.45); box-shadow: 0 10px 26px rgba(107,77,255,.18); }
+.stats-cta .sc-ic { width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; font-size: 22px; background: rgba(0,0,0,.25); }
+.stats-cta .block { color: #cbc3ea; }
+@media (min-width: 900px) { .stats-cta { margin: 12px 28px 0; } }
+.src-bars { display: grid; gap: 10px; }
+.src-row { display: grid; grid-template-columns: 110px minmax(0, 1fr) auto 28px; align-items: center; gap: 10px; font-size: 14px; }
+.src-bar { height: 10px; border-radius: 5px; background: rgba(255,255,255,.07); overflow: hidden; }
+.src-bar i { display: block; height: 100%; border-radius: 5px; background: linear-gradient(90deg, #8b6cff, #ff3b8a); }
+.src-row .small { text-align: right; }
+.item [data-dup], .item [data-arch] { width: 34px; padding: 0; flex-shrink: 0; }
