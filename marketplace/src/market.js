@@ -3,7 +3,7 @@
 // publicaciones, pedidos, comisiones, ganancias, notificaciones y mensajes.
 const crypto = require('node:crypto');
 const { hashPassword, verifyPassword, newToken } = require('./auth');
-const { commissionFor, minNextBid } = require('./money');
+const { commissionFor, minNextBid, bidIncrement } = require('./money');
 const { validSubscription } = require('./push');
 const { createSimulatedProvider, normAccount } = require('./payments');
 const { sha256, COMMON_PASSWORDS } = require('./security');
@@ -956,6 +956,7 @@ function createMarket({
       reminded: viewerId ? !!db.get('SELECT 1 FROM show_reminders WHERE show_id = ? AND user_id = ?', s.id, viewerId) : false,
       isOwner,
       auction: auctionOut(lastAuction),
+      myAutoBid: lastAuction && viewerId ? autoBidOut(lastAuction.id, viewerId) : null,
       flash: flashOut(db.get("SELECT * FROM flash_sales WHERE show_id = ? AND status = 'active' ORDER BY id DESC LIMIT 1", s.id)),
       reactions: REACTIONS,
       giveaways: db.all("SELECT * FROM giveaways WHERE show_id = ? AND status = 'open' ORDER BY id", s.id).map((g) => giveawayOut(g, viewerId)),
@@ -1074,6 +1075,107 @@ function createMarket({
     return payload;
   }
 
+  // ───────────────────────── Puja automática (proxy) ─────────────────────────
+  /** Registra una puja y aplica el anti-francotirador. Debe llamarse dentro de db.tx. */
+  function placeBidRow(a, userId, value, { ip = null, auto = false } = {}) {
+    db.insert('INSERT INTO bids (auction_id, user_id, amount, created_at, ip, auto) VALUES (?, ?, ?, ?, ?, ?)', a.id, userId, value, now(), ip, auto ? 1 : 0);
+    let endsAt = a.ends_at;
+    if (!a.sudden_death && endsAt - now() < antiSnipeMs) endsAt = now() + antiSnipeMs; // anti-francotirador
+    db.run('UPDATE auctions SET current_bid = ?, leader_id = ?, bid_count = bid_count + 1, ends_at = ? WHERE id = ?', value, userId, endsAt, a.id);
+    return db.get('SELECT * FROM auctions WHERE id = ?', a.id);
+  }
+  const proxyCanBid = (uid, a) => {
+    try { assertNotBanned(a.seller_id, uid); assertCanBuy(uid); if (cardToBid) assertCardReady(uid); return true; } catch { return false; }
+  };
+  /**
+   * Resuelve las pujas automáticas como eBay: quien tiene el máximo más alto queda arriba pagando
+   * solo un incremento sobre el segundo máximo. Debe llamarse dentro de db.tx.
+   * Devuelve los usuarios cuyo máximo fue superado.
+   */
+  function resolveProxies(auctionId) {
+    const exhausted = new Set();
+    for (let i = 0; i < 40; i++) {
+      let a = db.get('SELECT * FROM auctions WHERE id = ?', auctionId);
+      if (a.status !== 'running' || now() >= a.ends_at) break;
+      const min = minNextBid(a);
+      const proxies = db.all('SELECT * FROM auto_bids WHERE auction_id = ? ORDER BY max_amount DESC, created_at ASC', a.id);
+      const challenger = proxies.find((p) => p.user_id !== a.leader_id && p.max_amount >= min && proxyCanBid(p.user_id, a));
+      if (!challenger) break;
+      const lp = proxies.find((p) => p.user_id === a.leader_id && proxyCanBid(p.user_id, a));
+      if (!lp || challenger.max_amount > lp.max_amount) {
+        // El retador toma la delantera con lo mínimo necesario.
+        const amount = lp ? Math.max(min, Math.min(challenger.max_amount, lp.max_amount + bidIncrement(lp.max_amount))) : min;
+        if (lp && lp.max_amount > a.current_bid) a = placeBidRow(a, lp.user_id, lp.max_amount, { auto: true });
+        placeBidRow(a, challenger.user_id, Math.max(amount, a.current_bid + 1), { auto: true });
+        if (lp) exhausted.add(lp.user_id);
+      } else {
+        // El máximo del líder alcanza: el retador llega a su tope y el líder responde por encima.
+        a = placeBidRow(a, challenger.user_id, challenger.max_amount, { auto: true });
+        const resp = Math.min(lp.max_amount, challenger.max_amount + bidIncrement(challenger.max_amount));
+        if (resp > a.current_bid || (resp === a.current_bid && lp.created_at < challenger.created_at)) {
+          placeBidRow(a, lp.user_id, Math.max(resp, a.current_bid), { auto: true });
+          exhausted.add(challenger.user_id);
+        }
+      }
+    }
+    return [...exhausted];
+  }
+  function autoBidOut(auctionId, userId) {
+    const p = userId ? db.get('SELECT max_amount FROM auto_bids WHERE auction_id = ? AND user_id = ?', auctionId, userId) : null;
+    return p ? { max: p.max_amount } : null;
+  }
+  /** Avisos después de pujar: a quien perdió el primer lugar y a quien se le acabó su máximo. */
+  function afterBids(auction, prevLeader, exhausted, actorId) {
+    schedule(auction);
+    const payload = auctionOut(auction);
+    hub.toShow(auction.show_id, { type: 'auction', auction: payload });
+    const losers = new Set(exhausted);
+    if (prevLeader && prevLeader !== auction.leader_id) losers.add(prevLeader);
+    for (const uid of losers) {
+      if (uid === auction.leader_id || uid === actorId) continue;
+      hub.toUser(uid, { type: 'outbid', auctionId: auction.id, showId: auction.show_id, title: payload.title, amount: payload.currentBid });
+      const proxy = db.get('SELECT max_amount FROM auto_bids WHERE auction_id = ? AND user_id = ?', auction.id, uid);
+      if (exhausted.includes(uid) || (proxy && proxy.max_amount < minNextBid(auction))) {
+        notify(uid, `⚡ Tu puja automática por "${payload.title}" llegó a su máximo: ya van ${money(payload.currentBid)}. Sube tu máximo si lo quieres.`, `#/show/${auction.show_id}`);
+      }
+    }
+    return payload;
+  }
+
+  /** Activa o sube tu puja automática: pujas ya lo mínimo y el sistema sigue por ti hasta `max`. */
+  function setAutoBid(userId, auctionId, { max } = {}, meta = {}) {
+    const r = db.tx(() => {
+      let a = db.get('SELECT * FROM auctions WHERE id = ?', Number(auctionId)) || fail(404, 'Subasta no encontrada');
+      if (a.status !== 'running' || now() >= a.ends_at) fail(400, 'La subasta ya cerró');
+      if (a.seller_id === userId) fail(400, 'No puedes pujar en tu propia subasta');
+      assertNotBanned(a.seller_id, userId);
+      assertCanBuy(userId);
+      if (cardToBid) assertCardReady(userId);
+      const value = cents(max, 'Puja máxima', { min: 100 });
+      const leading = a.leader_id === userId;
+      const floor = leading ? a.current_bid + bidIncrement(a.current_bid) : minNextBid(a);
+      if (value < floor) fail(400, `Tu máximo debe ser de al menos $${(floor / 100).toFixed(2)}`);
+      assertBuyerLimit(userId, value, { exceptAuction: a.id });
+      db.run(
+        `INSERT INTO auto_bids (auction_id, user_id, max_amount, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(auction_id, user_id) DO UPDATE SET max_amount = excluded.max_amount, updated_at = excluded.updated_at`,
+        a.id, userId, value, now(), now(),
+      );
+      const prevLeader = a.leader_id;
+      if (!leading) a = placeBidRow(a, userId, minNextBid(a), { ip: meta.ip || null, auto: true });
+      const exhausted = resolveProxies(a.id);
+      return { prevLeader, auction: db.get('SELECT * FROM auctions WHERE id = ?', a.id), exhausted };
+    });
+    if (meta.ip) checkShillBid(r.auction, userId, meta.ip);
+    const payload = afterBids(r.auction, r.prevLeader, r.exhausted, userId);
+    return { auction: payload, autoBid: autoBidOut(r.auction.id, userId) };
+  }
+
+  function cancelAutoBid(userId, auctionId) {
+    db.run('DELETE FROM auto_bids WHERE auction_id = ? AND user_id = ?', Number(auctionId), userId);
+    return { ok: true };
+  }
+
   function bid(userId, auctionId, amount, meta = {}) {
     const result = db.tx(() => {
       const a = db.get('SELECT * FROM auctions WHERE id = ?', Number(auctionId));
@@ -1088,24 +1190,15 @@ function createMarket({
       const value = amount === undefined || amount === null ? min : cents(amount, 'Puja');
       if (value < min) fail(400, `La puja mínima es $${(min / 100).toFixed(2)}`);
       assertBuyerLimit(userId, value, { exceptAuction: a.id });
-      db.insert('INSERT INTO bids (auction_id, user_id, amount, created_at, ip) VALUES (?, ?, ?, ?, ?)', a.id, userId, value, now(), meta.ip || null);
-      let endsAt = a.ends_at;
-      if (!a.sudden_death && endsAt - now() < antiSnipeMs) endsAt = now() + antiSnipeMs; // anti-francotirador
-      db.run(
-        'UPDATE auctions SET current_bid = ?, leader_id = ?, bid_count = bid_count + 1, ends_at = ? WHERE id = ?',
-        value, userId, endsAt, a.id,
-      );
-      return { prevLeader: a.leader_id, auction: db.get('SELECT * FROM auctions WHERE id = ?', a.id) };
+      placeBidRow(a, userId, value, { ip: meta.ip || null });
+      // Las pujas automáticas de los demás responden al instante.
+      const exhausted = resolveProxies(a.id);
+      return { prevLeader: a.leader_id, auction: db.get('SELECT * FROM auctions WHERE id = ?', a.id), exhausted };
     });
-    const { auction, prevLeader } = result;
-    schedule(auction);
+    const { auction, prevLeader, exhausted } = result;
     if (meta.ip) checkShillBid(auction, userId, meta.ip);
-    const payload = auctionOut(auction);
-    hub.toShow(auction.show_id, { type: 'auction', auction: payload });
-    if (prevLeader && prevLeader !== userId) {
-      hub.toUser(prevLeader, { type: 'outbid', auctionId: auction.id, showId: auction.show_id, title: payload.title, amount: payload.currentBid });
-    }
-    return payload;
+    if (auction.leader_id !== userId) hub.toUser(userId, { type: 'outbid', auctionId: auction.id, showId: auction.show_id, title: '', amount: auction.current_bid });
+    return afterBids(auction, prevLeader, exhausted, userId);
   }
 
   /**
@@ -1145,6 +1238,7 @@ function createMarket({
       return { a: db.get('SELECT * FROM auctions WHERE id = ?', a.id), orderId: null, l };
     });
     if (!done) return null;
+    db.run('DELETE FROM auto_bids WHERE auction_id = ?', done.a.id);
     clearTimeout(timers.get(done.a.id));
     timers.delete(done.a.id);
     const payload = auctionOut(done.a);
@@ -2759,8 +2853,9 @@ function createMarket({
   }
 
   /** Asigna un rol del equipo. "admin" solo se da desde el servidor (npm run admin). */
-  function adminSetRole(adminId, userId, { role } = {}) {
+  function adminSetRole(adminId, userId, { role, code } = {}) {
     const admin = assertAdmin(adminId);
+    requireSecondFactor(adminId, code);
     if (!['user', 'support', 'finance'].includes(role)) fail(400, 'Rol inválido (usuario, soporte o finanzas)');
     const u = mustUser(Number(userId));
     if (u.role === 'admin') fail(400, 'Un administrador solo se cambia desde el servidor');
@@ -2937,8 +3032,9 @@ function createMarket({
   }
 
   /** Resuelve un pedido en revisión: liberar el depósito al vendedor o reembolsar al comprador. */
-  async function adminResolveOrder(adminId, orderId, { action, note } = {}) {
+  async function adminResolveOrder(adminId, orderId, { action, note, code } = {}) {
     if (!canMoney(mustUser(adminId))) fail(403, 'Solo finanzas o administración pueden mover dinero');
+    requireSecondFactor(adminId, code); // mover dinero pide el código 2FA si la cuenta lo tiene
     const o = mustOrder(orderId);
     const text = str(note, 300, 'Nota', { required: false });
     if (action === 'release') {
@@ -2992,8 +3088,9 @@ function createMarket({
     return { ok: true };
   }
 
-  function suspendUser(adminId, userId, on = true) {
+  function suspendUser(adminId, userId, on = true, { code } = {}) {
     const admin = assertAdmin(adminId);
+    requireSecondFactor(adminId, code);
     const u = mustUser(Number(userId));
     if (u.id === admin.id) fail(400, 'No puedes suspenderte a ti mismo');
     if (u.role === 'admin' && on) fail(400, 'No puedes suspender a otro administrador');
@@ -3135,8 +3232,9 @@ function createMarket({
   }
 
   /** Aviso a todos (o solo vendedores / compradores): llega como notificación. Máx. 5 por día. */
-  function adminBroadcast(adminId, { body, link = '', audience = 'all' } = {}) {
+  function adminBroadcast(adminId, { body, link = '', audience = 'all', code } = {}) {
     assertAdmin(adminId);
+    requireSecondFactor(adminId, code);
     body = str(body, 220, 'Mensaje', { min: 5 });
     const l = str(link, 120, 'Enlace', { required: false });
     if (l && !/^#\/[\w\-/?=&.%]*$/.test(l)) fail(400, 'El enlace debe ser una sección de la app (empieza con #/)');
@@ -3608,7 +3706,7 @@ function createMarket({
     adminOrders, adminUserDetail, adminLogoutUser, adminFinance, adminExportCsv, adminBroadcast,
     pushSubscribe, pushUnsubscribe, pushTest, sendPush, aiTurn, aiReport, requestHuman, staffQueue, assignTicket,
     addInternalNote, ticketReport, regenerateReport, adminTeam, adminSetRole,
-    sellerAnalytics, duplicateListing, importListings, sharePreview,
+    sellerAnalytics, duplicateListing, importListings, sharePreview, setAutoBid, cancelAutoBid,
     requestInvoice, markInvoiceIssued, sellerStatement, showLeaderboard, badgesOf,
     makeOffer, respondOffer, buyerOfferAction, listOffers, saveSearch, listSavedSearches, deleteSavedSearch, matchSavedSearches,
     cardSetup, cardConfirm, cardRemove, autoCharge, retryCharge, secondChanceOptions, offerSecondChance, setShowNotes,

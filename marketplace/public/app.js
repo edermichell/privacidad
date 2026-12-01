@@ -88,6 +88,52 @@
     pending_payment: ['Por pagar', 'warn'], paid: ['Pagado · por enviar', 'acc'], shipped: ['En camino', 'acc'],
     delivered: ['Entregado', 'ok'], cancelled: ['Cancelado', 'bad'],
   };
+  // ── Efectos de sonido generados en el navegador (sin archivos). Apagados por defecto. ──
+  const sfx = (() => {
+    let ctx = null;
+    const on = () => { try { return localStorage.getItem('rl-sfx') === '1'; } catch { return false; } };
+    const tone = (freq, dur = 0.12, { type = 'sine', vol = 0.12, at = 0, slide = 0 } = {}) => {
+      if (!on()) return;
+      try {
+        ctx = ctx || new (window.AudioContext || window.webkitAudioContext)();
+        if (ctx.state === 'suspended') ctx.resume();
+        const t0 = ctx.currentTime + at;
+        const o = ctx.createOscillator();
+        const g = ctx.createGain();
+        o.type = type;
+        o.frequency.setValueAtTime(freq, t0);
+        if (slide) o.frequency.exponentialRampToValueAtTime(freq * slide, t0 + dur);
+        g.gain.setValueAtTime(0.0001, t0);
+        g.gain.exponentialRampToValueAtTime(vol, t0 + 0.01);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+        o.connect(g).connect(ctx.destination);
+        o.start(t0);
+        o.stop(t0 + dur + 0.02);
+      } catch { /* sin audio */ }
+    };
+    return {
+      enabled: on,
+      toggle() { try { localStorage.setItem('rl-sfx', on() ? '0' : '1'); } catch { /* privado */ } if (on()) tone(880, 0.08); return on(); },
+      bid: () => tone(660, 0.09, { type: 'triangle', slide: 1.5 }),
+      mine: () => { tone(523, 0.08, { type: 'triangle' }); tone(784, 0.12, { type: 'triangle', at: 0.08 }); },
+      outbid: () => { tone(440, 0.12, { type: 'square', vol: 0.06 }); tone(330, 0.18, { type: 'square', vol: 0.06, at: 0.12 }); },
+      tick: () => tone(1000, 0.05, { type: 'sine', vol: 0.08 }),
+      win: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.16, { type: 'triangle', at: i * 0.1 })),
+    };
+  })();
+  /** Anima un monto de `from` a `to` (efecto de contador que rueda). */
+  function rollMoney(el, from, to, ms = 450) {
+    if (!el || from == null || from === to || matchMedia('(prefers-reduced-motion: reduce)').matches) { if (el) el.textContent = money(to); return; }
+    const t0 = performance.now();
+    const step = (t) => {
+      const k = Math.min(1, (t - t0) / ms);
+      const e = 1 - (1 - k) ** 3;
+      el.textContent = money(Math.round((from + (to - from) * e) / 100) * 100);
+      if (k < 1) requestAnimationFrame(step); else el.textContent = money(to);
+    };
+    requestAnimationFrame(step);
+  }
+
   /** Comparte un enlace con vista previa (foto, título y precio) en WhatsApp, Facebook, etc. */
   async function shareLink(path, title, text) {
     const url = `${location.origin}${path}`;
@@ -501,6 +547,9 @@
     const isOwner = data.isOwner;
     let show = data.show;
     let auction = data.auction;
+    let myAuto = data.myAutoBid || null;
+    let shownPrice = auction ? auction.currentBid ?? auction.startBid : null;
+    let lastTick = 0;
     let giveaways = data.giveaways;
     let listings = data.listings;
     let flashSale = data.flash;
@@ -735,6 +784,10 @@
         action = leading
           ? '<div class="bidrow"><button class="btn block" disabled>✓ Vas ganando</button></div>'
           : `<div class="bidrow"><button class="btn ghost" id="bid-custom" style="flex:0 0 auto">Otro monto</button><button class="btn primary block" id="bid">Pujar ${money(auction.minNext)}</button></div>`;
+        const autoAlive = myAuto && (leading || myAuto.max >= auction.minNext);
+        action += myAuto
+          ? `<div class="auto-row ${autoAlive ? 'on' : 'off'}"><span class="grow">⚡ ${autoAlive ? `Automática hasta <b>${money(myAuto.max)}</b>` : `Tu máximo de ${money(myAuto.max)} fue superado`}</span><button class="btn ghost sm" id="auto-edit">${autoAlive ? 'Cambiar' : 'Subir'}</button>${autoAlive ? '<button class="btn ghost sm" id="auto-off">Quitar</button>' : ''}</div>`
+          : '<button class="auto-btn" id="auto-edit">⚡ Puja automática <span>pujamos por ti hasta tu máximo</span></button>';
       } else if (running && isOwner) {
         action = `<div class="bidrow"><button class="btn ghost block" id="end-auc">Cerrar ahora</button></div>`;
       }
@@ -743,14 +796,22 @@
       el.innerHTML = `<div class="auction ${flash ? 'flash' : ''}">
         <div class="hd"><div class="thumb">${thumb(auction.image)}</div>
           <div class="grow"><div class="ellipsis" style="font-weight:700">${esc(auction.title)}</div>
-            <div class="row"><span class="price ${flash ? 'bump' : ''}">${money(auction.currentBid ?? auction.startBid)}</span>
+            <div class="row"><span class="price ${flash ? 'bump' : ''}" id="aprice">${money(shownPrice ?? auction.currentBid ?? auction.startBid)}</span>
             <span class="lead ${leading ? 'me' : ''}">${auction.leader ? (leading ? (running ? 'Vas ganando' : '¡Ganaste!') : `@${esc(auction.leader.username)}`) : 'Puja inicial'} · ${auction.bidCount} puja${auction.bidCount === 1 ? '' : 's'}</span></div>
           </div>
+          <button class="sfx-btn" id="sfx" aria-label="Sonidos">${sfx.enabled() ? '🔊' : '🔇'}</button>
           ${running ? `<div class="ring" id="aring"><svg viewBox="0 0 48 48" aria-hidden="true"><circle class="bg" cx="24" cy="24" r="21"/><circle class="fg" id="aarc" cx="24" cy="24" r="21"/></svg><span id="atimer"></span></div>` : ''}
         </div>
         ${auction.suddenDeath && running ? '<div class="small" style="color:var(--gold);margin-top:6px">⚡ Muerte súbita: el tiempo no se extiende</div>' : ''}
         ${action}${result}</div>`;
       updateTimer();
+      const target = auction.currentBid ?? auction.startBid;
+      if (shownPrice !== target) { rollMoney($('#aprice'), shownPrice, target); shownPrice = target; }
+      $('#sfx').onclick = () => { $('#sfx').textContent = sfx.toggle() ? '🔊' : '🔇'; };
+      const ae = $('#auto-edit');
+      if (ae) ae.onclick = () => autoSheet();
+      const ao = $('#auto-off');
+      if (ao) ao.onclick = async () => { try { await api('DELETE', `/api/auctions/${auction.id}/auto`); myAuto = null; renderAuction(); toast('Puja automática quitada'); } catch (e) { fail(e); } };
       const b = $('#bid');
       if (b) b.onclick = () => placeBid(auction.minNext);
       const bc = $('#bid-custom');
@@ -764,7 +825,7 @@
     }
     function updateTimer() {
       const t = $('#atimer');
-      if (!t || !auction) return;
+      if (!t || !auction) { const f = $('#fcount'); if (f) f.remove(); return; }
       const left = auction.endsAt - (Date.now() + offset);
       t.textContent = left > 0 ? countdown(left).replace(/^00:/, '0:') : '0:00';
       const total = Math.max(auction.duration * 1000, left, 1);
@@ -772,11 +833,48 @@
       if (arc) arc.style.strokeDashoffset = String(132 * (1 - Math.max(0, left) / total));
       const ring = $('#aring');
       if (ring) ring.classList.toggle('hot', left < 5500);
+      // Últimos 3 segundos: número gigante y tic
+      const stage = $('.stage');
+      let fc = $('#fcount');
+      if (auction.status === 'running' && left > 0 && left <= 3000 && stage) {
+        const n = Math.ceil(left / 1000);
+        if (!fc) { fc = document.createElement('div'); fc.id = 'fcount'; fc.className = 'final-count'; stage.append(fc); }
+        if (fc.textContent !== String(n)) { fc.textContent = String(n); fc.classList.remove('pulse'); void fc.offsetWidth; fc.classList.add('pulse'); if (n !== lastTick) { lastTick = n; sfx.tick(); } }
+      } else if (fc) { fc.remove(); lastTick = 0; }
     }
     timers.push(setInterval(() => {
       updateTimer();
       if (auction && auction.status !== 'running' && $('#auc').innerHTML && Date.now() + offset - auction.endsAt > 12000) renderAuction();
     }, 200));
+    function autoSheet() {
+      if (!requireLogin()) return;
+      const base = auction.minNext;
+      const sug = [1.5, 2, 3].map((k) => Math.ceil((base * k) / 5000) * 5000);
+      const s = sheet(`<h3>⚡ Puja automática</h3>
+        <p class="small muted" style="margin-top:0">Dinos lo máximo que pagarías por <b>${esc(auction.title)}</b>. Pujamos por ti con el mínimo necesario cada vez que alguien te supere, <b>sin pasar de tu máximo</b>. Nadie ve tu máximo.</p>
+        <div class="chips" style="padding:0;margin-bottom:10px">${sug.map((v) => `<button type="button" class="chip" data-v="${v}">${money(v)}</button>`).join('')}</div>
+        <form class="stack" id="af2"><div class="money-in"><input class="in" name="a" inputmode="decimal" value="${esc(centsToInput(myAuto ? myAuto.max : sug[0]))}" required></div>
+          <p class="small muted">Puja actual ${money(auction.currentBid ?? auction.startBid)} · mínimo ${money(base)}. Si dos personas usan puja automática, gana el máximo más alto pagando solo un incremento sobre el otro.</p>
+          <button class="btn primary block">Activar hasta este monto</button></form>`);
+      $$('[data-v]', s.el).forEach((c) => { c.onclick = () => { $('#af2', s.el).a.value = centsToInput(Number(c.dataset.v)); }; });
+      $('#af2', s.el).onsubmit = async (e) => {
+        e.preventDefault();
+        const max = toCents(e.target.a.value);
+        try {
+          const r = await api('PUT', `/api/auctions/${auction.id}/auto`, { max });
+          s.close();
+          myAuto = r.autoBid;
+          if (r.auction.id === auction.id) { auction = r.auction; offset = r.auction.serverNow - Date.now(); }
+          renderAuction(true);
+          sfx.mine();
+          toast(r.auction.leader && state.me && r.auction.leader.id === state.me.id ? `⚡ Vas ganando · pujaremos hasta ${money(max)}` : `⚡ Activa: alguien tiene un máximo mayor. Sube el tuyo si lo quieres.`, 'ok', 4000);
+        } catch (err) {
+          if (err.code === 'card_required' || err.code === 'address_required') { s.close(); return cardSheet({ reason: err.message, onDone: () => autoSheet() }); }
+          fail(err);
+        }
+      };
+    }
+
     async function placeBid(amount) {
       if (!requireLogin()) return;
       if (!Number.isFinite(amount)) return toast('Monto inválido', 'err');
@@ -784,6 +882,7 @@
         const a = await api('POST', `/api/auctions/${auction.id}/bid`, { amount });
         if (navigator.vibrate) navigator.vibrate(30);
         if (a.id === auction.id) { auction = a; offset = a.serverNow - Date.now(); renderAuction(true); }
+        sfx.mine();
       } catch (e) {
         if (e.code === 'card_required' || e.code === 'address_required') {
           return cardSheet({ reason: e.message, onDone: () => placeBid(amount) });
@@ -1089,7 +1188,8 @@
         case 'auction': {
           const changedLeader = !auction || auction.id !== msg.auction.id || (auction.leader && auction.leader.id) !== (msg.auction.leader && msg.auction.leader.id);
           const wasRunning = auction && auction.id === msg.auction.id && auction.status === 'running';
-          if (msg.auction && auction && msg.auction.bidCount > (auction.bidCount || 0)) bump(9);
+          if (msg.auction && auction && msg.auction.bidCount > (auction.bidCount || 0)) { bump(9); if (!(state.me && msg.auction.leader && msg.auction.leader.id === state.me.id)) sfx.bid(); }
+          if (msg.auction && auction && msg.auction.id !== auction.id) { myAuto = null; shownPrice = msg.auction.currentBid ?? msg.auction.startBid; }
           auction = msg.auction;
           offset = auction.serverNow - Date.now();
           renderAuction(changedLeader);
@@ -1098,6 +1198,7 @@
             const t = document.createElement('div');
             t.className = 'toast-bid';
             t.textContent = '🏆 ¡Ganaste! Revisa tus pedidos';
+            sfx.win();
             confetti($('.stage'));
             $('.stage').append(t);
             setTimeout(() => t.remove(), 2600);
@@ -1110,6 +1211,7 @@
             const t = document.createElement('div');
             t.className = 'toast-bid';
             t.textContent = `Te superaron · ${money(msg.amount)}`;
+            sfx.outbid();
             $('.stage').append(t);
             setTimeout(() => t.remove(), 2600);
             if (navigator.vibrate) navigator.vibrate([40, 40, 40]);
@@ -1861,7 +1963,7 @@
     $$('[data-resolve]').forEach((b) => { b.onclick = async () => {
       const refund = b.dataset.resolve === 'refund';
       if (!(await confirmSheet(refund ? '¿Reembolsar al comprador?' : '¿Liberar el pago al vendedor?', refund ? 'Se cancela el pedido y se devuelve el total al comprador.' : 'Se quita la retención y, si ya se entregó, se deposita al vendedor.', refund ? 'Reembolsar' : 'Liberar', refund ? 'live' : 'primary'))) return;
-      try { await api('POST', `/api/admin/orders/${t.order.id}/resolve`, { action: b.dataset.resolve }); toast('Listo ✅', 'ok'); reload(); } catch (err) { fail(err); }
+      try { await withSecondFactor((code) => api('POST', `/api/admin/orders/${t.order.id}/resolve`, { action: b.dataset.resolve, code })); toast('Listo ✅', 'ok'); reload(); } catch (err) { fail(err); }
     }; });
   }
 
@@ -3216,7 +3318,7 @@
         <h2>➕ Agregar al equipo</h2>
         <form class="search" id="tms">${I.search}<input name="q" placeholder="Busca al usuario por su nombre" autocomplete="off"></form><div id="tmr" style="margin-top:8px"></div>
         <p class="small muted"><b>Soporte</b>: atiende solicitudes y deja notas. <b>Finanzas</b>: además reembolsa y libera pagos retenidos. <b>Administrador</b> solo se asigna desde el servidor con <span class="mono">npm run admin</span>.</p>`;
-      const setRole = async (id, role) => { try { await api('POST', `/api/admin/users/${id}/role`, { role }); toast('Rol actualizado', 'ok'); reload(); } catch (e) { fail(e); } };
+      const setRole = async (id, role) => { try { await withSecondFactor((code) => api('POST', `/api/admin/users/${id}/role`, { role, code })); toast('Rol actualizado', 'ok'); reload(); } catch (e) { fail(e); } };
       $$('[data-role]', el).forEach((sel) => { sel.onchange = () => setRole(sel.dataset.role, sel.value); });
       $('#tms', el).onsubmit = async (e) => {
         e.preventDefault();
@@ -3238,7 +3340,7 @@
       $$('[data-r]', el).forEach((b) => { b.onclick = async () => {
         const refund = b.dataset.r === 'refund';
         if (!(await confirmSheet(refund ? '¿Reembolsar al comprador?' : '¿Liberar al vendedor?', refund ? 'Se cancela el pedido y se devuelve el total.' : 'Se quita la retención; si ya se entregó, se deposita al vendedor.', refund ? 'Reembolsar' : 'Liberar', refund ? 'live' : 'primary'))) return;
-        try { await api('POST', `/api/admin/orders/${b.dataset.id}/resolve`, { action: b.dataset.r }); toast('Listo ✅', 'ok'); reload(); } catch (e) { fail(e); }
+        try { await withSecondFactor((code) => api('POST', `/api/admin/orders/${b.dataset.id}/resolve`, { action: b.dataset.r, code })); toast('Listo ✅', 'ok'); reload(); } catch (e) { fail(e); }
       }; });
     } else if (tab === 'usuarios') {
       el.innerHTML = `<form class="search" id="us" style="margin-bottom:12px">${I.search}<input name="q" placeholder="Buscar usuario" autocomplete="off"></form><div id="ul"></div>`;
@@ -3287,7 +3389,7 @@
     $('#bf', s.el).onsubmit = async (e) => {
       e.preventDefault();
       try {
-        const r = await api('POST', '/api/admin/broadcast', { body: e.target.body.value, link: e.target.link.value.trim(), audience });
+        const r = await withSecondFactor((code) => api('POST', '/api/admin/broadcast', { body: e.target.body.value, link: e.target.link.value.trim(), audience, code }));
         s.close();
         toast(`📣 Aviso enviado a ${r.sent} usuario${r.sent === 1 ? '' : 's'}`, 'ok');
       } catch (err) { fail(err); }
@@ -3334,7 +3436,7 @@
     $$('[data-sus]').forEach((b) => { b.onclick = async () => {
       const on = b.dataset.on === '1';
       if (on && !(await confirmSheet('¿Suspender cuenta?', 'Se cerrarán sus sesiones y sus transmisiones en vivo.', 'Suspender', 'live'))) return;
-      try { await api('POST', `/api/admin/users/${b.dataset.sus}/suspend`, { on }); toast(on ? 'Cuenta suspendida' : 'Cuenta reactivada', 'ok'); after(); } catch (e) { fail(e); }
+      try { await withSecondFactor((code) => api('POST', `/api/admin/users/${b.dataset.sus}/suspend`, { on, code })); toast(on ? 'Cuenta suspendida' : 'Cuenta reactivada', 'ok'); after(); } catch (e) { fail(e); }
     }; });
   }
 

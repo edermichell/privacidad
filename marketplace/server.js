@@ -3,6 +3,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const zlib = require('node:zlib');
 const { open } = require('./src/db');
 const { createMarket, AppError } = require('./src/market');
 const { createHub } = require('./src/realtime');
@@ -33,6 +34,8 @@ function gitVersion(start = __dirname) {
   } catch { return null; }
 }
 const VERSION = gitVersion();
+// Versión de los archivos de la interfaz (commit, o la hora de arranque si no hay git).
+const ASSET_VERSION = VERSION || Date.now().toString(36);
 const STARTED_AT = Date.now();
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -206,6 +209,8 @@ function createApp({
   route('POST', '/api/shows/:id/remind', ({ user, params, body }) => market.remind(user.id, params.id, body.on !== false));
   route('POST', '/api/shows/:id/chat', ({ user, params, body }) => market.chat(user.id, params.id, body.body));
   route('POST', '/api/shows/:id/auctions', ({ user, params, body }) => market.startAuction(user.id, params.id, body));
+  route('PUT', '/api/auctions/:id/auto', ({ user, params, body, req }) => market.setAutoBid(user.id, params.id, body, meta(req)), { rate: 'bid' });
+  route('DELETE', '/api/auctions/:id/auto', ({ user, params }) => market.cancelAutoBid(user.id, params.id));
   route('POST', '/api/auctions/:id/bid', ({ user, params, body, req }) => market.bid(user.id, params.id, body.amount, meta(req)), { rate: 'bid' });
   route('POST', '/api/auctions/:id/finish', ({ user, params }) => {
     const a = db.get('SELECT seller_id FROM auctions WHERE id = ?', Number(params.id));
@@ -299,7 +304,7 @@ function createApp({
   route('GET', '/api/admin/overview', ({ user }) => market.adminOverview(user.id));
   route('GET', '/api/admin/reports', ({ user }) => market.adminReports(user.id));
   route('POST', '/api/admin/reports/:id/resolve', ({ user, params }) => market.resolveReport(user.id, params.id));
-  route('POST', '/api/admin/users/:id/suspend', ({ user, params, body }) => market.suspendUser(user.id, params.id, body.on !== false));
+  route('POST', '/api/admin/users/:id/suspend', ({ user, params, body }) => market.suspendUser(user.id, params.id, body.on !== false, { code: body.code }));
   route('GET', '/api/admin/users', ({ user, query }) => market.adminUsers(user.id, query.get('q')));
   route('POST', '/api/admin/users/:id/strikes/reset', ({ user, params }) => market.adminResetStrikes(user.id, params.id));
   route('GET', '/api/admin/tickets', ({ user, query }) => market.adminTickets(user.id, query.get('status') || undefined));
@@ -368,6 +373,41 @@ function createApp({
   function sendJson(res, status, data) {
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(data === undefined ? null : data));
+  }
+
+  // ── Archivos de la interfaz comprimidos (brotli / gzip) y con ETag, guardados en memoria ──
+  const COMPRESSIBLE = new Set(['.html', '.js', '.css', '.svg', '.json', '.webmanifest']);
+  const staticCache = new Map(); // ruta -> { mtime, etag, raw, br, gz, type }
+  function loadStatic(file) {
+    const st = fs.statSync(file);
+    const hit = staticCache.get(file);
+    if (hit && hit.mtime === st.mtimeMs) return hit;
+    let raw = fs.readFileSync(file);
+    // index.html: los recursos llevan la versión para poder guardarlos en caché sin riesgo.
+    if (file.endsWith('index.html')) {
+      raw = Buffer.from(raw.toString('utf8').replace(/(href|src)="\/(app\.js|styles\.css)"/g, `$1="/$2?v=${ASSET_VERSION}"`));
+    }
+    const entry = {
+      mtime: st.mtimeMs, raw, type: MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
+      etag: `W/"${crypto.createHash('sha1').update(raw).digest('base64url').slice(0, 20)}"`,
+      br: zlib.brotliCompressSync(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11 } }),
+      gz: zlib.gzipSync(raw, { level: 9 }),
+    };
+    staticCache.set(file, entry);
+    return entry;
+  }
+  function serveStatic(req, res, file, cache) {
+    if (!COMPRESSIBLE.has(path.extname(file).toLowerCase())) return serveFile(res, file, cache);
+    let e;
+    try { e = loadStatic(file); } catch { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('No encontrado'); return; }
+    const headers = { 'Content-Type': e.type, 'Cache-Control': cache, ETag: e.etag, Vary: 'Accept-Encoding' };
+    if (req.headers['if-none-match'] === e.etag) { res.writeHead(304, headers); res.end(); return; }
+    const accept = String(req.headers['accept-encoding'] || '');
+    let body = e.raw;
+    if (/\bbr\b/.test(accept)) { body = e.br; headers['Content-Encoding'] = 'br'; } else if (/\bgzip\b/.test(accept)) { body = e.gz; headers['Content-Encoding'] = 'gzip'; }
+    headers['Content-Length'] = body.length;
+    res.writeHead(200, headers);
+    res.end(req.method === 'HEAD' ? undefined : body);
   }
 
   function serveFile(res, file, cache) {
@@ -486,7 +526,9 @@ function createApp({
       const file = path.join(PUBLIC_DIR, rel || 'index.html');
       if (!file.startsWith(PUBLIC_DIR + path.sep) && file !== PUBLIC_DIR) { res.writeHead(403); res.end(); return; }
       const target = fs.existsSync(file) && fs.statSync(file).isFile() ? file : path.join(PUBLIC_DIR, 'index.html');
-      return serveFile(res, target, target.endsWith('index.html') ? 'no-cache' : 'public, max-age=300');
+      // Con ?v=<versión> el archivo nunca cambia: el celular lo guarda un año y solo lo vuelve a bajar al actualizar.
+      const versioned = url.searchParams.get('v') && url.searchParams.get('v') === ASSET_VERSION;
+      return serveStatic(req, res, target, target.endsWith('index.html') ? 'no-cache' : versioned ? 'public, max-age=31536000, immutable' : 'public, max-age=300');
     } catch (e) {
       if (e instanceof AppError) {
         if (e.retryAfter) res.setHeader('Retry-After', e.retryAfter);

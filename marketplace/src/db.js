@@ -442,6 +442,18 @@ const MIGRATIONS = [
   CREATE INDEX IF NOT EXISTS orders_seller_paid ON orders(seller_id, paid_at);
   CREATE INDEX IF NOT EXISTS follows_seller_time ON follows(seller_id, created_at);
   `,
+  `
+  -- Puja automática (proxy): el sistema puja por ti hasta tu máximo
+  CREATE TABLE auto_bids (
+    auction_id INTEGER NOT NULL REFERENCES auctions(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    max_amount INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (auction_id, user_id)
+  );
+  ALTER TABLE bids ADD COLUMN auto INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 
 function migrate(raw) {
