@@ -74,8 +74,20 @@ function Ensure-HiddenServer {
   if ($act.Execute -notmatch 'cmd(\.exe)?$') { return }
   $runner = Join-Path $AppDir 'scripts\run-server.ps1'
   if (-not (Test-Path $runner)) { return }
+  # Si Windows ya nego el permiso, no se reintenta (se haria un reinicio inutil cada 10 min).
+  $denied = Join-Path $dataDir 'hide-server.denied'
+  if (Test-Path $denied) { return }
   $new = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$runner`"" -WorkingDirectory $AppDir
-  Set-ScheduledTask -TaskName 'RemateLive' -Action $new | Out-Null
+  try {
+    Set-ScheduledTask -TaskName 'RemateLive' -Action $new -ErrorAction Stop | Out-Null
+  } catch {
+    Set-Content $denied (Get-Date -Format 's')
+    Log "No se pudo cambiar el servidor a modo oculto (la tarea se creo como administrador): $($_.Exception.Message)"
+    Notify 'Para quitar la ventana negra del servidor, ejecuta UNA vez como administrador: scripts\hide-server-window.ps1'
+    return
+  }
+  $check = (Get-ScheduledTask -TaskName 'RemateLive').Actions | Select-Object -First 1
+  if ($check.Execute -notmatch 'powershell') { Log 'El cambio a modo oculto no se aplico.'; Set-Content $denied (Get-Date -Format 's'); return }
   Log 'Servidor cambiado a modo oculto (sin ventana negra que se pueda cerrar por accidente).'
   if (Restart-App) { Log 'Servidor reiniciado en modo oculto.'; Notify 'El servidor ahora corre en segundo plano, sin ventana.' }
   else { Log 'El servidor no arranco en modo oculto: se regresa a la tarea anterior.'; Set-ScheduledTask -TaskName 'RemateLive' -Action $act | Out-Null; Restart-App | Out-Null }
