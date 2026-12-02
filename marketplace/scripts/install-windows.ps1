@@ -78,8 +78,9 @@ if (Test-Path $envFile) {
 # 4. Tarea programada
 Step 'Registrando el arranque automatico (tarea "RemateLive")'
 $log = Join-Path $dataDir 'server.log'
-$cmdArgs = "/c `"`"$nodeExe`" --disable-warning=ExperimentalWarning server.js >> `"$log`" 2>&1`""
-$action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument $cmdArgs -WorkingDirectory $AppDir
+# Sin ventana: un launcher de PowerShell oculto (nadie puede cerrarlo o darle Ctrl+C por accidente).
+$runner = Join-Path $AppDir 'scripts\run-server.ps1'
+$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$runner`"" -WorkingDirectory $AppDir
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
   -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew

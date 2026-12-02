@@ -621,16 +621,48 @@ function configFromEnv(env = process.env) {
 }
 
 if (require.main === module) {
+  // Registro con fecha y hora (solo ASCII: el log de Windows no maneja bien los acentos).
+  const stamp = () => new Date().toISOString().replace('T', ' ').slice(0, 19);
+  const log = (msg) => console.log(`[${stamp()}] ${msg}`);
+  process.on('uncaughtException', (e) => {
+    console.error(`[${stamp()}] ERROR NO CONTROLADO, la app se reinicia:`, e && e.stack ? e.stack : e);
+    process.exit(1); // la tarea programada la vuelve a iniciar
+  });
+  process.on('unhandledRejection', (e) => {
+    console.error(`[${stamp()}] Promesa rechazada sin manejar:`, e && e.stack ? e.stack : e);
+  });
+  // Detector de bloqueos: si el proceso se congela más de 2 s, queda registrado con la hora.
+  let lastBeat = Date.now();
+  setInterval(() => {
+    const lag = Date.now() - lastBeat - 1000;
+    if (lag > 2000) log(`AVISO: el proceso estuvo bloqueado ${Math.round(lag / 1000)} s`);
+    lastBeat = Date.now();
+  }, 1000).unref();
+
   const envFile = path.join(__dirname, '.env');
   if (fs.existsSync(envFile)) process.loadEnvFile(envFile);
   const cfg = configFromEnv();
-  const { server } = createApp(cfg);
+  const { server, hub } = createApp(cfg);
+  server.on('error', (e) => { console.error(`[${stamp()}] No se pudo abrir el puerto ${cfg.port}:`, e.message); process.exit(1); });
   server.listen(cfg.port, cfg.host, () => {
-    console.log(`Remate Live en ${cfg.publicUrl || `http://localhost:${cfg.port}`} · comisión ${(cfg.commissionRate * 100).toFixed(1)}% · pagos: ${cfg.payments.name}`);
+    log(`Remate Live iniciado (version ${VERSION || '?'}) en ${cfg.publicUrl || `http://localhost:${cfg.port}`} - comision ${(cfg.commissionRate * 100).toFixed(1)}% - pagos: ${cfg.payments.name}`);
   });
-  const shutdown = () => server.close(() => process.exit(0));
-  process.on('SIGTERM', shutdown);
-  process.on('SIGINT', shutdown);
+  // Apagado en máximo 3 s: se cortan las conexiones abiertas (video y chat en vivo) para no quedar
+  // "a medio cerrar" sin contestar, que impedía que Windows la reiniciara.
+  let closing = false;
+  const shutdown = (why) => {
+    if (closing) return;
+    closing = true;
+    log(`Apagando (${why})`);
+    setTimeout(() => process.exit(0), 3000).unref();
+    try { hub.close(); } catch { /* ya cerrado */ }
+    server.close(() => process.exit(0));
+    if (server.closeAllConnections) server.closeAllConnections();
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('Ctrl+C'));
+  process.on('SIGHUP', () => shutdown('se cerro la ventana'));
+  process.on('SIGBREAK', () => shutdown('Ctrl+Break'));
 }
 
 module.exports = { createApp, configFromEnv, stripJpegMetadata, gitVersion };

@@ -45,7 +45,40 @@ function Notify($msg) {
   try { & node --disable-warning=ExperimentalWarning (Join-Path $AppDir 'scripts\notify-admins.js') $msg 2>&1 | Out-Null } catch { }
 }
 function Healthy {
-  try { return [bool](Invoke-RestMethod "http://127.0.0.1:$Port/api/health" -TimeoutSec 5).ok } catch { return $false }
+  # Tres intentos: un solo tropiezo de red no cuenta como caida.
+  for ($i = 0; $i -lt 3; $i++) {
+    try { if ((Invoke-RestMethod "http://127.0.0.1:$Port/api/health" -TimeoutSec 8).ok) { return $true } } catch { }
+    Start-Sleep -Seconds 3
+  }
+  return $false
+}
+function Restart-App {
+  # Si quedo "colgada" (abierta pero sin contestar), se detiene a la fuerza antes de iniciarla.
+  Stop-ScheduledTask -TaskName 'RemateLive' -ErrorAction SilentlyContinue
+  Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue |
+    ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
+  Start-Sleep -Seconds 2
+  Start-ScheduledTask -TaskName 'RemateLive'
+  for ($i = 0; $i -lt 15; $i++) {
+    Start-Sleep -Seconds 2
+    try { if ((Invoke-RestMethod "http://127.0.0.1:$Port/api/health" -TimeoutSec 5).ok) { return $true } } catch { }
+  }
+  return $false
+}
+# Migracion: la tarea antigua abria una ventana negra (cmd.exe) que se podia cerrar o detener con Ctrl+C.
+# Se cambia, una sola vez, por el launcher oculto scripts\run-server.ps1 con la misma configuracion.
+function Ensure-HiddenServer {
+  $t = Get-ScheduledTask -TaskName 'RemateLive' -ErrorAction SilentlyContinue
+  if (-not $t) { return }
+  $act = $t.Actions | Select-Object -First 1
+  if ($act.Execute -notmatch 'cmd(\.exe)?$') { return }
+  $runner = Join-Path $AppDir 'scripts\run-server.ps1'
+  if (-not (Test-Path $runner)) { return }
+  $new = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$runner`"" -WorkingDirectory $AppDir
+  Set-ScheduledTask -TaskName 'RemateLive' -Action $new | Out-Null
+  Log 'Servidor cambiado a modo oculto (sin ventana negra que se pueda cerrar por accidente).'
+  if (Restart-App) { Log 'Servidor reiniciado en modo oculto.'; Notify 'El servidor ahora corre en segundo plano, sin ventana.' }
+  else { Log 'El servidor no arranco en modo oculto: se regresa a la tarea anterior.'; Set-ScheduledTask -TaskName 'RemateLive' -Action $act | Out-Null; Restart-App | Out-Null }
 }
 
 # ---------------- Activar ----------------
@@ -114,13 +147,12 @@ try {
   $remote = (& git rev-parse "origin/$branch").Trim()
 
   if ($local -eq $remote) {
+    Ensure-HiddenServer
     # Sin cambios: solo se revisa que la app siga viva.
     if (-not (Healthy)) {
-      Log 'La app no respondia: se vuelve a iniciar.'
-      Start-ScheduledTask -TaskName 'RemateLive'
-      Start-Sleep -Seconds 15
-      if (Healthy) { Log 'App iniciada de nuevo.'; Notify 'La app se habia detenido y se reinicio sola.' }
-      else { Log 'La app sigue sin responder.' }
+      Log 'La app no respondia: se reinicia.'
+      if (Restart-App) { Log 'App iniciada de nuevo.'; Notify 'La app se habia detenido y se reinicio sola.' }
+      else { Log 'La app sigue sin responder. Revisa data\server.log'; Notify 'La app no responde y no se pudo reiniciar sola. Revisa la PC.' }
     }
     exit 0
   }
