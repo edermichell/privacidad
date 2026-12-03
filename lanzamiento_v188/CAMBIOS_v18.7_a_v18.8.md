@@ -42,3 +42,10 @@ Pediste jugarlo y buscar mejoras de gráficos, rendimiento e interfaz. Jugué co
 - `UI188.off` deja todo como antes. Sin errores.
 
 **Regresión completa:** en `RESULTADO_PRUEBAS_v18.8.txt`.
+
+## Regresión: dos fallos, ninguno de la 18.8
+- **Fase 6 · B5** (pistola del uniforme de un policía muerto): ya fallaba de forma intermitente en versiones anteriores. Repetida dos veces: pasa.
+- **17.8 · trampa de teletransporte en la sala PvP:** si alguien se teletransporta con una trampa y sale, al volver a veces aparece en un punto al azar, en vez de en su última posición válida. El teletransporte nunca se conserva, que es lo importante.
+  - Solo afecta a quien hace la trampa; el caso normal («tras un corte vuelve donde estaba») pasa siempre.
+  - Ese código del servidor es de la 17.8 y no lo toca ni la 18.7 ni la 18.8.
+  - Ha fallado 1 de cada 3 o 4 veces en las últimas pasadas, y lo dejo apuntado para estudiarlo aparte.

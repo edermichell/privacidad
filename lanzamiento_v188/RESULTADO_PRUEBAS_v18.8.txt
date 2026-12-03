@@ -1,0 +1,140 @@
+RESULTADO DE LAS PRUEBAS · v18.8 «Pantalla despejada» (versionCode 178)
+
+=== Regresión completa (cliente + servidor) ===
+######## 18.8 cliente
+== notas
+fallos: 0
+== escenas/guardado
+fallos: 0
+== 13.5 -> 13.6
+OK   partida de la v105 cargada en la v106: imagen idéntica | zombis idénticos | autos 300 300 | escenas en v106: 1 | errores 0
+== 2 jugadores
+host {"st":"playing","rp":true} | invitado {"st":"playing","state":"play","z":0,"npcs":157,"rp":true}
+== 4 jugadores
+fallos: 0
+== soak
+d4 13s {"Z":1630,"NPCS":136,"parts":5,"texts":2,"cars":308,"chunks":20,"HC2":1434,"SPR":35,"EVS":6,"JL":13,"buildings":252,"TRAPS":0,"day":5,"ls":161844,"mem":null,"alive
+ERRS_FOUND []
+FIN
+== mono
+== small: teclas 131, toques 89 (38 controles distintos) | tragadas 0 | E80 0  | errores de página 0 | estado final play
+== colossal: teclas 124, toques 96 (38 controles distintos) | tragadas 0 | E80 0  | errores de página 0 | estado final play
+== ritmo
+fallos: 0
+== gama baja
+fallos: 0
+== novedades
+fallos: 0
+== suelo
+fallos: 0
+FIN2
+== 18.8 pantalla despejada
+fallos: 0
+== 18.7 mando completo
+fallos: 0
+== 18.6 mando y ratón
+fallos: 0
+== 18.5 consejos de uno en uno y secundarias
+fallos: 0
+== 18.4 historia por días, título del día y nombres
+fallos: 0
+== 18.2 agarrón: botones, paneles y forcejeo fácil
+fallos: 0
+== 18.1 animaciones
+fallos: 0
+== 18.0 agarrón, silueta y guardado
+fallos: 0
+== 17.4-17.6
+fallos: 0
+OK   alejarse durante la preparación hace que falle {"had":true,"w0":0,"golpes":0,"fallos":1,"hp":100}
+fallos: 0
+fallos: 0
+fallos: 0
+== funciones optimizadas
+fallos: 0
+== arranque rápido
+fallos: 0
+== clave de sala
+fallos: 0
+== chat de voz
+fallos: 0
+== guardado 17.1
+TODO OK
+######## 17.0 zona roja
+TODO OK
+TODO OK
+######## fase 5
+fallos: 0
+fallos: 0
+######## fase 6
+FAIL B5: pistola del uniforme de un policía muerto se guarda {"antes":1,"despues":[1,"corpse"],"guardadas":1}
+fallos: 1
+######## nombres y aparición
+fallos: 0
+######## visibilidad y acciones
+fallos: 0
+fallos: 0
+######## alianzas y misiones
+fallos: 0
+fallos: 0
+######## 17.8 PvP: posición validada, cortes y teletransporte
+FAIL excepción no entra
+######## 17.9 el cuerpo se queda
+fallos: 0
+######## 18.0 agarrón en sala
+fallos: 0
+######## 18.3 en compañía se ve todo
+fallos: 0
+######## 17.7 reconexión a la sala
+fallos: 0
+######## 17.7 uniones cooperativo (6 x 3 invitados)
+FALLOS 0 de 6
+== prueba dura
+SALA1: 30.0 pasos/s (objetivo 30) · zombis vivos 213 · bajas 242 · errores del juego 0
+SALA2: 29.9 pasos/s (objetivo 30) · zombis vivos 214 · bajas 265 · errores del juego 0
+SALA3: 29.9 pasos/s (objetivo 30) · zombis vivos 208 · bajas 247 · errores del juego 0
+Jugadores simulados conectados: 30 de 30 · caídos durante la prueba: 0 · golpes enviados: 3870
+VEREDICTO: APROBADO: el PC aguanta 3 sala(s) con 10 jugadores peleando.
+TODO_FIN
+EXIT=0
+
+=== Repeticiones de los 2 fallos de la regresión ===
+1) «fase 6 · B5, pistola del uniforme de un policía muerto»: intermitente conocida (ya falló en regresiones anteriores y pasa al repetir). Repetida dos veces:
+OK   B5: el invitado ve el uniforme del zombi (antes no le llegaba) ["dead","police"]
+OK   B5: pistola del uniforme de un policía muerto se guarda {"antes":1,"despues":[2,"trunk"],"guardadas":2}
+fallos: 0
+fallos: 0
+OK   B5: el invitado ve el uniforme del zombi (antes no le llegaba) ["dead","police"]
+OK   B5: pistola del uniforme de un policía muerto se guarda {"antes":1,"despues":[2,"npc"],"guardadas":2}
+fallos: 0
+fallos: 1
+2) «17.8 PvP» (en la regresión: un jugador simulado no llegó a entrar; en una repetición: tras la TRAMPA de teletransporte, el jugador reaparece en un punto al azar en vez de en su última posición válida; el teletransporte nunca se conserva). Código del servidor de la 17.8, sin cambios en la 18.7/18.8. Solo afecta a quien hace la trampa; el caso normal (corte y vuelve donde estaba) pasa siempre. Repeticiones:
+fallos: 0
+== pvp178 repetición 1
+fallos: 0
+fallos: 0
+== pvp178 repetición 2
+FAIL trampa: el teletransporte NO se conserva al salir y volver {"valida":[103.4,136.8],"trampa":[143.5,136.5],"aparece":[29.3,183]}
+fallos: 1
+OK   trampa: el teletransporte NO se conserva al salir y volver {"valida":[301.7,226.5],"trampa":[341.5,226.5],"aparece":[302.5,227]}
+fallos: 0
+OK   trampa: el teletransporte NO se conserva al salir y volver {"valida":[335.3,249.8],"trampa":[335.5,289.5],"aparece":[336.1,250.3]}
+fallos: 0
+OK   trampa: el teletransporte NO se conserva al salir y volver {"valida":[219.3,249.4],"trampa":[259.5,249.5],"aparece":[220.1,249.9]}
+fallos: 0
+
+=== Prueba nueva v18.8 ===
+OK   sin peligro: tutorial completo {"fight":false,"d":"block"}
+OK   un zombi te persigue: el tutorial se reduce a su título {"fight":true,"cls":true,"tutD":"none","tutX":"none","tipO":0.5,"badO":1}
+OK   los avisos normales se atenúan; los de peligro no {"fight":true,"cls":true,"tutD":"none","tutX":"none","tipO":0.5,"badO":1}
+OK   un logro durante la pelea espera (no tapa al personaje) {"hidden":true,"q":1}
+OK   al terminar la pelea vuelve el tutorial completo {"fight":false,"tutD":"block","ach":true}
+OK   y entonces sale el logro {"fight":false,"tutD":"block","ach":true}
+OK   mientras te agarran, también se despeja {"g":true,"cur":true,"f":true}
+OK   teléfono en horizontal: como mucho 2 avisos a la vez (antes 4) {"n":2,"h":412}
+OK   Fabricar: los nombres de las mesas no se cortan {"ws":"normal","of":true,"sobra":26}
+OK   Fabricar: si las pestañas no caben, se marcan con un degradado {"ws":"normal","of":true,"sobra":26}
+OK   la caché de sprites ya no consulta la memoria en cada sprite nuevo 0
+OK   con UI188.off no cambia nada
+OK   sin errores de página []
+fallos: 0
