@@ -83,6 +83,24 @@ const imagePath = (v, field) => {
   return s;
 };
 const parseJson = (s) => { try { return s ? JSON.parse(s) : null; } catch { return null; } };
+/**
+ * Antifraude: oculta datos de contacto (teléfonos, correos, enlaces) para que nadie saque la venta
+ * fuera de la plataforma, donde el comprador pierde la protección. Devuelve { text, masked }.
+ */
+const CONTACT_RES = [
+  [/[\w.+-]+\s*(?:@|\(at\)|\[at\]|\barroba\b)\s*[\w-]+(?:\s*(?:\.|\bpunto\b)\s*[a-z]{2,})+/gi, '[correo oculto]'],
+  [/\b(?:https?:\/\/|www\.)\S+/gi, '[enlace oculto]'],
+  [/\b(?:wa\.me|t\.me|bit\.ly|tinyurl\.com|chat\.whatsapp\.com|m\.me|ig\.me)\/\S*/gi, '[enlace oculto]'],
+  [/\b[\w-]+\.(?:com|mx|net|org|io|me|app|store|shop|link)(?:\.[a-z]{2})?(?:\/\S*)?\b/gi, '[enlace oculto]'],
+  // 8 o más dígitos con separadores (teléfonos, tarjetas, CLABE). Los precios ($1,500) no llegan a 8.
+  [/(?:\+\s*)?\d(?:[\s\-.()/]{0,3}\d){7,}/g, '[número oculto]'],
+];
+function maskContact(text) {
+  let out = String(text);
+  for (const [re, label] of CONTACT_RES) out = out.replace(re, label);
+  return { text: out, masked: out !== String(text) };
+}
+
 const money = (c) => `$${(c / 100).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 function createMarket({
@@ -826,7 +844,8 @@ function createMarket({
       freeShippingMin: u.free_ship_min || null,
       pickupLocation: u.pickup_location,
       isFollowing: viewerId ? !!db.get('SELECT 1 FROM follows WHERE follower_id = ? AND seller_id = ?', viewerId, u.id) : false,
-      shows: db.all("SELECT * FROM shows WHERE seller_id = ? AND status != 'ended' ORDER BY status = 'live' DESC, scheduled_at", u.id).map(showOut),
+      shows: db.all("SELECT * FROM shows WHERE seller_id = ? AND status IN ('live','scheduled') ORDER BY status = 'live' DESC, scheduled_at", u.id).map(showOut),
+      timedAuctions: endingSoon({ sellerId: u.id, limit: 20 }),
       listings: db.all("SELECT * FROM listings WHERE seller_id = ? AND status = 'available' AND allow_buy_now = 1 ORDER BY id DESC LIMIT 60", u.id).map(listingOut),
       reviews: db.all(
         `SELECT r.rating, r.comment, r.created_at createdAt, u.username FROM reviews r JOIN users u ON u.id = r.buyer_id
@@ -849,7 +868,12 @@ function createMarket({
   }
 
   // ───────────────────────── Transmisiones (shows) ─────────────────────────
-  const mustShow = (id) => db.get('SELECT * FROM shows WHERE id = ?', Number(id)) || fail(404, 'Transmisión no encontrada');
+  // Los contenedores internos de subastas por tiempo (status 'store') no son transmisiones: no se abren ni se controlan como show.
+  const mustShow = (id) => {
+    const s = db.get('SELECT * FROM shows WHERE id = ?', Number(id));
+    if (!s || s.status === 'store') fail(404, 'Transmisión no encontrada');
+    return s;
+  };
   const ownShow = (sellerId, id) => {
     const s = mustShow(id);
     if (s.seller_id !== sellerId) fail(403, 'Esta transmisión no es tuya');
@@ -857,7 +881,7 @@ function createMarket({
   };
 
   function listShows({ status = 'live', category, q, followingOf, sellerId } = {}) {
-    const where = [];
+    const where = ["s.status != 'store'"];
     const params = [];
     if (status === 'live') where.push("s.status = 'live'");
     else if (status === 'scheduled') where.push("s.status = 'scheduled'");
@@ -1028,6 +1052,8 @@ function createMarket({
     const last = chatRate.get(userId) || 0;
     if (now() - last < 600) fail(429, 'Más despacio 🙂');
     chatRate.set(userId, now());
+    const mk = s.seller_id === userId || isStaff(userById(userId)) ? { text: body, masked: false } : maskContact(body);
+    if (mk.masked) { body = mk.text; audit(userId, 'contact_masked', `chat show #${s.id}`); }
     const u = userById(userId);
     const createdAt = now();
     const id = db.insert(
@@ -1035,7 +1061,7 @@ function createMarket({
     );
     const message = { id, kind: 'chat', body, createdAt, user: { id: u.id, username: u.username, avatarColor: u.avatar_color } };
     hub.toShow(s.id, { type: 'chat', message });
-    return message;
+    return mk.masked ? { ...message, masked: true } : message;
   }
 
   // ───────────────────────── Subastas ─────────────────────────
@@ -1080,7 +1106,9 @@ function createMarket({
   function placeBidRow(a, userId, value, { ip = null, auto = false } = {}) {
     db.insert('INSERT INTO bids (auction_id, user_id, amount, created_at, ip, auto) VALUES (?, ?, ?, ?, ?, ?)', a.id, userId, value, now(), ip, auto ? 1 : 0);
     let endsAt = a.ends_at;
-    if (!a.sudden_death && endsAt - now() < antiSnipeMs) endsAt = now() + antiSnipeMs; // anti-francotirador
+    // Anti-francotirador: en vivo unos segundos; en subastas por tiempo (duran horas) 2 minutos, como las casas de subastas.
+    const snipe = a.duration > 300 ? 120000 : antiSnipeMs;
+    if (!a.sudden_death && endsAt - now() < snipe) endsAt = now() + snipe;
     db.run('UPDATE auctions SET current_bid = ?, leader_id = ?, bid_count = bid_count + 1, ends_at = ? WHERE id = ?', value, userId, endsAt, a.id);
     return db.get('SELECT * FROM auctions WHERE id = ?', a.id);
   }
@@ -1129,6 +1157,8 @@ function createMarket({
     schedule(auction);
     const payload = auctionOut(auction);
     hub.toShow(auction.show_id, { type: 'auction', auction: payload });
+    const timed = isTimed(auction);
+    const link = timed ? `#/p/${auction.listing_id}` : `#/show/${auction.show_id}`;
     const losers = new Set(exhausted);
     if (prevLeader && prevLeader !== auction.leader_id) losers.add(prevLeader);
     for (const uid of losers) {
@@ -1136,13 +1166,76 @@ function createMarket({
       hub.toUser(uid, { type: 'outbid', auctionId: auction.id, showId: auction.show_id, title: payload.title, amount: payload.currentBid });
       const proxy = db.get('SELECT max_amount FROM auto_bids WHERE auction_id = ? AND user_id = ?', auction.id, uid);
       if (exhausted.includes(uid) || (proxy && proxy.max_amount < minNextBid(auction))) {
-        notify(uid, `⚡ Tu puja automática por "${payload.title}" llegó a su máximo: ya van ${money(payload.currentBid)}. Sube tu máximo si lo quieres.`, `#/show/${auction.show_id}`);
+        notify(uid, `⚡ Tu puja automática por "${payload.title}" llegó a su máximo: ya van ${money(payload.currentBid)}. Sube tu máximo si lo quieres.`, link);
+      } else if (timed) {
+        notify(uid, `🔔 Te superaron en "${payload.title}": ahora va en ${money(payload.currentBid)}. Termina el ${new Date(auction.ends_at).toLocaleString('es-MX', { timeZone: 'America/Mexico_City', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`, link);
       }
     }
     return payload;
   }
 
   /** Activa o sube tu puja automática: pujas ya lo mínimo y el sistema sigue por ti hasta `max`. */
+  // ───────────────────────── Subastas por tiempo (sin transmisión) ─────────────────────────
+  const TIMED_HOURS = [1, 6, 24, 72, 168];
+  const isTimed = (a) => !!db.get("SELECT 1 FROM shows WHERE id = ? AND status = 'store'", a.show_id);
+  /** "Tienda de subastas" del vendedor: un contenedor interno que nunca se muestra como show. */
+  function storeShow(sellerId) {
+    const s = db.get("SELECT * FROM shows WHERE seller_id = ? AND status = 'store' LIMIT 1", sellerId);
+    if (s) return s;
+    const u = mustUser(sellerId);
+    const id = db.insert(
+      `INSERT INTO shows (seller_id, title, description, category, scheduled_at, shipping_cost, shipping_note, pickup_location, status, created_at)
+       VALUES (?, ?, '', 'Otros', ?, ?, 'Envío nacional', ?, 'store', ?)`,
+      sellerId, `Subastas de @${u.username}`, now(), u.shipping_cost, u.pickup_location || '', now(),
+    );
+    return db.get('SELECT * FROM shows WHERE id = ?', id);
+  }
+
+  /** Pone una publicación en subasta de 1 hora a 7 días; termina sola y cobra al ganador como cualquier subasta. */
+  function startTimedAuction(sellerId, listingId, { startBid, hours = 24 } = {}) {
+    assertSellerReady(sellerId);
+    const h = Number(hours);
+    if (!TIMED_HOURS.includes(h)) fail(400, 'Duración inválida (1 h, 6 h, 1, 3 o 7 días)');
+    const out = db.tx(() => {
+      const l = db.get('SELECT * FROM listings WHERE id = ?', Number(listingId));
+      if (!l || l.seller_id !== sellerId) fail(404, 'Publicación no encontrada');
+      if (l.status !== 'available' || l.quantity < 1) fail(400, 'La publicación no está disponible');
+      if (db.get("SELECT 1 FROM auctions WHERE listing_id = ? AND status = 'running'", l.id)) fail(409, 'Ese artículo ya está en subasta');
+      if (db.get("SELECT COUNT(*) n FROM auctions a JOIN shows s ON s.id = a.show_id WHERE a.seller_id = ? AND a.status = 'running' AND s.status = 'store'", sellerId).n >= 50) {
+        fail(429, 'Máximo 50 subastas por tiempo activas a la vez');
+      }
+      const start = startBid !== undefined && startBid !== null ? cents(startBid, 'Puja inicial', { min: 100 }) : l.start_bid;
+      const show = storeShow(sellerId);
+      const id = db.insert(
+        `INSERT INTO auctions (show_id, listing_id, seller_id, start_bid, sudden_death, duration, ends_at, created_at)
+         VALUES (?, ?, ?, ?, 0, ?, ?, ?)`,
+        show.id, l.id, sellerId, start, h * 3600, now() + h * 3600 * 1000, now(),
+      );
+      db.run("UPDATE listings SET status = 'in_auction' WHERE id = ?", l.id);
+      return db.get('SELECT * FROM auctions WHERE id = ?', id);
+    });
+    schedule(out);
+    audit(sellerId, 'timed_auction', `#${out.id} (${h} h)`);
+    // Aviso a quien tenga el artículo en favoritos
+    const l = db.get('SELECT title FROM listings WHERE id = ?', out.listing_id);
+    for (const f of db.all('SELECT user_id FROM favorites WHERE listing_id = ? AND user_id != ? LIMIT 500', out.listing_id, sellerId)) {
+      notify(f.user_id, `⏳ "${l.title}" que guardaste entró a subasta desde ${money(out.start_bid)}.`, `#/p/${out.listing_id}`);
+    }
+    return auctionOut(out);
+  }
+
+  /** Subastas por tiempo que terminan pronto (para Explorar y el perfil del vendedor). */
+  function endingSoon({ sellerId, category, limit = 12 } = {}) {
+    const where = ["a.status = 'running'", "s.status = 'store'", 'a.ends_at > ?'];
+    const args = [now()];
+    if (sellerId) { where.push('a.seller_id = ?'); args.push(Number(sellerId)); }
+    if (category) { where.push('l.category = ?'); args.push(String(category)); }
+    return db.all(
+      `SELECT a.* FROM auctions a JOIN shows s ON s.id = a.show_id JOIN listings l ON l.id = a.listing_id JOIN users u ON u.id = a.seller_id
+       WHERE ${where.join(' AND ')} AND u.suspended_at IS NULL ORDER BY a.ends_at LIMIT ?`, ...args, Math.min(50, Number(limit) || 12),
+    ).map((a) => ({ ...auctionOut(a), seller: publicUser(userById(a.seller_id)) }));
+  }
+
   function setAutoBid(userId, auctionId, { max } = {}, meta = {}) {
     const r = db.tx(() => {
       let a = db.get('SELECT * FROM auctions WHERE id = ?', Number(auctionId)) || fail(404, 'Subasta no encontrada');
@@ -1243,9 +1336,10 @@ function createMarket({
     timers.delete(done.a.id);
     const payload = auctionOut(done.a);
     hub.toShow(done.a.show_id, { type: 'auction', auction: payload });
+    const timed = isTimed(done.a);
     if (done.orderId) {
       const winner = userById(done.a.leader_id);
-      systemChat(done.a.show_id, `🏆 @${winner.username} ganó "${done.l.title}" por $${(done.a.current_bid / 100).toFixed(2)}`);
+      if (!timed) systemChat(done.a.show_id, `🏆 @${winner.username} ganó "${done.l.title}" por $${(done.a.current_bid / 100).toFixed(2)}`);
       notify(done.a.seller_id, `Vendiste "${done.l.title}" a @${winner.username}`, '#/tienda/ventas');
       if (winner.card_pm) {
         // Cobro automático a la tarjeta guardada (fuera de la transacción y sin frenar la subasta).
@@ -1253,6 +1347,8 @@ function createMarket({
       } else {
         notify(winner.id, `¡Ganaste "${done.l.title}"! Completa tu pago.`, '#/pedidos');
       }
+    } else if (timed) {
+      notify(done.a.seller_id, `⏳ La subasta de "${done.l.title}" terminó sin pujas. Puedes volver a subastarlo o dejarlo a precio fijo.`, `#/p/${done.l.id}`);
     } else {
       systemChat(done.a.show_id, `"${done.l.title}" quedó sin pujas.`);
     }
@@ -1515,6 +1611,14 @@ function createMarket({
       shippingCost: seller.shipping_cost,
       freeShippingMin: seller.free_ship_min || null,
       pickupLocation: seller.pickup_location,
+      auction: (() => {
+        const a = db.get("SELECT * FROM auctions WHERE listing_id = ? AND status = 'running' ORDER BY id DESC LIMIT 1", l.id);
+        return a ? { ...auctionOut(a), timed: isTimed(a) } : null;
+      })(),
+      myAutoBid: (() => {
+        const a = viewerId && db.get("SELECT id FROM auctions WHERE listing_id = ? AND status = 'running' LIMIT 1", l.id);
+        return a ? autoBidOut(a.id, viewerId) : null;
+      })(),
       myOffer: viewerId ? offerOut(db.get("SELECT * FROM offers WHERE listing_id = ? AND buyer_id = ? AND status IN ('pending','countered') AND expires_at > ? ORDER BY id DESC LIMIT 1", l.id, viewerId, now())) : null,
       pendingOffers: viewerId === l.seller_id ? db.get("SELECT COUNT(*) n FROM offers WHERE listing_id = ? AND status = 'pending' AND expires_at > ?", l.id, now()).n : 0,
       liveShow: live ? { id: live.id, title: live.title } : null,
@@ -3421,7 +3525,7 @@ function createMarket({
   function sharePreview(kind, id) {
     if (kind === 'show') {
       const s = db.get('SELECT * FROM shows WHERE id = ?', Number(id));
-      if (!s) return null;
+      if (!s || s.status === 'store') return null;
       const u = userById(s.seller_id);
       return { title: s.status === 'live' ? `🔴 EN VIVO: ${s.title}` : s.title, description: `${s.description || 'Subastas en vivo de coleccionables'} · @${u.username} en Remate Live`, image: s.cover, hash: `#/show/${s.id}` };
     }
@@ -3507,14 +3611,34 @@ function createMarket({
     return { user: publicUser(other), messages: msgs };
   }
 
+  const dmRate = new Map();
   function sendMessage(userId, toId, body) {
     const to = mustUser(Number(toId));
     if (to.id === userId) fail(400, 'No puedes escribirte a ti mismo');
-    body = str(body, 1000, 'Mensaje');
+    body = str(body, 1000, 'Mensaje').replace(/[\u0000-\u0009\u000b-\u001f\u007f\u200b-\u200f\u202a-\u202e]/g, '');
+    if (!body.trim()) fail(400, 'Mensaje vacío');
+    // Máximo 20 mensajes por minuto (anti-spam)
+    const t = now();
+    const recent = (dmRate.get(userId) || []).filter((x) => t - x < 60000);
+    if (recent.length >= 20) fail(429, 'Estás enviando demasiados mensajes. Espera un minuto.');
+    recent.push(t);
+    dmRate.set(userId, recent);
+    if (dmRate.size > 5000) for (const [k, v] of dmRate) if (!v.length || t - v[v.length - 1] > 60000) dmRate.delete(k);
+    // Con una compra pagada entre ambos pueden coordinar la entrega; si no, se ocultan los datos de contacto.
+    const me = userById(userId);
+    const dealt = isStaff(me) || isStaff(to) || db.get(
+      `SELECT 1 FROM orders WHERE ((buyer_id = ? AND seller_id = ?) OR (buyer_id = ? AND seller_id = ?))
+       AND status IN ('paid','shipped','delivered') LIMIT 1`, userId, to.id, to.id, userId,
+    );
+    let masked = false;
+    if (!dealt) {
+      const mk = maskContact(body);
+      if (mk.masked) { body = mk.text; masked = true; audit(userId, 'contact_masked', `dm a #${to.id}`); }
+    }
     const id = db.insert('INSERT INTO messages (from_id, to_id, body, created_at) VALUES (?, ?, ?, ?)', userId, to.id, body, now());
     const from = userById(userId);
     hub.toUser(to.id, { type: 'dm', from: publicUser(from), message: { id, mine: false, body, createdAt: now() } });
-    return { id, mine: true, body, createdAt: now() };
+    return { id, mine: true, body, createdAt: now(), ...(masked ? { masked: true } : {}) };
   }
 
   // ───────────────────────── Búsquedas guardadas ─────────────────────────
@@ -3706,7 +3830,7 @@ function createMarket({
     adminOrders, adminUserDetail, adminLogoutUser, adminFinance, adminExportCsv, adminBroadcast,
     pushSubscribe, pushUnsubscribe, pushTest, sendPush, aiTurn, aiReport, requestHuman, staffQueue, assignTicket,
     addInternalNote, ticketReport, regenerateReport, adminTeam, adminSetRole,
-    sellerAnalytics, duplicateListing, importListings, sharePreview, setAutoBid, cancelAutoBid,
+    sellerAnalytics, duplicateListing, importListings, sharePreview, setAutoBid, cancelAutoBid, startTimedAuction, endingSoon,
     requestInvoice, markInvoiceIssued, sellerStatement, showLeaderboard, badgesOf,
     makeOffer, respondOffer, buyerOfferAction, listOffers, saveSearch, listSavedSearches, deleteSavedSearch, matchSavedSearches,
     cardSetup, cardConfirm, cardRemove, autoCharge, retryCharge, secondChanceOptions, offerSecondChance, setShowNotes,
@@ -3716,4 +3840,4 @@ function createMarket({
   };
 }
 
-module.exports = { createMarket, AppError, CATEGORIES, CONDITIONS, TICKET_CATEGORIES, trackingUrl };
+module.exports = { maskContact, createMarket, AppError, CATEGORIES, CONDITIONS, TICKET_CATEGORIES, trackingUrl };

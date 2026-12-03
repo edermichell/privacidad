@@ -290,7 +290,7 @@
     }
     if (msg.type === 'notification') {
       state.me.counts.notifications++;
-      const onShow = rt.show && msg.notification.link === `#/show/${rt.show}`;
+      const onShow = (rt.show && msg.notification.link === `#/show/${rt.show}`) || msg.notification.link === location.hash;
       if (!onShow) {
         const t = toast(msg.notification.body, 'ok', 4500);
         if (msg.notification.link) { t.style.cursor = 'pointer'; t.onclick = () => go(msg.notification.link); }
@@ -428,6 +428,33 @@
       <div class="b"><div class="t">${esc(l.title)}</div><div class="p">${money(l.price)}</div>
       <div class="small muted">${esc(l.condition)}${l.quantity > 1 ? ` · ${l.quantity} disp.` : ''}</div></div></a>`;
 
+  /** Tiempo restante legible: "2 d 4 h", "3 h 12 min" o "04:59". */
+  const fmtLeft = (ms) => {
+    if (ms <= 0) return 'Terminó';
+    const t = Math.floor(ms / 1000);
+    const d = Math.floor(t / 86400); const h = Math.floor((t % 86400) / 3600); const m = Math.floor((t % 3600) / 60);
+    if (d) return `${d} d ${h} h`;
+    if (h) return `${h} h ${m} min`;
+    return `${String(m).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
+  };
+  const timedCard = (a) => `<a class="pcard tcard" href="#/p/${a.listingId}">
+      <div class="img">${thumb(a.image)}<span class="t-left ${a.endsAt - a.serverNow < 3600000 ? 'soon' : ''}" data-ends="${a.endsAt}" data-off="${a.serverNow - Date.now()}">⏳ ${fmtLeft(a.endsAt - a.serverNow)}</span></div>
+      <div class="b"><div class="t">${esc(a.title)}</div><div class="p">${money(a.currentBid ?? a.startBid)}</div>
+      <div class="small muted">${a.bidCount ? `🔨 ${a.bidCount} puja${a.bidCount === 1 ? '' : 's'}` : 'Sin pujas todavía'}</div></div></a>`;
+  /** Actualiza cada segundo todos los [data-ends] de la página; devuelve la función de limpieza. */
+  function tickEnds(root = view) {
+    const t = setInterval(() => {
+      $$('[data-ends]', root).forEach((el) => {
+        const left = Number(el.dataset.ends) - (Date.now() + Number(el.dataset.off || 0));
+        el.textContent = `⏳ ${fmtLeft(left)}`;
+        el.classList.toggle('soon', left < 3600000);
+      });
+    }, 1000);
+    return () => clearInterval(t);
+  }
+  const timedRail = (list, title = '⏳ Terminan pronto') => (list && list.length
+    ? `<div class="section"><h2>${title}</h2><p class="small muted" style="margin:-6px 0 0">Subastas por tiempo: puja cuando quieras, aunque no haya transmisión.</p></div><div class="hscroll trail">${list.map(timedCard).join('')}</div>` : '');
+
   const skeletonGrid = (n) => `<div class="grid" aria-busy="true" aria-label="Cargando">${Array.from({ length: n }, () => `<div class="show-card skel-card">
       <div class="seller-line"><span class="av skel"></span><span class="skel skel-line" style="width:60%"></span></div>
       <div class="cover skel"></div><div class="skel skel-line" style="width:90%;margin-top:10px"></div><div class="skel skel-line" style="width:55%"></div></div>`).join('')}</div>`;
@@ -494,30 +521,35 @@
 
   async function pageExplore() {
     const cats = state.config.categories;
-    const live = await api('GET', '/api/shows?status=live');
+    const [live, ending] = await Promise.all([api('GET', '/api/shows?status=live'), api('GET', '/api/auctions/ending?limit=12').catch(() => [])]);
     const counts = {};
     live.forEach((s) => { counts[s.category] = (counts[s.category] || 0) + 1; });
     view.innerHTML = `<div class="topbar"><div class="top-row"><form class="search" id="sf">${I.search}<input name="q" placeholder="Buscar tiendas, shows, artículos" enterkeyhint="search"></form></div><div style="height:12px"></div></div>
+      ${timedRail(ending)}
       <div class="section"><h2>Categorías</h2></div>
       <div class="cat-grid">${cats.map((c) => {
         const [a, b, e] = catStyle(c);
         return `<a class="cat" href="#/c/${encodeURIComponent(c)}" style="background:linear-gradient(135deg,${a},${b})"><span class="e">${e}</span><span>${esc(c)}<br><small>${counts[c] ? `${counts[c]} en vivo` : 'Ver artículos'}</small></span></a>`;
       }).join('')}</div>`;
     $('#sf').onsubmit = (e) => { e.preventDefault(); const q = e.target.q.value.trim(); if (q) go(`#/buscar?q=${encodeURIComponent(q)}`); };
+    return tickEnds();
   }
 
   async function pageCategory({ params }) {
     const cat = params[0];
-    const [shows, items] = await Promise.all([
+    const [shows, items, ending] = await Promise.all([
       api('GET', `/api/shows?status=active&category=${encodeURIComponent(cat)}`),
       api('GET', `/api/listings?category=${encodeURIComponent(cat)}`),
+      api('GET', `/api/auctions/ending?category=${encodeURIComponent(cat)}`).catch(() => []),
     ]);
     view.innerHTML = `${pageHead(cat)}
       <div class="section"><h2>Transmisiones</h2></div>
       ${shows.length ? `<div class="grid">${shows.map(showCard).join('')}</div>` : `<div class="section">${empty('Sin transmisiones en esta categoría', I.live)}</div>`}
+      ${timedRail(ending, '⏳ En subasta')}
       <div class="section"><h2>Comprar ahora</h2></div>
       ${items.length ? `<div class="pgrid">${items.map(productCard).join('')}</div>` : `<div class="section">${empty('Sin artículos todavía')}</div>`}`;
     bindBack();
+    return tickEnds();
   }
 
   async function pageSearch({ query }) {
@@ -691,7 +723,7 @@
       const body = input.value.trim();
       if (!body) return;
       input.value = '';
-      try { await api('POST', `/api/shows/${showId}/chat`, { body }); } catch (err) { fail(err); input.value = body; }
+      try { const r = await api('POST', `/api/shows/${showId}/chat`, { body }); if (r && r.masked) toast('🔒 Ocultamos datos de contacto: paga siempre dentro de Remate Live para tener compra protegida.', 'err', 5000); } catch (err) { fail(err); input.value = body; }
     };
 
     // Seguir
@@ -1381,7 +1413,7 @@
       <div class="row" style="margin-top:16px;align-items:flex-start"><h2 class="grow" style="margin:0 0 4px;display:block">${esc(l.title)}</h2>
         <button class="fav-btn" id="lshare" aria-label="Compartir">${I.share}</button>
         ${mine ? '' : `<button class="fav-btn ${d.favorited ? 'on' : ''}" id="fav" aria-pressed="${d.favorited}" aria-label="Guardar en favoritos">${I.heart}<span>${d.favorites || ''}</span></button>`}</div>
-      <div class="big-price">${money(l.price)}</div>
+      ${d.auction ? '<div class="tauc" id="tauc"></div>' : `<div class="big-price">${money(l.price)}</div>`}
       <div class="row small muted" style="margin:6px 0 14px"><span class="pill">${esc(l.condition)}</span><span>${esc(l.category)}</span><span>· ${l.quantity} disponible${l.quantity === 1 ? '' : 's'}</span></div>
       ${d.liveShow ? `<a class="item" href="#/show/${d.liveShow.id}" style="border:1px solid var(--live)"><span class="pill live">EN VIVO</span><div class="grow ellipsis">${esc(d.liveShow.title)}</div>${I.chev}</a>` : ''}
       ${l.description ? `<p style="white-space:pre-wrap">${esc(l.description)}</p>` : ''}
@@ -1390,7 +1422,7 @@
       <div class="meta">${I.box}<span>Envío nacional ${money(d.shippingCost)}${d.freeShippingMin ? ` · <b class="free-ship">🚚 gratis desde ${money(d.freeShippingMin)}</b>` : ''}</span></div>
       ${d.pickupLocation ? `<div class="meta">${I.home}<span>Entrega en persona: ${esc(d.pickupLocation)}</span></div>` : ''}
       <div style="height:16px"></div>
-      ${mine ? `<a class="btn ghost block" href="#/tienda/publicar/${l.id}">Editar publicación</a>`
+      ${d.auction ? '' : mine ? `<a class="btn ghost block" href="#/tienda/publicar/${l.id}">Editar publicación</a>${l.status === 'available' ? '<button class="btn gold block" id="tstart" style="margin-top:8px">⏳ Subastar por tiempo</button>' : ''}`
         : l.status === 'available' && l.allowBuyNow ? '<button class="btn primary block" id="buy">Comprar ahora</button>' : '<button class="btn block" disabled>No disponible</button>'}
       ${mine && d.pendingOffers ? `<a class="btn ghost block" href="#/ofertas" style="margin-top:8px">💬 Tienes ${d.pendingOffers} oferta${d.pendingOffers === 1 ? '' : 's'} por responder</a>` : ''}
       ${!mine && l.status === 'available' && l.allowBuyNow ? (d.myOffer ? `<div class="offer-state ${d.myOffer.status}">
@@ -1409,11 +1441,11 @@
     if (b) b.onclick = () => buyFlow(l, d.liveShow && d.liveShow.id);
     $('#lshare').onclick = () => shareLink(`/a/${l.id}`, l.title, `${l.title} por ${money(l.price)} en Remate Live`);
     const ob = $('#offer');
-    if (ob) ob.onclick = () => offerSheet(l, () => pageListing({ params }));
+    if (ob) ob.onclick = () => offerSheet(l, () => router());
     $$('[data-oa]').forEach((x) => { x.onclick = async () => {
       try {
         const r = await api('POST', `/api/offers/${d.myOffer.id}/action`, { action: x.dataset.oa });
-        if (x.dataset.oa === 'accept') { toast('🤝 ¡Trato hecho!', 'ok'); go(`#/pedido/${r.orderId}`); } else { toast('Oferta retirada'); pageListing({ params }); }
+        if (x.dataset.oa === 'accept') { toast('🤝 ¡Trato hecho!', 'ok'); go(`#/pedido/${r.orderId}`); } else { toast('Oferta retirada'); router(); }
       } catch (e) { fail(e); }
     }; });
     bindGallery(view);
@@ -1429,6 +1461,132 @@
         if (on) { fv.classList.add('pop'); setTimeout(() => fv.classList.remove('pop'), 500); toast('Guardado en favoritos 💜'); }
       } catch (e) { fail(e); }
     };
+    const ts = $('#tstart');
+    if (ts) ts.onclick = () => timedAuctionSheet(l);
+    if (d.auction) return timedAuctionBlock(d, l);
+  }
+
+  /** Vendedor: pone una publicación en subasta de 1 hora a 7 días. */
+  function timedAuctionSheet(l) {
+    const opts = [[1, '1 hora'], [6, '6 horas'], [24, '1 día'], [72, '3 días'], [168, '7 días']];
+    const s = sheet(`<h3>⏳ Subastar por tiempo</h3>
+      <p class="small muted" style="margin-top:0">Pon <b>${esc(l.title)}</b> en subasta aunque no estés transmitiendo. Termina sola y se cobra al ganador como en un show. Si alguien puja en los últimos 2 minutos, se alarga 2 minutos más.</p>
+      <form class="stack" id="tf"><label class="f">Puja inicial<div class="money-in"><input class="in" name="start" inputmode="decimal" value="${esc(centsToInput(l.startBid || Math.max(100, Math.round(l.price / 2))))}" required></div></label>
+        <div class="small muted">Duración</div><div class="chips" style="padding:0;flex-wrap:wrap;overflow:visible" id="tdur">${opts.map(([h, t]) => `<button type="button" class="chip ${h === 24 ? 'on' : ''}" data-h="${h}">${t}</button>`).join('')}</div>
+        <button class="btn gold block">Iniciar subasta</button></form>`);
+    let hours = 24;
+    $$('[data-h]', s.el).forEach((c) => { c.onclick = () => { hours = Number(c.dataset.h); $$('[data-h]', s.el).forEach((x) => x.classList.toggle('on', x === c)); }; });
+    $('#tf', s.el).onsubmit = async (e) => {
+      e.preventDefault();
+      const btn = e.target.querySelector('button.gold');
+      btn.disabled = true;
+      try {
+        await api('POST', `/api/listings/${l.id}/timed-auction`, { startBid: toCents(e.target.start.value), hours });
+        s.close(); sfx.mine && sfx.mine(); toast('⏳ ¡Subasta iniciada! Avisamos a quien lo tenía en favoritos.', 'ok', 4000);
+        router();
+      } catch (err) { btn.disabled = false; fail(err); }
+    };
+  }
+
+  /** Bloque en vivo de una subasta por tiempo dentro de la página del artículo. */
+  function timedAuctionBlock(d, l) {
+    let auc = d.auction;
+    let myAuto = d.myAutoBid || null;
+    let off = auc.serverNow - Date.now();
+    let shown = auc.currentBid ?? auc.startBid;
+    const mine = state.me && state.me.id === d.seller.id;
+    const el = $('#tauc');
+    const left = () => auc.endsAt - (Date.now() + off);
+    function render(bump) {
+      if (!el.isConnected) return;
+      const running = auc.status === 'running';
+      const price = auc.currentBid ?? auc.startBid;
+      const leading = state.me && auc.leader && auc.leader.id === state.me.id;
+      el.className = `tauc ${running ? '' : 'done'} ${leading ? 'leading' : ''}`;
+      el.innerHTML = `<div class="tauc-top"><span class="pill gold">⏳ Subasta</span><span class="small muted" style="text-align:right">${running ? `Termina ${esc(fmtDate(auc.endsAt))}` : 'Terminada'}</span></div>
+        <div class="tauc-mid"><div><div class="small muted">${auc.currentBid == null ? 'Puja inicial' : 'Puja actual'}</div><div class="big-price" id="tprice">${money(shown)}</div></div>
+          <div class="tauc-left ${running && left() < 3600000 ? 'soon' : ''}" id="tleft">${running ? fmtLeft(left()) : '🔨'}</div></div>
+        <div class="small" style="margin:2px 0 10px">${!running ? (auc.status === 'sold' ? `🏆 Vendido a @${esc(auc.leader.username)} por ${money(price)}` : 'Terminó sin pujas')
+          : leading ? '<b class="ok-t">🎉 Vas ganando</b>' : auc.leader ? `@${esc(auc.leader.username)} va ganando` : 'Nadie ha pujado: ¡sé el primero!'} · ${auc.bidCount} puja${auc.bidCount === 1 ? '' : 's'}</div>
+        ${running && !mine ? `<div class="btns"><button class="btn primary" id="tbid">Pujar ${money(auc.minNext)}</button><button class="btn ghost" id="tother" style="flex:0 0 auto">Otra cantidad</button></div>
+          <button class="btn ghost block" id="tauto" style="margin-top:8px">${myAuto ? `⚡ Puja automática hasta ${money(myAuto.max)} · cambiar` : '⚡ Puja automática (pujamos por ti)'}</button>` : ''}
+        ${running && mine ? '<p class="small muted" style="margin:0">Es tu subasta: te avisamos con cada puja y al terminar.</p>' : ''}`;
+      if (bump && price !== shown) { rollMoney($('#tprice', el), shown, price); el.classList.remove('bumped'); void el.offsetWidth; el.classList.add('bumped'); }
+      shown = price;
+      const b = $('#tbid', el);
+      if (b) b.onclick = () => bid(auc.minNext);
+      const o = $('#tother', el);
+      if (o) o.onclick = () => {
+        const s = sheet(`<h3>Tu puja</h3><form class="stack" id="tof"><div class="money-in"><input class="in" name="a" inputmode="decimal" value="${esc(centsToInput(auc.minNext))}" required></div>
+          <p class="small muted">Mínimo ${money(auc.minNext)}. Una puja es un compromiso de compra.</p><button class="btn primary block">Pujar</button></form>`);
+        $('#tof', s.el).onsubmit = (e) => { e.preventDefault(); s.close(); bid(toCents(e.target.a.value)); };
+      };
+      const a = $('#tauto', el);
+      if (a) a.onclick = () => autoSheet();
+    }
+    async function bid(amount) {
+      if (!requireLogin()) return;
+      if (!Number.isFinite(amount)) return toast('Monto inválido', 'err');
+      try {
+        const r = await api('POST', `/api/auctions/${auc.id}/bid`, { amount });
+        if (navigator.vibrate) navigator.vibrate(30);
+        auc = r; off = r.serverNow - Date.now(); render(true); sfx.mine();
+        toast(r.leader && r.leader.id === state.me.id ? '🔨 ¡Vas ganando!' : '⚡ Otra puja automática respondió más alto', r.leader && r.leader.id === state.me.id ? 'ok' : 'err');
+      } catch (e) {
+        if (e.code === 'card_required' || e.code === 'address_required') return cardSheet({ reason: e.message, onDone: () => bid(amount) });
+        fail(e);
+      }
+    }
+    function autoSheet() {
+      if (!requireLogin()) return;
+      const base = auc.minNext;
+      const s = sheet(`<h3>⚡ Puja automática</h3>
+        <p class="small muted" style="margin-top:0">Dinos lo máximo que pagarías. Pujamos por ti con el mínimo necesario cada vez que alguien te supere, <b>sin pasar de tu máximo</b>, aunque no estés conectado. Nadie ve tu máximo.</p>
+        <form class="stack" id="taf"><div class="money-in"><input class="in" name="a" inputmode="decimal" value="${esc(centsToInput(myAuto ? myAuto.max : Math.ceil((base * 1.5) / 5000) * 5000))}" required></div>
+        <button class="btn primary block">Activar hasta este monto</button>${myAuto ? '<button type="button" class="btn ghost block" id="tacancel">Desactivar</button>' : ''}</form>`);
+      $('#taf', s.el).onsubmit = async (e) => {
+        e.preventDefault();
+        try {
+          const r = await api('PUT', `/api/auctions/${auc.id}/auto`, { max: toCents(e.target.a.value) });
+          s.close(); myAuto = r.autoBid; auc = r.auction; off = r.auction.serverNow - Date.now(); render(true); sfx.mine();
+          toast(r.auction.leader && r.auction.leader.id === state.me.id ? '⚡ Vas ganando con tu puja automática' : '⚡ Activa: alguien tiene un máximo mayor', 'ok', 4000);
+        } catch (err) {
+          if (err.code === 'card_required' || err.code === 'address_required') { s.close(); return cardSheet({ reason: err.message, onDone: () => autoSheet() }); }
+          fail(err);
+        }
+      };
+      const c = $('#tacancel', s.el);
+      if (c) c.onclick = async () => { try { await api('DELETE', `/api/auctions/${auc.id}/auto`); myAuto = null; s.close(); render(); toast('Puja automática desactivada'); } catch (err) { fail(err); } };
+    }
+    render();
+    // Tiempo real: la sala interna de la subasta (no es una transmisión).
+    rtJoin(auc.showId);
+    const offRt = rtOn((msg) => {
+      if (msg.type === '_open') rtJoin(auc.showId);
+      else if (msg.type === 'auction' && msg.auction && msg.auction.id === auc.id) {
+        const before = auc.leader && auc.leader.id;
+        auc = msg.auction; off = auc.serverNow - Date.now();
+        if (auc.status === 'running' && before && state.me && before === state.me.id && (!auc.leader || auc.leader.id !== state.me.id)) { sfx.outbid && sfx.outbid(); toast('😮 Te superaron', 'err'); }
+        if (auc.status === 'sold' && auc.leader && state.me && auc.leader.id === state.me.id) { sfx.win && sfx.win(); toast('🏆 ¡Ganaste la subasta!', 'ok', 5000); }
+        render(true);
+      }
+    });
+    let refetching = false;
+    const t = setInterval(async () => {
+      const lt = $('#tleft', el);
+      if (!lt || auc.status !== 'running') return;
+      const ms = left();
+      lt.textContent = fmtLeft(ms);
+      lt.classList.toggle('soon', ms < 3600000);
+      lt.classList.toggle('final', ms < 60000);
+      if (ms < -3000 && !refetching) {
+        // Por si se perdió el aviso de cierre: se consulta el estado real.
+        refetching = true;
+        try { const r = await api('GET', `/api/listings/${l.id}`); if (!r.auction || r.auction.id !== auc.id) { router(); return; } auc = r.auction; render(); } catch { /* se reintenta */ }
+        refetching = false;
+      }
+    }, 1000);
+    return () => { clearInterval(t); offRt(); rtLeave(); };
   }
 
   /** Carrusel de fotos con puntos y vista ampliada. */
@@ -1483,6 +1641,7 @@
       </div>
       <div class="section"><h2>Transmisiones</h2></div>
       ${d.shows.length ? `<div class="grid">${d.shows.map(showCard).join('')}</div>` : `<div class="section">${empty('Sin transmisiones próximas', I.cal)}</div>`}
+      ${timedRail(d.timedAuctions, '⏳ Subastas abiertas')}
       <div class="section"><h2>Tienda</h2></div>
       ${d.listings.length ? `<div class="pgrid">${d.listings.map(productCard).join('')}</div>` : `<div class="section">${empty('Sin artículos a la venta')}</div>`}
       ${d.reviews.length ? `<div class="section"><h2>Reseñas</h2><div class="list">${d.reviews.map((r) => `<div class="item"><div class="grow"><div class="stars">${'★'.repeat(r.rating)}${'☆'.repeat(5 - r.rating)}</div>${r.comment ? `<div>${esc(r.comment)}</div>` : ''}<div class="small muted">@${esc(r.username)} · ${ago(r.createdAt)}</div></div></div>`).join('')}</div></div>` : ''}`;
@@ -1495,6 +1654,7 @@
       const on = f.textContent !== 'Siguiendo';
       try { await api(on ? 'POST' : 'DELETE', `/api/users/${u.id}/follow`); f.textContent = on ? 'Siguiendo' : 'Seguir'; f.className = `btn ${on ? 'ghost' : 'primary'}`; } catch (e) { fail(e); }
     };
+    return tickEnds();
   }
 
   // ─────────── Pedidos (comprador) ───────────
@@ -2819,7 +2979,7 @@
       const body = e.target.body.value.trim();
       if (!body) return;
       e.target.body.value = '';
-      try { add(await api('POST', `/api/messages/${otherId}`, { body })); } catch (err) { fail(err); e.target.body.value = body; }
+      try { const r = await api('POST', `/api/messages/${otherId}`, { body }); add(r); if (r.masked) toast('🔒 Ocultamos datos de contacto: paga siempre dentro de Remate Live para tener compra protegida.', 'err', 5000); } catch (err) { fail(err); e.target.body.value = body; }
     };
     const off = rtOn((m) => { if (m.type === 'dm' && m.from.id === otherId) { add(m.message); api('GET', `/api/messages/${otherId}`).catch(() => {}); } });
     return () => { off(); document.body.classList.remove('immersive'); };

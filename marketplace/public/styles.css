@@ -1016,3 +1016,28 @@ a.item, .btn-item { transition: transform .15s ease, border-color .15s ease, bac
 .final-count { position: absolute; left: 50%; top: 38%; transform: translate(-50%, -50%); z-index: 8; pointer-events: none; font: 900 140px/1 system-ui; color: #fff; text-shadow: 0 0 30px rgba(255,59,78,.9), 0 0 60px rgba(255,59,78,.6), 0 6px 20px rgba(0,0,0,.6); }
 .final-count.pulse { animation: countPulse .9s ease-out; }
 @keyframes countPulse { 0% { transform: translate(-50%, -50%) scale(1.8); opacity: 0; } 25% { opacity: 1; } 100% { transform: translate(-50%, -50%) scale(.9); opacity: .15; } }
+
+/* ───────── Subastas por tiempo ───────── */
+.pill.gold { background: rgba(255,196,64,.16); color: #ffd36b; }
+.ok-t { color: var(--ok); }
+.trail { grid-auto-columns: 42%; }
+@media (min-width: 700px) { .trail { grid-auto-columns: 200px; } }
+.tcard { position: relative; }
+.tcard .img { position: relative; }
+.t-left { position: absolute; left: 8px; bottom: 8px; padding: 4px 9px; border-radius: 999px; font-size: 12px; font-weight: 800; color: #fff;
+  background: rgba(10,8,20,.72); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); font-variant-numeric: tabular-nums; }
+.t-left.soon { background: linear-gradient(120deg, #ff3b4e, #ff7a3d); box-shadow: 0 4px 14px rgba(255,59,78,.35); }
+.tauc { margin: 6px 0 4px; padding: 14px; border-radius: 18px; border: 1px solid rgba(255,196,64,.35);
+  background: radial-gradient(120% 140% at 100% 0%, rgba(255,196,64,.14), transparent 55%), var(--card); transition: border-color .3s, box-shadow .3s; }
+.tauc.leading { border-color: rgba(47,209,139,.55); box-shadow: 0 0 0 3px rgba(47,209,139,.12); }
+.tauc.done { border-color: var(--line, rgba(255,255,255,.08)); opacity: .92; }
+.tauc.bumped { animation: taucBump .5s ease; }
+@keyframes taucBump { 0% { transform: scale(1); } 35% { transform: scale(1.015); box-shadow: 0 0 0 6px rgba(255,196,64,.22); } 100% { transform: scale(1); } }
+.tauc-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+.tauc-mid { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; }
+.tauc-mid .big-price { margin: 0; }
+.tauc-left { font-size: 22px; font-weight: 900; font-variant-numeric: tabular-nums; padding: 6px 12px; border-radius: 12px; background: var(--card-2); white-space: nowrap; }
+.tauc-left.soon { color: #ffb020; }
+.tauc-left.final { color: #fff; background: linear-gradient(120deg, #ff3b4e, #ff7a3d); animation: pulse 1s infinite; }
+@media (prefers-reduced-motion: reduce) { .tauc.bumped, .tauc-left.final { animation: none; } }
+.pill.gold { white-space: nowrap; }

@@ -454,6 +454,15 @@ const MIGRATIONS = [
   );
   ALTER TABLE bids ADD COLUMN auto INTEGER NOT NULL DEFAULT 0;
   `,
+  `
+  -- Rendimiento: reportes por fecha de pago y subastas por tiempo (fuera de un show)
+  CREATE INDEX IF NOT EXISTS orders_paid ON orders(paid_at);
+  CREATE INDEX IF NOT EXISTS orders_status_paid ON orders(status, paid_at);
+  CREATE INDEX IF NOT EXISTS orders_listing ON orders(listing_id);
+  CREATE INDEX IF NOT EXISTS orders_show ON orders(show_id, status);
+  CREATE INDEX IF NOT EXISTS auctions_running ON auctions(status, ends_at);
+  CREATE INDEX IF NOT EXISTS auctions_listing ON auctions(listing_id, status);
+  `,
 ];
 
 function migrate(raw) {

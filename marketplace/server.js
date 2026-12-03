@@ -230,6 +230,8 @@ function createApp({
   }), pub);
   route('POST', '/api/listings', ({ user, body }) => market.createListing(user.id, body));
   route('GET', '/api/listings/:id', ({ params, user, req }) => market.getListing(params.id, user && user.id, { viewKey: ipOf(req) }), pub);
+  route('POST', '/api/listings/:id/timed-auction', ({ user, params, body }) => market.startTimedAuction(user.id, params.id, body));
+  route('GET', '/api/auctions/ending', ({ query }) => market.endingSoon({ category: query.get('category') || undefined, limit: query.get('limit') }), pub);
   route('POST', '/api/listings/:id/duplicate', ({ user, params }) => market.duplicateListing(user.id, params.id));
   route('POST', '/api/listings/import', ({ user, body }) => market.importListings(user.id, body), { rate: 'upload' });
   route('POST', '/api/listings/:id/favorite', ({ user, params, body }) => market.setFavorite(user.id, params.id, body.on !== false));
@@ -371,8 +373,17 @@ function createApp({
   }
 
   function sendJson(res, status, data) {
-    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-    res.end(JSON.stringify(data === undefined ? null : data));
+    const body = JSON.stringify(data === undefined ? null : data);
+    const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', Vary: 'Accept-Encoding' };
+    // Respuestas grandes (listas de pedidos, publicaciones…) viajan comprimidas: ~10 veces menos datos móviles.
+    if (res.acceptGzip && body.length > 1400) {
+      const gz = zlib.gzipSync(body, { level: 5 });
+      res.writeHead(status, { ...headers, 'Content-Encoding': 'gzip', 'Content-Length': gz.length });
+      res.end(gz);
+      return;
+    }
+    res.writeHead(status, headers);
+    res.end(body);
   }
 
   // ── Archivos de la interfaz comprimidos (brotli / gzip) y con ETag, guardados en memoria ──
@@ -507,6 +518,7 @@ function createApp({
 
   const server = http.createServer(async (req, res) => {
     securityHeaders(res, { secure: secureCookies });
+    res.acceptGzip = /\bgzip\b/.test(String(req.headers['accept-encoding'] || ''));
     let url;
     try { url = new URL(req.url, 'http://localhost'); } catch { res.writeHead(400); res.end(); return; }
     try {
