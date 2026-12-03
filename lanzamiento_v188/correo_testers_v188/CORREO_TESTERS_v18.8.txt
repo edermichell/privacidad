@@ -1,0 +1,20 @@
+Asunto: Último Refugio v18.8 «Pantalla despejada» — ¿se ve mejor en las peleas?
+
+Hola equipo:
+
+La v18.8 limpia la pantalla en plena pelea. Antes, en el teléfono, el tutorial, los avisos y el cartel de logro tapaban al personaje justo cuando más falta hacía verlo.
+
+LO NUEVO
+- En plena pelea: el tutorial se queda solo con el título, los avisos se ven más tenues (los de peligro no) y los logros salen al terminar.
+- Como mucho 2 avisos a la vez en el teléfono.
+- Fabricar: los nombres de las mesas ya no se cortan.
+- Incluye la 18.7: todo el juego con mando (Xbox o genérico).
+
+QUÉ NECESITO QUE PRUEBEN
+1. Peleen contra un grupo de zombis en los primeros minutos (con el tutorial puesto). ¿Ven mejor la pelea?
+2. ¿Echan de menos algún aviso que antes leían en plena pelea?
+3. ¿Algo de la pantalla les sigue estorbando? Mándenme captura.
+
+¡Gracias!
+
+[PEGAR AQUÍ el enlace de la prueba cerrada]

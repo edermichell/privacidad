@@ -1,0 +1,15 @@
+PLAY CONSOLE → «¿Qué novedades hay en esta versión?» (máximo 500 caracteres por idioma)
+
+--- Español (Latinoamérica / España) ---
+Novedades de la v18.8:
+• En plena pelea la pantalla queda despejada: el tutorial se reduce y los logros esperan a que termine.
+• Como mucho 2 avisos a la vez en el teléfono.
+• Fabricar más legible: los nombres no se cortan.
+• Incluye la 18.7: juega con mando (Xbox o genérico) en todo el juego, menús incluidos.
+
+--- English (optional) ---
+What's new in v18.8:
+• The screen stays clear during fights: the tutorial shrinks and achievements wait until it's over.
+• At most 2 notices at once on phones.
+• Easier-to-read crafting: names are no longer cut off.
+• Includes 18.7: play with a controller (Xbox or generic) everywhere, menus included.
