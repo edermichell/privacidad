@@ -1182,3 +1182,53 @@ a.item, .btn-item { transition: transform .15s ease, border-color .15s ease, bac
 .host-tools.sched { grid-template-columns: 1.2fr 1.2fr 1fr; }
 .host-tools .btn { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .host-tools:has(#t-mic) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+/* ── Ronda 16: alta de vendedor y personal ── */
+.wiz-steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.ws { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.ws i { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-weight: 800; background: var(--card-2); flex-shrink: 0; }
+.ws.on { color: var(--text); font-weight: 700; }
+.ws.on i { background: linear-gradient(135deg, #8b6cff, #ff4fa3); color: #fff; box-shadow: 0 0 0 4px rgba(139,108,255,.2); }
+.ws.done i { background: #2fd18b; color: #062b14; }
+.wiz-bar { height: 4px; border-radius: 4px; background: var(--card-2); margin-top: 12px; overflow: hidden; }
+.wiz-bar i { display: block; height: 100%; background: linear-gradient(90deg, #8b6cff, #ff4fa3); transition: width .4s ease; }
+.wiz-head { text-align: center; }
+.wiz-head h2 { margin: 6px 0 4px; }
+.wiz-head p { margin: 0; }
+.wh-e { font-size: 44px; display: inline-block; animation: catIn .5s ease both; }
+.chips.wrap { flex-wrap: wrap; overflow: visible; padding: 0; }
+.chip.on { background: linear-gradient(135deg, #8b6cff, #6a4dff); color: #fff; border-color: transparent; }
+.exp-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.exp { display: flex; align-items: center; gap: 8px; text-align: left; padding: 12px; border-radius: 14px; background: var(--card); border: 1.5px solid rgba(255,255,255,.08); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.exp span { font-size: 22px; }
+.exp.on { border-color: #8b6cff; background: rgba(139,108,255,.14); }
+.commit { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.commit li { padding: 12px 14px; border-radius: 14px; background: var(--card); line-height: 1.45; font-size: 14px; }
+.terms-check { display: flex; gap: 10px; align-items: flex-start; padding: 14px; border-radius: 14px; border: 1.5px solid rgba(139,108,255,.4); background: rgba(139,108,255,.08); line-height: 1.45; cursor: pointer; }
+.terms-check a { color: #b9a6ff; }
+.done-burst { font-size: 72px; animation: catIn .6s cubic-bezier(.2,1.6,.4,1) both; }
+.checklist .ck { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; background: rgba(139,108,255,.2); color: #b9a6ff; flex-shrink: 0; }
+.become-seller { display: flex; align-items: center; gap: 12px; padding: 16px; border-radius: 18px; color: var(--text); text-decoration: none; background: linear-gradient(120deg, #3b1d6e, #6a1f4f); }
+.become-seller .bs-e { font-size: 30px; }
+.become-seller svg { width: 20px; height: 20px; }
+.pw-rules { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; }
+.pw-rules li::before { content: '○ '; }
+.pw-rules li.ok { color: #2fd18b; }
+.pw-rules li.ok::before { content: '✓ '; }
+.staff-row { align-items: flex-start; }
+.perm-table { border-radius: 14px; overflow: hidden; border: 1px solid rgba(255,255,255,.08); font-size: 13px; }
+.pt-row { display: grid; grid-template-columns: 1fr 58px 62px 52px; gap: 6px; padding: 9px 12px; border-top: 1px solid rgba(255,255,255,.06); align-items: center; }
+.pt-row.head { border-top: 0; background: rgba(255,255,255,.05); font-weight: 700; }
+.pt-row span:not(:first-child) { text-align: center; }
+.pt-row .ok { color: #2fd18b; font-weight: 800; }
+.pt-row .no { color: var(--muted); }
+.cred { display: grid; gap: 10px; padding: 14px; margin-bottom: 12px; border-radius: 14px; background: rgba(47,209,139,.08); border: 1px solid rgba(47,209,139,.35); }
+.cred div { display: grid; gap: 2px; }
+.cred b { font-size: 18px; letter-spacing: .5px; user-select: all; }
+.role-pick { display: grid; gap: 8px; }
+.role-pick label { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border-radius: 14px; background: var(--card); border: 1.5px solid rgba(255,255,255,.08); cursor: pointer; }
+.role-pick label:has(input:checked) { border-color: #8b6cff; background: rgba(139,108,255,.12); }
+.role-pick input { accent-color: #8b6cff; margin-top: 3px; }
+.role-pick span { display: grid; gap: 2px; }
+.role-pick small { color: var(--muted); }
+.pw-mode button.on { background: var(--card-2); color: var(--text); }

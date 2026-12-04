@@ -77,6 +77,7 @@ function createApp({
   payments,
   stripePublishableKey = null,
   requireSellerPayouts = false,
+  sellerSignup = false, // las cuentas nacen como comprador; vender requiere el alta de vendedor
   rateLimits = true,
   captcha = false, //  captcha anti-bots (prueba de trabajo) en registro y tras fallos de inicio de sesión
   breachCheck = false, // revisar contraseñas filtradas (Have I Been Pwned); en producción se activa desde configFromEnv
@@ -115,7 +116,7 @@ function createApp({
     try { pushProvider = createPush({ dataDir, subject: publicUrl || undefined }); } catch (e) { console.error('Push no disponible:', e.message); pushProvider = null; }
   }
   market = createMarket({
-    db, hub, commissionRate, payments: provider, requireSellerPayouts, requireCardToBid, ai, push: pushProvider,
+    db, hub, commissionRate, payments: provider, requireSellerPayouts, requireCardToBid, ai, push: pushProvider, sellerSignup,
     ...(newSellerHoldMs != null ? { newSellerHoldMs } : {}),
   });
   market.resumeAuctions();
@@ -161,6 +162,7 @@ function createApp({
     routes.push({ method, re, keys, handler, auth, rate });
   };
   const pub = { auth: false };
+  const PENDING_PW_OK = new Set(['GET /api/me', 'POST /api/me/password', 'POST /api/auth/logout', 'GET /api/config', 'GET /api/captcha', 'GET /api/health']);
   const meta = (req) => ({ ip: ipOf(req), userAgent: String(req.headers['user-agent'] || '') });
 
   route('GET', '/api/health', () => ({ ok: true, version: VERSION }), pub);
@@ -349,6 +351,16 @@ function createApp({
   route('GET', '/api/admin/held', ({ user }) => market.adminHeldOrders(user.id));
   route('GET', '/api/admin/security', ({ user }) => market.adminSecurity(user.id));
   route('GET', '/api/admin/team', ({ user }) => market.adminTeam(user.id));
+  route('POST', '/api/admin/staff', async ({ user, body }) => {
+    if (body && body.password) await assertNotBreached(body.password);
+    return market.createStaffAccount(user.id, body);
+  }, { rate: 'sensitive' });
+  route('POST', '/api/admin/staff/:id/password', async ({ user, params, body }) => {
+    if (body && body.password) await assertNotBreached(body.password);
+    return market.resetStaffPassword(user.id, params.id, body);
+  }, { rate: 'sensitive' });
+  route('PATCH', '/api/admin/staff/:id', ({ user, params, body }) => market.updateStaff(user.id, params.id, body));
+  route('POST', '/api/me/seller', ({ user, body }) => market.becomeSeller(user.id, body), { rate: 'sensitive' });
   route('POST', '/api/admin/users/:id/role', ({ user, params, body }) => market.adminSetRole(user.id, params.id, body), { rate: 'sensitive' });
   route('GET', '/api/admin/version', ({ user }) => { market.adminOverview(user.id); return { version: VERSION, startedAt: STARTED_AT }; });
   route('GET', '/api/admin/orders', ({ user, query }) => market.adminOrders(user.id, { q: query.get('q'), filter: query.get('filter') }));
@@ -558,6 +570,10 @@ function createApp({
       if (!body || typeof body !== 'object' || Array.isArray(body)) body = {};
     }
     if (r.auth && !user) return sendJson(res, 401, { error: 'Inicia sesión para continuar' });
+    // Contraseña temporal (personal creado por administración): solo puede cambiarla o salir.
+    if (user && user.must_change_password && !PENDING_PW_OK.has(`${req.method} ${url.pathname}`)) {
+      return sendJson(res, 403, { error: 'Cambia tu contraseña temporal para continuar', code: 'password_change_required' });
+    }
     if (r.rate && user) limit(r.rate, user.id);
     const out = await r.handler({ req, res, params, query: url.searchParams, body, user, token });
     if (!res.headersSent) sendJson(res, 200, out); // algunas rutas (CSV) responden por su cuenta
@@ -681,6 +697,8 @@ function configFromEnv(env = process.env) {
     breachCheck: env.BREACH_CHECK !== '0',
     captcha: env.CAPTCHA !== '0',
     stripePublishableKey: payments.name === 'stripe' ? env.STRIPE_PUBLISHABLE_KEY : null,
+    // Cuentas de comprador por defecto con alta de vendedor (SELLER_SIGNUP=0 deja vender a todos)
+    sellerSignup: env.SELLER_SIGNUP !== '0',
     requireSellerPayouts: env.REQUIRE_SELLER_PAYOUTS ? env.REQUIRE_SELLER_PAYOUTS === '1' : payments.name === 'stripe',
     // Tarjeta guardada obligatoria para pujar (por defecto: sí con Stripe real).
     requireCardToBid: env.REQUIRE_CARD_TO_BID ? env.REQUIRE_CARD_TO_BID === '1' : null,

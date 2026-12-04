@@ -162,6 +162,7 @@
       e.status = res.status;
       if (data && data.code) e.code = data.code;
       if (res.status === 401 && state.me) { state.me = null; updateBadges(); }
+      if (e.code === 'password_change_required' && state.me && !state.me.mustChangePassword) { state.me.mustChangePassword = true; setTimeout(router, 0); }
       throw e;
     }
     return data;
@@ -323,6 +324,12 @@
 
   function updateBadges() {
     const c = (state.me && state.me.counts) || {};
+    const shopTab = $('#tabbar a[data-tab=shop]');
+    if (shopTab) {
+      const seller = !!(state.me && state.me.isSeller);
+      shopTab.setAttribute('href', seller ? '#/tienda' : '#/vender');
+      $('span', shopTab).textContent = seller ? 'Mi tienda' : 'Vender';
+    }
     $$('[data-count]').forEach((el) => {
       const n = c[el.dataset.count] || 0;
       el.textContent = n ? (n > 99 ? '99+' : n) : '';
@@ -2838,6 +2845,135 @@
     return out;
   }
 
+  // ─────────── Alta de vendedor (asistente en 3 pasos) ───────────
+  async function pageSellerSignup({ query }) {
+    if (!requireLogin()) return;
+    const me = state.me;
+    if (me.isSeller) { go('#/tienda'); return; }
+    const code = (query.get('code') || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 12);
+    const rate = (state.config.commissionRate * 100).toLocaleString('es-MX', { maximumFractionDigits: 1 });
+    const EXP = state.config.sellerExperience || { nuevo: 'Empiezo a vender', otro: 'Otro' };
+    const EXP_ICON = { nuevo: '🌱', facebook: '📘', instagram: '📸', marketplace: '🛒', tienda: '🏬', otro: '✨' };
+    const data = { storeName: me.displayName || me.username, city: '', categories: [], experience: '', acceptTerms: false };
+    let step = 0;
+    const STEPS = ['Tu tienda', 'Qué vendes', 'Compromisos'];
+    function paint() {
+      view.innerHTML = `${pageHead('Conviértete en vendedor')}
+        <div class="section"><div class="wiz-steps">${STEPS.map((t, i) => `<div class="ws ${i < step ? 'done' : i === step ? 'on' : ''}"><i>${i < step ? '✓' : i + 1}</i><span>${t}</span></div>`).join('')}</div>
+        <div class="wiz-bar"><i style="width:${((step + 1) / STEPS.length) * 100}%"></i></div></div>
+        <form class="section stack wiz" id="wz">${[stepStore, stepWhat, stepTerms][step]()}
+          <div class="btns">${step ? '<button type="button" class="btn ghost" id="wprev">Atrás</button>' : ''}<button class="btn primary" id="wnext">${step === STEPS.length - 1 ? '🏪 Activar mi tienda' : 'Continuar'}</button></div>
+        </form>`;
+      bindBack();
+      const f = $('#wz');
+      $$('[data-cat]', f).forEach((b) => { b.onclick = () => {
+        const c = b.dataset.cat; const i = data.categories.indexOf(c);
+        if (i >= 0) data.categories.splice(i, 1); else if (data.categories.length < 5) data.categories.push(c); else toast('Elige hasta 5 categorías');
+        b.classList.toggle('on', data.categories.includes(c));
+      }; });
+      $$('[data-exp]', f).forEach((b) => { b.onclick = () => { data.experience = b.dataset.exp; $$('[data-exp]', f).forEach((x) => x.classList.toggle('on', x === b)); }; });
+      const prev = $('#wprev');
+      if (prev) prev.onclick = () => { save(f); step--; paint(); };
+      f.onsubmit = async (e) => {
+        e.preventDefault();
+        save(f);
+        const err = validate();
+        if (err) return toast(err, 'err');
+        if (step < STEPS.length - 1) { step++; paint(); window.scrollTo(0, 0); return; }
+        const btn = $('#wnext'); btn.disabled = true; btn.textContent = 'Activando…';
+        try {
+          state.me = await api('POST', '/api/me/seller', data);
+          updateBadges();
+          if (code) { try { await api('POST', '/api/seller-invites/redeem', { code }); await refreshMe(); } catch (x) { toast(x.message, 'err', 5000); } }
+          done();
+        } catch (x) { fail(x); btn.disabled = false; btn.textContent = '🏪 Activar mi tienda'; }
+      };
+    }
+    function save(f) {
+      if (f.storeName) data.storeName = f.storeName.value.trim();
+      if (f.city) data.city = f.city.value.trim();
+      if (f.acceptTerms) data.acceptTerms = f.acceptTerms.checked;
+    }
+    function validate() {
+      if (step === 0 && data.storeName.length < 3) return 'El nombre de tu tienda debe tener al menos 3 letras';
+      if (step === 1 && !data.categories.length) return 'Elige al menos una categoría';
+      if (step === 1 && !data.experience) return 'Cuéntanos tu experiencia vendiendo';
+      if (step === 2 && !data.acceptTerms) return 'Acepta los compromisos para vendedores';
+      return '';
+    }
+    function stepStore() {
+      return `<div class="wiz-head"><span class="wh-e">🏪</span><h2>Tu tienda</h2><p class="muted">Así te verán los compradores. Puedes cambiarlo después.</p></div>
+        <div class="row" style="gap:12px">${avatar(me, 'lg')}<div class="grow"><b>@${esc(me.username)}</b><div class="small muted">Tu enlace: ${esc(location.host)}/t/${esc(me.username)}</div></div></div>
+        <label class="f">Nombre de tu tienda<input class="in" name="storeName" maxlength="40" value="${esc(data.storeName)}" placeholder="Ej. Cartas del Norte" required></label>
+        <label class="f">Ciudad desde donde envías <span class="muted">(opcional)</span><input class="in" name="city" maxlength="60" value="${esc(data.city)}" placeholder="Ej. Monterrey, N.L."></label>`;
+    }
+    function stepWhat() {
+      return `<div class="wiz-head"><span class="wh-e">🎯</span><h2>¿Qué vendes?</h2><p class="muted">Elige hasta 5 categorías. Te mostraremos a compradores que buscan eso.</p></div>
+        <div class="chips wrap">${state.config.categories.map((c) => `<button type="button" class="chip ${data.categories.includes(c) ? 'on' : ''}" data-cat="${esc(c)}">${catStyle(c)[2]} ${esc(c)}</button>`).join('')}</div>
+        <h3 style="margin:8px 0 0">¿Ya vendes en otro lado?</h3>
+        <div class="exp-grid">${Object.entries(EXP).map(([k, l]) => `<button type="button" class="exp ${data.experience === k ? 'on' : ''}" data-exp="${k}"><span>${EXP_ICON[k] || '✨'}</span>${esc(l)}</button>`).join('')}</div>`;
+    }
+    function stepTerms() {
+      return `<div class="wiz-head"><span class="wh-e">🤝</span><h2>Compromisos del vendedor</h2><p class="muted">Lo que hace que los compradores confíen y regresen.</p></div>
+        <ul class="commit">
+          <li><b>📦 Envío a tiempo:</b> envías en máximo 3 días hábiles y subes la guía.</li>
+          <li><b>📸 Descripciones honestas:</b> fotos reales y condición correcta de cada pieza.</li>
+          <li><b>🔒 Ventas dentro de Remate Live:</b> no pides pagos por fuera; así ambos quedan protegidos.</li>
+          <li><b>💬 Trato respetuoso</b> en el chat y los mensajes.</li>
+          <li><b>💸 Comisión de ${rate}%</b> sobre lo vendido (sin contar el envío). Sin mensualidades.</li>
+          <li><b>🏦 Depósitos con Stripe:</b> para transmitir y recibir pagos verificas tu identidad y tu CLABE con Stripe.</li>
+        </ul>
+        <label class="terms-check"><input type="checkbox" class="check" name="acceptTerms" ${data.acceptTerms ? 'checked' : ''}><span>Acepto los compromisos y los <a href="#/legal/terminos" target="_blank">Términos y condiciones</a> para vendedores.</span></label>`;
+    }
+    function done() {
+      const m = state.me;
+      view.innerHTML = `${pageHead('¡Tienda activa!')}
+        <div class="section center"><div class="done-burst">🎉</div><h1 style="margin:6px 0">¡Bienvenido, ${esc(m.displayName)}!</h1>
+          <p class="muted">Tu tienda ya está activa${m.founder ? ' con beneficio de 🌟 vendedor fundador' : ''}. Completa estos pasos para tu primera venta:</p></div>
+        <div class="section"><div class="list checklist">
+          <a class="item" href="#/tienda/ganancias"><span class="ck">1</span><div class="grow"><b>Configura tus depósitos</b><div class="small muted">Stripe verifica tu identidad y tu CLABE (5 min)</div></div>${I.chev}</a>
+          <a class="item" href="#/tienda/publicar"><span class="ck">2</span><div class="grow"><b>Publica tu primer artículo</b><div class="small muted">O importa tu catálogo con CSV</div></div>${I.chev}</a>
+          <a class="item" href="#/tienda/evento"><span class="ck">3</span><div class="grow"><b>Programa tu primer show</b><div class="small muted">Y compártelo con el kit de promoción</div></div>${I.chev}</a>
+        </div><div style="height:12px"></div><a class="btn primary block" href="#/tienda">Ir a Mi tienda</a></div>`;
+      bindBack();
+    }
+    paint();
+  }
+
+  /** Contraseña temporal (personal creado por administración): hay que cambiarla antes de usar la app. */
+  async function pageForcePassword() {
+    view.innerHTML = `<div class="hero-auth"><div class="auth-orbs" aria-hidden="true"><i></i><i></i><i></i></div><span class="wh-e" style="font-size:52px">🔐</span><h1>Crea tu contraseña</h1>
+        <p class="muted">Hola <b>@${esc(state.me.username)}</b>. Entraste con una contraseña temporal; elige una nueva y personal para continuar.</p></div>
+      <div class="section"><div class="auth-card"><form class="stack" id="fpw">
+        <label class="f">Contraseña temporal<input class="in" type="password" name="current" autocomplete="current-password" required></label>
+        <label class="f">Nueva contraseña<input class="in" type="password" name="next" autocomplete="new-password" minlength="10" required></label>
+        <label class="f">Repite la nueva contraseña<input class="in" type="password" name="again" autocomplete="new-password" minlength="10" required></label>
+        <ul class="pw-rules small muted"><li data-r="len">Al menos 10 caracteres</li><li data-r="mix">Letras y números</li><li data-r="eq">Coinciden</li></ul>
+        <button class="btn primary block">Guardar y continuar</button>
+        <button type="button" class="btn ghost block" id="fpo">Cerrar sesión</button>
+      </form></div></div>`;
+    const f = $('#fpw');
+    const check = () => {
+      const v = f.next.value;
+      const ok = { len: v.length >= 10, mix: /[a-zA-Z]/.test(v) && /\d/.test(v), eq: v && v === f.again.value };
+      $$('.pw-rules li', f).forEach((li) => li.classList.toggle('ok', ok[li.dataset.r]));
+      return ok.len && ok.mix && ok.eq;
+    };
+    f.next.oninput = check; f.again.oninput = check;
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      if (!check()) return toast('Revisa los requisitos de la contraseña', 'err');
+      try {
+        await withSecondFactor((code) => api('POST', '/api/me/password', { current: f.current.value, next: f.next.value, code }));
+        await refreshMe();
+        toast('Contraseña lista 🔐', 'ok');
+        go(state.me && state.me.staff ? '#/equipo' : '#/');
+        router();
+      } catch (err) { fail(err); }
+    };
+    $('#fpo').onclick = async () => { try { await api('POST', '/api/auth/logout'); } catch { /* ya salió */ } state.me = null; updateBadges(); go('#/entrar'); };
+  }
+
   // ─────────── Vende en Remate Live (atraer vendedores) ───────────
   async function pageSell({ query }) {
     const code = (query.get('code') || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 12);
@@ -2896,7 +3032,9 @@
     $('#cv').oninput = calc; $('#cn').oninput = calc; calc();
     const paintCta = () => {
       let html;
-      if (!state.me) html = `<a class="btn primary block lg" href="#/entrar?next=${encodeURIComponent(`#/vender${code ? `?code=${code}` : ''}`)}">Crear mi cuenta de vendedor</a>`;
+      const signup = `#/vender/alta${inv && inv.valid ? `?code=${code}` : ''}`;
+      if (!state.me) html = `<a class="btn primary block lg" href="#/entrar?next=${encodeURIComponent(signup)}">Crear mi cuenta y empezar a vender</a>`;
+      else if (!state.me.isSeller) html = `<a class="btn primary block lg" href="${signup}">🏪 Conviértete en vendedor</a><div class="small muted center" style="margin-top:8px">Toma 1 minuto · sin costo · sin mensualidades</div>`;
       else if (inv && inv.valid && !isFounder) html = '<button class="btn primary block lg" id="redeem">🌟 Activar mi beneficio de fundador</button>';
       else html = '<a class="btn primary block lg" href="#/tienda">Ir a mi tienda</a>';
       $('#sell-cta').innerHTML = html;
@@ -3364,10 +3502,13 @@
         <label class="f">Bio<textarea class="in" name="bio" maxlength="300" placeholder="Cuéntale a tus compradores qué vendes">${esc(me.bio)}</textarea></label>
         <h2 style="margin:8px 0 0">Dirección de envío</h2>
         ${addressFields(me.address)}
+        ${me.isSeller ? '' : '<a class="become-seller" href="#/vender"><span class="bs-e">🏪</span><span class="grow"><b>Conviértete en vendedor</b><span class="small block">Haz lives, subastas y vende tus coleccionables</span></span>' + I.chev + '</a>'}
+        <div class="stack" ${me.isSeller ? '' : 'hidden'}>
         <h2 style="margin:8px 0 0">Como vendedor</h2>
         <div class="two"><label class="f">Envío por defecto<div class="money-in"><input class="in" name="ship" inputmode="decimal" value="${esc(centsToInput(me.shippingCost))}"></div></label>
         <label class="f">Entrega en persona<input class="in" name="pickup" maxlength="120" value="${esc(me.pickupLocation)}" placeholder="Opcional"></label></div>
         <label class="f">🚚 Envío gratis en compras desde <span class="muted">(opcional, mín. $100)</span><div class="money-in"><input class="in" name="freeship" inputmode="decimal" value="${esc(me.freeShippingMin ? centsToInput(me.freeShippingMin) : '')}" placeholder="Ej. 1000"></div></label>
+        </div>
         <button class="btn primary block">Guardar</button>
       </form>
       <div class="section"><div class="list">
@@ -3622,7 +3763,7 @@
   }
 
   // ─────────── Administración ───────────
-  const ADMIN_TABS = [['resumen', 'Resumen'], ['pedidos', 'Pedidos'], ['finanzas', 'Finanzas'], ['seguridad', 'Seguridad'], ['equipo', 'Equipo'], ['vendedores', 'Vendedores'], ['soporte', 'Soporte'], ['retenidos', 'Retenidos'], ['usuarios', 'Usuarios'], ['reportes', 'Reportes'], ['bitacora', 'Bitácora']];
+  const ADMIN_TABS = [['resumen', 'Resumen'], ['pedidos', 'Pedidos'], ['finanzas', 'Finanzas'], ['seguridad', 'Seguridad'], ['equipo', 'Personal'], ['vendedores', 'Vendedores'], ['soporte', 'Soporte'], ['retenidos', 'Retenidos'], ['usuarios', 'Usuarios'], ['reportes', 'Reportes'], ['bitacora', 'Bitácora']];
   const SECURITY_ACTIONS = {
     payout_bank_changed: ['🏦', 'Cambió su cuenta de depósito'], password_changed: ['🔑', 'Cambió su contraseña'],
     '2fa_disabled': ['⚠️', 'Desactivó la verificación en dos pasos'], recovery_code_used: ['🆘', 'Usó un código de respaldo'],
@@ -3825,15 +3966,98 @@
           <div class="stat ${st.unassigned ? 'alert' : ''}"><div class="small muted">Abiertas / sin asignar / dinero</div><div class="v">${st.open} / ${st.unassigned} / ${st.money}</div></div>
         </div>
         <a class="btn primary block" href="#/equipo" style="margin:12px 0">🎧 Abrir el centro de soporte</a>
-        <h2>👥 Equipo</h2>
-        <div class="list">${d.team.map((u) => `<div class="item">${avatar(u, 'md')}<div class="grow"><div class="row"><b>@${esc(u.username)}</b><span class="pill ${ROLE[u.role][1]}">${ROLE[u.role][0]}</span>${u.twoFactor ? '' : '<span class="pill bad">sin 2FA</span>'}</div>
-          <div class="small muted">${u.open} abiertos · ${u.resolved30d} resueltos en 30 días${u.avgFirstResponseMin != null ? ` · responde en ~${u.avgFirstResponseMin} min` : ''}</div></div>
-          ${u.role !== 'admin' && u.id !== state.me.id ? `<select class="in role-sel" data-role="${u.id}"><option value="support" ${u.role === 'support' ? 'selected' : ''}>Soporte</option><option value="finance" ${u.role === 'finance' ? 'selected' : ''}>Finanzas</option><option value="user">Quitar del equipo</option></select>` : ''}</div>`).join('')}</div>
-        <h2>➕ Agregar al equipo</h2>
+        <div class="row" style="margin:18px 0 8px"><h2 class="grow" style="margin:0">👥 Personal</h2><button class="btn primary sm" id="newstaff">${I.plus}Nueva cuenta</button></div>
+        <div class="list">${d.team.map((u) => `<div class="item staff-row">${avatar(u, 'md')}<div class="grow" style="min-width:0">
+            <div class="row" style="flex-wrap:wrap;gap:6px"><b>${esc(u.displayName)}</b><span class="pill ${ROLE[u.role][1]}">${ROLE[u.role][0]}</span>
+              ${u.suspended ? '<span class="pill bad">Suspendido</span>' : ''}${u.mustChangePassword ? '<span class="pill warn">Clave temporal</span>' : ''}${u.twoFactor ? '<span class="pill ok">2FA</span>' : '<span class="pill bad">sin 2FA</span>'}</div>
+            <div class="small muted">@${esc(u.username)} · ${u.lastLoginAt ? `último acceso ${esc(ago(u.lastLoginAt))}` : 'nunca ha entrado'}${u.createdBy ? ` · creado por @${esc(u.createdBy)}` : ''}</div>
+            <div class="small muted">${u.open} abiertos · ${u.resolved30d} resueltos en 30 días${u.avgFirstResponseMin != null ? ` · responde en ~${u.avgFirstResponseMin} min` : ''}</div></div>
+          ${u.role !== 'admin' && u.id !== state.me.id ? `<button class="btn ghost sm" data-manage="${u.id}">Gestionar</button>` : ''}</div>`).join('')}</div>
+        <h2>➕ Dar acceso a un usuario existente</h2>
         <form class="search" id="tms">${I.search}<input name="q" placeholder="Busca al usuario por su nombre" autocomplete="off"></form><div id="tmr" style="margin-top:8px"></div>
-        <p class="small muted"><b>Soporte</b>: atiende solicitudes y deja notas. <b>Finanzas</b>: además reembolsa y libera pagos retenidos. <b>Administrador</b> solo se asigna desde el servidor con <span class="mono">npm run admin</span>.</p>`;
+        <h2>🔑 Permisos por rol</h2>
+        <div class="perm-table">
+          <div class="pt-row head"><span>Permiso</span><span>Soporte</span><span>Finanzas</span><span>Admin</span></div>
+          ${[['Atender solicitudes y chat de soporte', 1, 1, 1], ['Ver pedidos y notas internas', 1, 1, 1], ['Reembolsos y liberar pagos retenidos', 0, 1, 1], ['Suspender usuarios y moderar reportes', 0, 0, 1], ['Crear personal, invitaciones y comisiones', 0, 0, 1]]
+            .map(([t, a, b, c]) => `<div class="pt-row"><span>${t}</span>${[a, b, c].map((x) => `<span class="${x ? 'ok' : 'no'}">${x ? '✓' : '—'}</span>`).join('')}</div>`).join('')}
+        </div>
+        <p class="small muted">Las cuentas nuevas entran con una <b>contraseña temporal</b> y deben cambiarla al primer inicio. Pídeles activar la verificación en dos pasos. <b>Administrador</b> solo se asigna desde el servidor con <span class="mono">npm run admin</span>. Todo queda en la bitácora.</p>`;
       const setRole = async (id, role) => { try { await withSecondFactor((code) => api('POST', `/api/admin/users/${id}/role`, { role, code })); toast('Rol actualizado', 'ok'); reload(); } catch (e) { fail(e); } };
-      $$('[data-role]', el).forEach((sel) => { sel.onchange = () => setRole(sel.dataset.role, sel.value); });
+      /** Muestra usuario y contraseña una sola vez, con botón para copiar. */
+      const credentials = (title, username, password) => {
+        const text = `Remate Live · acceso del equipo\nEntra en: ${location.origin}/#/entrar\nUsuario: ${username}\nContraseña temporal: ${password}\n(Te pedirá cambiarla al entrar)`;
+        const c = sheet(`<h3>${title}</h3><p class="small muted" style="margin-top:0">Compártelos por un medio privado. <b>La contraseña no se volverá a mostrar.</b></p>
+          <div class="cred"><div><span class="small muted">Usuario</span><b class="mono">${esc(username)}</b></div><div><span class="small muted">Contraseña temporal</span><b class="mono">${esc(password)}</b></div></div>
+          <button class="btn primary block" id="ccp">📋 Copiar acceso</button><div style="height:8px"></div><button class="btn ghost block" id="cok">Listo</button>`);
+        $('#ccp', c.el).onclick = async () => { try { await navigator.clipboard.writeText(text); toast('📋 Copiado', 'ok'); } catch { toast('No se pudo copiar', 'err'); } };
+        $('#cok', c.el).onclick = () => { c.close(); reload(); };
+      };
+      const pwFields = (name) => `<div class="seg pw-mode" data-for="${name}"><button type="button" class="on" data-pm="auto">Generar temporal</button><button type="button" data-pm="manual">Escribirla</button></div>
+        <label class="f" hidden>Contraseña<input class="in" type="text" name="${name}" autocomplete="new-password" minlength="8" placeholder="Mínimo 8 caracteres"></label>`;
+      const bindPw = (root) => $$('.pw-mode', root).forEach((sg) => {
+        $$('[data-pm]', sg).forEach((b) => { b.onclick = () => {
+          $$('[data-pm]', sg).forEach((x) => x.classList.toggle('on', x === b));
+          const lab = sg.nextElementSibling; lab.hidden = b.dataset.pm === 'auto';
+          const inp = $('input', lab); inp.required = !lab.hidden; if (lab.hidden) inp.value = ''; else inp.focus();
+        }; });
+      });
+      $('#newstaff', el).onclick = () => {
+        const s = sheet(`<h3>Nueva cuenta de personal</h3><form class="stack" id="nsf">
+          <label class="f">Nombre completo<input class="in" name="displayName" maxlength="40" required placeholder="Ej. Ana López"></label>
+          <label class="f">Usuario para entrar<input class="in" name="username" maxlength="24" autocapitalize="none" required placeholder="Ej. ana.soporte" pattern="[A-Za-z0-9_.]{3,24}"></label>
+          <div class="role-pick">
+            <label><input type="radio" name="role" value="support" checked><span><b>🎧 Soporte</b><small>Atiende solicitudes, chat y notas internas</small></span></label>
+            <label><input type="radio" name="role" value="finance"><span><b>💰 Finanzas</b><small>Además reembolsa y libera pagos retenidos</small></span></label>
+          </div>
+          ${pwFields('password')}
+          <button class="btn primary block">Crear cuenta</button></form>`);
+        bindPw(s.el);
+        const f = $('#nsf', s.el);
+        f.displayName.oninput = () => { if (!f.username.dataset.touched) f.username.value = f.displayName.value.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '.').replace(/^\.|\.$/g, '').slice(0, 24); };
+        f.username.oninput = () => { f.username.dataset.touched = '1'; };
+        f.onsubmit = async (e) => {
+          e.preventDefault();
+          const body = { displayName: f.displayName.value, username: f.username.value.trim(), role: f.role.value, password: f.password.value || undefined };
+          try {
+            const r = await withSecondFactor((code) => api('POST', '/api/admin/staff', { ...body, code }));
+            s.close();
+            credentials('✅ Cuenta creada', r.user.username, r.password);
+          } catch (err) { fail(err); }
+        };
+      };
+      $$('[data-manage]', el).forEach((b) => { b.onclick = () => {
+        const u = d.team.find((x) => String(x.id) === b.dataset.manage);
+        const s = sheet(`<h3>${esc(u.displayName)} <span class="muted small">@${esc(u.username)}</span></h3>
+          <form class="stack" id="ednm"><label class="f">Nombre<div class="row"><input class="in grow" name="displayName" maxlength="40" value="${esc(u.displayName)}"><button class="btn ghost sm">Guardar</button></div></label></form>
+          <label class="f">Rol<select class="in" id="mrole"><option value="support" ${u.role === 'support' ? 'selected' : ''}>🎧 Soporte</option><option value="finance" ${u.role === 'finance' ? 'selected' : ''}>💰 Finanzas</option></select></label>
+          <h3 style="margin:14px 0 6px">🔑 Restablecer contraseña</h3>
+          <form class="stack" id="rpw">${pwFields('password')}<p class="small muted" style="margin:0">Se cerrarán sus sesiones y deberá cambiarla al entrar.</p><button class="btn light block">Restablecer contraseña</button></form>
+          <div style="height:14px"></div>
+          <button class="btn ghost block ${u.suspended ? '' : 'danger-t'}" id="msus">${u.suspended ? '✅ Reactivar cuenta' : '⛔ Suspender cuenta'}</button>
+          <div style="height:8px"></div>
+          <button class="btn ghost block danger-t" id="mrem">Quitar del equipo (queda como usuario normal)</button>`);
+        bindPw(s.el);
+        $('#ednm', s.el).onsubmit = async (e) => { e.preventDefault(); try { await api('PATCH', `/api/admin/staff/${u.id}`, { displayName: e.target.displayName.value }); toast('Nombre actualizado', 'ok'); s.close(); reload(); } catch (err) { fail(err); } };
+        $('#mrole', s.el).onchange = (e) => { s.close(); setRole(u.id, e.target.value); };
+        $('#rpw', s.el).onsubmit = async (e) => {
+          e.preventDefault();
+          if (!(await confirmSheet(`¿Restablecer la contraseña de @${u.username}?`, 'Se cerrarán todas sus sesiones.', 'Restablecer', 'primary'))) return;
+          try {
+            const r = await withSecondFactor((code) => api('POST', `/api/admin/staff/${u.id}/password`, { password: e.target.password.value || undefined, code }));
+            s.close();
+            credentials('🔑 Contraseña restablecida', u.username, r.password);
+          } catch (err) { fail(err); }
+        };
+        $('#msus', s.el).onclick = async () => {
+          const on = !u.suspended;
+          if (on && !(await confirmSheet(`¿Suspender a @${u.username}?`, 'No podrá entrar hasta que la reactives. Sus casos abiertos quedan asignados.', 'Suspender', 'live'))) return;
+          try { await withSecondFactor((code) => api('POST', `/api/admin/users/${u.id}/suspend`, { on, code })); toast(on ? 'Cuenta suspendida' : 'Cuenta reactivada', 'ok'); s.close(); reload(); } catch (err) { fail(err); }
+        };
+        $('#mrem', s.el).onclick = async () => {
+          if (!(await confirmSheet(`¿Quitar a @${u.username} del equipo?`, 'Pierde el acceso al centro de soporte; sus casos abiertos vuelven a la fila.', 'Quitar', 'live'))) return;
+          s.close(); setRole(u.id, 'user');
+        };
+      }; });
       $('#tms', el).onsubmit = async (e) => {
         e.preventDefault();
         const users = (await api('GET', `/api/admin/users?q=${encodeURIComponent(e.target.q.value.trim())}`)).filter((u) => u.role === 'user').slice(0, 8);
@@ -3982,6 +4206,7 @@
     [/^\/mensajes\/(\d+)$/, pageThread, ''],
     [/^\/entrar$/, pageAuth, 'account'],
     [/^\/vender$/, pageSell, 'shop'],
+    [/^\/vender\/alta$/, pageSellerSignup, 'shop'],
     [/^\/cuenta$/, pageAccount, 'account'],
     [/^\/admin$/, pageAdmin, 'account'],
     [/^\/legal\/(terminos|privacidad)$/, pageLegal, 'account'],
@@ -3996,8 +4221,10 @@
     const raw = (location.hash || '#/').slice(1);
     const [path, qs] = raw.split('?');
     const match = ROUTES.find(([re]) => re.test(path));
-    const [re, page, tab] = match || ROUTES[0];
+    let [re, page, tab] = match || ROUTES[0];
     const m = re.exec(match ? path : '/');
+    if (state.me && state.me.mustChangePassword) { page = pageForcePassword; tab = 'account'; }
+    else if (state.me && !state.me.isSeller && /^\/tienda/.test(path)) { history.replaceState(null, '', '#/vender'); page = pageSell; tab = 'shop'; }
     $$('#tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tab));
     view.innerHTML = '<div class="spinner"></div>';
     window.scrollTo(0, 0);

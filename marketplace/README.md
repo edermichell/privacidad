@@ -137,6 +137,20 @@ Los administradores se nombran desde el servidor (nunca desde la app): `npm run 
 - Galería de hasta 6 fotos por artículo (carrusel, vista ampliada con zoom), favoritos y portada de tienda en el perfil.
 - **Invita a tus compradores:** 0 % de comisión en las ventas a quienes se registran con el enlace del vendedor (`referralZeroFee`).
 
+**Cuentas: comprador primero, vendedor con alta**
+- Toda cuenta nueva es de **comprador**: puede pujar, comprar, seguir y chatear. En la barra inferior ve **Vender** en lugar de "Mi tienda".
+- **Conviértete en vendedor** (Cuenta, Explorar o `/vender`): asistente de 3 pasos. Primero el nombre de la tienda y la ciudad de envío, luego qué vende (hasta 5 categorías) y su experiencia, y al final acepta los compromisos del vendedor. Al terminar se desbloquean Mi tienda, publicar, importar CSV, programar shows, subastas por tiempo y Stripe. Una lista guía sus primeros pasos y administración recibe un aviso.
+- Sin el alta, el servidor rechaza publicar, programar, importar o conectar Stripe (`403 seller_required`).
+- Al actualizar, quien ya tenía artículos, shows o Stripe queda como vendedor automáticamente.
+- `SELLER_SIGNUP=0` en `.env` desactiva el alta: cualquier cuenta puede vender, como antes.
+
+**Personal (Administración → Personal)**
+- **Crear cuentas de soporte o finanzas** con nombre, usuario y rol. La contraseña puede ser **temporal generada** (formato `xxxx-xxxx-xxxx`, sin caracteres confusos) o escrita por ti. Las credenciales se muestran **una sola vez**, con un botón para copiar el acceso completo.
+- **Contraseña temporal obligatoria**: al primer inicio, la persona solo puede crear su propia contraseña (el servidor bloquea todo lo demás con `password_change_required`).
+- **Gestionar** a cada persona: cambiar nombre o rol, **restablecer contraseña** (cierra sus sesiones y pide cambiarla otra vez), suspender o reactivar, y quitar del equipo.
+- La lista muestra el rol, si tiene clave temporal, 2FA, suspensión, último acceso, quién creó la cuenta y su carga de trabajo. Incluye una tabla de **permisos por rol**.
+- Todo pide la verificación en dos pasos del administrador y queda en la bitácora. Las contraseñas filtradas se rechazan. *Administrador* solo se asigna desde el servidor (`npm run admin`).
+
 **Atraer vendedores**
 - Página pública **Vende en Remate Live** (`/vender`, también en Explorar, Cuenta y Mi tienda): beneficios, comparación con los lives de Facebook, calculadora de ganancias y pasos para empezar. Al compartirla se ve con vista previa.
 - **Invitaciones de vendedor fundador** (Administración → Vendedores): creas un enlace `/vender/<código>` con una comisión especial (p. ej. 0%) por N días, número de usos y vigencia. Quien la canjea queda con esa comisión hasta la fecha y con la insignia 🌟 **Vendedor fundador** para siempre. Una invitación por cuenta; se pueden revocar. Pide la verificación en dos pasos del administrador.

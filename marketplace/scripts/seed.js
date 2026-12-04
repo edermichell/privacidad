@@ -56,6 +56,7 @@ const sellers = {
   vinyl: mk('vinyl_toys_mx', 'Vinyl Toys MX', 'Funko, figuras y exclusivas de convención.', { pickupLocation: 'CDMX, Metro Insurgentes', shippingCost: 9900 }),
   dragon: mk('dragon_tcg', 'Dragon TCG', 'Yu-Gi-Oh! y Magic: singles y producto sellado.', { shippingCost: 8900 }),
 };
+for (const s of Object.values(sellers)) db.run('UPDATE users SET seller_at = created_at WHERE id = ?', s.id);
 const buyers = ['demo', 'lucia_cards', 'mau_collect', 'sofi_pkmn', 'el_pibe', 'karla.tcg'].map((u) => mk(u, u.replace(/[._]/g, ' '), ''));
 
 const covers = {

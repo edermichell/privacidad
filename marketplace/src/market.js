@@ -121,6 +121,7 @@ function createMarket({
   ai = null, //                           asistente de soporte (src/ai.js); null = todo lo atiende el equipo
   push = null, //                         notificaciones push (src/push.js) //            null = solo con Stripe real: para pujar hay que tener tarjeta guardada
   newBuyerLimit = 500000, //              tope (centavos) de compras/pujas sin pagar para cuentas sin compras pagadas
+  sellerSignup = false, //               true: las cuentas nacen como comprador y se activan como vendedor con su alta
   referralZeroFee = true, //               0 % de comisión con compradores referidos por el vendedor // retención para vendedores con menos de 3 ventas depositadas
 }) {
   const timers = new Map();
@@ -706,7 +707,8 @@ function createMarket({
       fail(400, 'La contraseña actual no es correcta');
     }
     const pw = checkPassword(next, u.username);
-    db.run('UPDATE users SET password_hash = ? WHERE id = ?', hashPassword(pw), userId);
+    if (verifyPassword(pw, u.password_hash)) fail(400, 'La nueva contraseña debe ser distinta de la actual');
+    db.run('UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?', hashPassword(pw), userId);
     logoutOthers(userId, keepToken);
     audit(userId, 'password_changed', '', meta.ip);
     notify(userId, '🔐 Tu contraseña se cambió y se cerraron tus otras sesiones.', '#/cuenta');
@@ -721,9 +723,42 @@ function createMarket({
   });
   const canSell = (u) => !u.suspended_at && (!requireSellerPayouts || !!u.stripe_details_submitted);
 
+  /** ¿La cuenta ya se activó como vendedor? (sin el alta obligatoria, todas pueden vender). */
+  const isSeller = (u) => !sellerSignup || !!u.seller_at;
+  function assertIsSeller(userOrId) {
+    const u = typeof userOrId === 'object' ? userOrId : mustUser(userOrId);
+    if (!isSeller(u)) fail(403, 'Activa tu cuenta de vendedor para vender (Cuenta → Conviértete en vendedor).', 'seller_required');
+    return u;
+  }
+
+  const SELLER_EXPERIENCE = {
+    nuevo: 'Empiezo a vender', facebook: 'Vendo en lives o grupos de Facebook', instagram: 'Vendo por Instagram o TikTok',
+    marketplace: 'Vendo en Mercado Libre u otro marketplace', tienda: 'Tengo tienda física', otro: 'Otro',
+  };
+  /** Alta de vendedor: el comprador completa su perfil de tienda y acepta los términos para vendedores. */
+  function becomeSeller(userId, { storeName, categories, experience, city, acceptTerms } = {}) {
+    const u = mustUser(userId);
+    if (u.suspended_at) fail(403, 'Tu cuenta está suspendida');
+    if (u.seller_at) fail(409, 'Tu cuenta ya es de vendedor');
+    if (u.strikes >= maxStrikes) fail(403, 'Tu cuenta tiene faltas por pedidos sin pagar. Contacta a soporte para vender.');
+    if (acceptTerms !== true) fail(400, 'Acepta los términos para vendedores para continuar');
+    const name = str(storeName, 40, 'Nombre de tu tienda', { min: 3 });
+    const cats = [...new Set(Array.isArray(categories) ? categories.map(String) : [])].filter((c) => CATEGORIES.includes(c));
+    if (!cats.length) fail(400, 'Elige al menos una categoría de lo que vendes');
+    if (cats.length > 5) fail(400, 'Elige hasta 5 categorías');
+    if (!SELLER_EXPERIENCE[experience]) fail(400, 'Cuéntanos tu experiencia vendiendo');
+    const profile = { categories: cats, experience, city: str(city, 60, 'Ciudad', { required: false }) || '' };
+    db.run('UPDATE users SET seller_at = ?, seller_profile = ?, display_name = ? WHERE id = ?', now(), JSON.stringify(profile), name, u.id);
+    audit(u.id, 'seller_activated', `${cats.join(', ')} · ${experience}`);
+    notify(u.id, '🏪 ¡Tu tienda está activa! Siguiente paso: configura tus depósitos con Stripe y publica tus primeros artículos.', '#/tienda');
+    notifyAdmins(`🏪 Nuevo vendedor: @${u.username} (${cats.join(', ')} · ${SELLER_EXPERIENCE[experience]}).`, `#/u/${u.username}`);
+    return me(u.id);
+  }
+
   function assertSellerReady(sellerId, { asBuyer = false } = {}) {
     const u = mustUser(sellerId);
     if (u.suspended_at) fail(403, asBuyer ? 'Este vendedor no está disponible' : 'Tu cuenta está suspendida');
+    if (!asBuyer) assertIsSeller(u);
     if (!canSell(u)) {
       fail(403, asBuyer ? 'Este vendedor aún no puede recibir pagos'
         : 'Configura tus depósitos con Stripe antes de vender (Mi tienda → Ganancias).');
@@ -782,6 +817,9 @@ function createMarket({
       stripe: stripeStatus(u),
       twoFactor: !!u.totp_enabled,
       founder: !!u.founder_at,
+      isSeller: isSeller(u),
+      sellerSince: u.seller_at || null,
+      mustChangePassword: !!u.must_change_password,
       card: cardOf(u),
       taxInfo: parseJson(u.tax_info),
       staff: isStaff(u) ? { role: u.role, canMoney: canMoney(u), myOpen: db.get("SELECT COUNT(*) n FROM tickets WHERE assignee_id = ? AND status != 'closed'", u.id).n } : null,
@@ -976,7 +1014,7 @@ function createMarket({
   }
 
   function createShow(sellerId, data) {
-    const seller = mustUser(sellerId);
+    const seller = assertIsSeller(sellerId);
     const v = showInput({
       shippingCost: seller.shipping_cost,
       pickupLocation: seller.pickup_location,
@@ -1650,7 +1688,7 @@ function createMarket({
   }
 
   function createListing(sellerId, data) {
-    mustUser(sellerId);
+    assertIsSeller(sellerId);
     const v = listingInput({ description: '', image: null, ...data });
     if (v.quantity < 1) fail(400, 'Cantidad: al menos 1');
     const id = db.insert(
@@ -2657,6 +2695,7 @@ function createMarket({
   async function connectOnboarding(sellerId, meta = {}) {
     const u = mustUser(sellerId);
     if (u.suspended_at) fail(403, 'Tu cuenta está suspendida');
+    assertIsSeller(u);
     let acct = u.stripe_account_id;
     // Errores de Stripe (p. ej. Connect sin perfil de plataforma): mensaje claro al vendedor y detalle a administración.
     const stripeFail = (e, step) => {
@@ -3052,7 +3091,7 @@ function createMarket({
         `SELECT COUNT(*) n, AVG(first_response_at - created_at) frt FROM tickets WHERE resolved_by = ? AND updated_at > ?`, u.id, since,
       );
       return {
-        ...publicUser(u), role: u.role, twoFactor: !!u.totp_enabled, suspended: !!u.suspended_at,
+        ...staffOut(u),
         open: db.get("SELECT COUNT(*) n FROM tickets WHERE assignee_id = ? AND status != 'closed'", u.id).n,
         resolved30d: r.n, avgFirstResponseMin: r.frt ? Math.round(r.frt / 60000) : null,
       };
@@ -3070,6 +3109,70 @@ function createMarket({
         unassigned: db.get("SELECT COUNT(*) n FROM tickets WHERE assignee_id IS NULL AND channel = 'human' AND status != 'closed'").n,
       },
     };
+  }
+
+  /** Contraseña temporal legible (sin 0/O ni 1/l/I): xxxx-xxxx-xxxx. */
+  function tempPassword() {
+    const A = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+    const b = crypto.randomBytes(12);
+    let out = '';
+    for (let i = 0; i < 12; i++) out += (i && i % 4 === 0 ? '-' : '') + A[b[i] % A.length];
+    return out;
+  }
+  const STAFF_LABELS = { support: 'Soporte', finance: 'Finanzas' };
+  function staffOut(u) {
+    const last = db.get("SELECT MAX(created_at) t FROM audit_log WHERE user_id = ? AND action = 'login'", u.id).t;
+    const by = u.created_by ? userById(u.created_by) : null;
+    return {
+      ...publicUser(u), role: u.role, twoFactor: !!u.totp_enabled, suspended: !!u.suspended_at,
+      mustChangePassword: !!u.must_change_password, lastLoginAt: last || null, createdAt: u.created_at,
+      createdBy: by ? by.username : null,
+    };
+  }
+  /**
+   * Administración crea una cuenta de personal (soporte o finanzas) con usuario y contraseña.
+   * Si no se da contraseña se genera una temporal; en ambos casos se pide cambiarla al primer inicio.
+   */
+  function createStaffAccount(adminId, { username, displayName, role, password, code } = {}) {
+    assertAdmin(adminId);
+    requireSecondFactor(adminId, code);
+    if (!STAFF_LABELS[role]) fail(400, 'Rol inválido (soporte o finanzas)');
+    username = str(username, 24, 'Usuario', { min: 3 });
+    if (!/^[a-zA-Z0-9_.]+$/.test(username)) fail(400, 'Usuario: solo letras, números, punto y guion bajo');
+    if (db.get('SELECT 1 FROM users WHERE username = ?', username)) fail(409, 'Ese usuario ya existe');
+    const pw = password ? checkPassword(password, username) : tempPassword();
+    const id = db.insert(
+      `INSERT INTO users (username, display_name, password_hash, avatar_color, created_at, role, must_change_password, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, 1, ?)`,
+      username, str(displayName || username, 40, 'Nombre'), hashPassword(pw), AVATAR_COLORS[randomInt(AVATAR_COLORS.length)], now(), role, adminId,
+    );
+    audit(adminId, 'staff_created', `@${username} (${STAFF_LABELS[role]})`);
+    notify(id, `🎧 Bienvenido al equipo de Remate Live (${STAFF_LABELS[role]}). Activa la verificación en dos pasos en Cuenta → Seguridad.`, '#/equipo');
+    return { user: staffOut(userById(id)), password: pw };
+  }
+  /** Restablece la contraseña de alguien del personal: cierra sus sesiones y le pide cambiarla al entrar. */
+  function resetStaffPassword(adminId, userId, { password, code } = {}) {
+    const admin = assertAdmin(adminId);
+    requireSecondFactor(adminId, code);
+    const u = mustUser(Number(userId));
+    if (!STAFF_LABELS[u.role]) fail(400, 'Solo puedes restablecer contraseñas del personal (soporte o finanzas)');
+    if (u.id === admin.id) fail(400, 'Cambia tu propia contraseña en Cuenta → Seguridad');
+    const pw = password ? checkPassword(password, u.username) : tempPassword();
+    db.run('UPDATE users SET password_hash = ?, must_change_password = 1, failed_logins = 0, locked_until = NULL WHERE id = ?', hashPassword(pw), u.id);
+    db.run('DELETE FROM sessions WHERE user_id = ?', u.id);
+    for (const [k] of tries) if (k.endsWith(`|${u.username.toLowerCase()}`)) tries.delete(k);
+    audit(adminId, 'staff_password_reset', `@${u.username}`);
+    notify(u.id, '🔐 Administración restableció tu contraseña. Al entrar te pediremos una nueva.', '#/cuenta');
+    return { ok: true, password: pw };
+  }
+  /** Cambia el nombre visible de alguien del personal. */
+  function updateStaff(adminId, userId, { displayName } = {}) {
+    assertAdmin(adminId);
+    const u = mustUser(Number(userId));
+    if (!STAFF_LABELS[u.role]) fail(400, 'Solo se edita al personal');
+    db.run('UPDATE users SET display_name = ? WHERE id = ?', str(displayName, 40, 'Nombre', { min: 2 }), u.id);
+    audit(adminId, 'staff_updated', `@${u.username}`);
+    return staffOut(userById(u.id));
   }
 
   /** Asigna un rol del equipo. "admin" solo se da desde el servidor (npm run admin). */
@@ -3580,7 +3683,7 @@ function createMarket({
    * Con dryRun solo valida y devuelve la vista previa. Máx. 300 filas.
    */
   function importListings(sellerId, { csv, dryRun = false } = {}) {
-    mustUser(sellerId);
+    assertIsSeller(sellerId);
     if (typeof csv !== 'string' || !csv.trim()) fail(400, 'Sube o pega un archivo CSV');
     if (csv.length > 500000) fail(413, 'El archivo es demasiado grande (máx. 500 KB)');
     const rows = parseCsv(csv);
@@ -3723,7 +3826,7 @@ function createMarket({
   }
 
   function dashboard(sellerId) {
-    const u = mustUser(sellerId);
+    const u = assertIsSeller(sellerId);
     return {
       user: publicUser(u),
       stripe: stripeStatus(u),
@@ -3983,6 +4086,8 @@ function createMarket({
       pushKey: push ? push.publicKey : null,
       aiSupport: !!ai,
       cfdiUses: CFDI_USES,
+      sellerSignup,
+      sellerExperience: SELLER_EXPERIENCE,
     };
   }
 
@@ -4011,6 +4116,7 @@ function createMarket({
     pushSubscribe, pushUnsubscribe, pushTest, sendPush, aiTurn, aiReport, requestHuman, staffQueue, assignTicket,
     addInternalNote, ticketReport, regenerateReport, adminTeam, adminSetRole,
     sellerAnalytics, duplicateListing, importListings, sharePreview, setAutoBid, cancelAutoBid, startTimedAuction, endingSoon, buyNowAuction,
+    becomeSeller, createStaffAccount, resetStaffPassword, updateStaff,
     deleteShow, createSellerInvite, listSellerInvites, revokeSellerInvite, sellerInviteInfo, redeemSellerInvite,
     requestInvoice, markInvoiceIssued, sellerStatement, showLeaderboard, badgesOf,
     makeOffer, respondOffer, buyerOfferAction, listOffers, saveSearch, listSavedSearches, deleteSavedSearch, matchSavedSearches,

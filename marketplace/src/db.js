@@ -492,6 +492,18 @@ const MIGRATIONS = [
     PRIMARY KEY (code, user_id)
   );
   `,
+  `
+  -- Cuentas de comprador por defecto: el vendedor se activa con su alta (seller_at).
+  -- Personal creado por administración: contraseña temporal que se cambia al entrar.
+  ALTER TABLE users ADD COLUMN seller_at INTEGER;
+  ALTER TABLE users ADD COLUMN seller_profile TEXT;
+  ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE users ADD COLUMN created_by INTEGER;
+  UPDATE users SET seller_at = created_at
+    WHERE stripe_account_id IS NOT NULL OR founder_at IS NOT NULL
+       OR EXISTS (SELECT 1 FROM listings l WHERE l.seller_id = users.id)
+       OR EXISTS (SELECT 1 FROM shows s WHERE s.seller_id = users.id);
+  `,
 ];
 
 function migrate(raw) {
