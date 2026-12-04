@@ -416,6 +416,9 @@ SRV.boot = function (opt) {
         const bed = Array.isArray(peer.bed) ? peer.bed : b.srvBed;
         if (Array.isArray(bed) && inb(bed[0], bed[1]) && to[idx(bed[0], bed[1])] === O_BED) { const q = SRV.bedFree(bed[0], bed[1]); if (q) return { p: q, why: 'cama' }; }
         if (b.P && freeAt(+b.P.x, +b.P.y)) return { p: [+b.P.x, +b.P.y], why: 'ultima' };
+        /* v18.9: junto a un árbol (o en una puerta que luego se cerró) la casilla guardada no está libre: antes se mandaba al
+           jugador al inicio o a un punto al azar; ahora aparece en la casilla libre más cercana (hasta 3) */
+        if (b.P && isFinite(+b.P.x) && isFinite(+b.P.y) && SRV.freeNear) { const q = SRV.freeNear(+b.P.x, +b.P.y); if (q) return { p: q, why: 'ultima' }; }
       }
       if (peer && peer.diedAt) return { p: SRV.pickSpawn(), why: 'muerte' };
     } catch (e) { }
@@ -430,7 +433,7 @@ SRV.boot = function (opt) {
   };
   /* al salir, se guarda la última posición que conoce el servidor (el teléfono solo guarda cuando cambia la mochila) */
   SRV.posFlush = peer => {
-    try { if (!SRV.auth || !peer || !peer.chAu || peer.chDead || !peer.chBlob || !peer.rp || (peer.rp && peer.rp.dead)) return; const [x, y] = SRV.vpos ? SRV.vpos(peer) : [peer.rp.x, peer.rp.y]; if (!freeAt(x, y)) return;
+    try { if (!SRV.auth || !peer || !peer.chAu || peer.chDead || !peer.chBlob || !peer.rp || (peer.rp && peer.rp.dead)) return; let [x, y] = SRV.vpos ? SRV.vpos(peer) : [peer.rp.x, peer.rp.y]; if (!freeAt(x, y)) { const q = SRV.freeNear ? SRV.freeNear(x, y) : null; if (!q) return; x = q[0]; y = q[1]; }   /* v18.9: pegado a un árbol: la libre más cercana (antes no se guardaba) */
       const b = peer.chBlob; b.P.x = Math.round(x * 100) / 100; b.P.y = Math.round(y * 100) / 100; if (Array.isArray(peer.bed)) b.srvBed = peer.bed; peer.chPend = JSON.stringify(b); } catch (e) { }
   };
   /* v17.7/v17.8: al irse se escribe YA la última posición que conoce el servidor. Antes quedaba «pendiente» y el guardado

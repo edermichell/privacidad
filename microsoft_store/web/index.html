@@ -908,7 +908,7 @@ h1,.mlogo{animation:logop 3.6s ease-in-out infinite}
     </section>
   </div>
   <button id="bSet" type="button" aria-label="Ajustes"><svg viewBox="0 0 12 12" width="16" height="16" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" d="M5 0h2v2h2l1-1 1 1-1 1v2h2v2h-2v2l1 1-1 1-1-1H7v2H5v-2H3l-1 1-1-1 1-1V7H0V5h2V3L1 2l1-1 1 1h2zM5 4v4h2V4z" fill-rule="evenodd"/></svg><span>AJUSTES</span></button>
-  <div class="mfoot"><span>v18.8 · isométrico · pixel art</span><span id="mtip"></span><button id="bNews" class="ghost" type="button" aria-label="Novedades y actualización">NOVEDADES<i id="newsDot" hidden></i></button><button id="bSndM" class="ghost" aria-label="Sonido">SONIDO</button></div>
+  <div class="mfoot"><span>v18.9 · isométrico · pixel art</span><span id="mtip"></span><button id="bNews" class="ghost" type="button" aria-label="Novedades y actualización">NOVEDADES<i id="newsDot" hidden></i></button><button id="bSndM" class="ghost" aria-label="Sonido">SONIDO</button></div>
   <div id="updBar" hidden role="status"><span id="updBarTx">Versión nueva disponible</span><button id="bUpdBar" type="button" class="ghost">ACTUALIZAR</button><button id="bUpdBarX" type="button" class="ghost" aria-label="Cerrar aviso">×</button></div>
   <div id="traitm" class="howm" hidden>
     <div class="howc card">
@@ -2335,8 +2335,11 @@ function urWeak() { try { if (UR_SRVPAGE) return false; const m = Number(navigat
    · Tras actualizar, el panel se abre una vez solo; en una instalación nueva no molesta.
    · Aviso automático: Android pregunta a Google Play (actualización dentro de la app) al abrir el menú, y el servidor puede anunciar la última versión en /salas.
      En el aviso: ACTUALIZAR → Google Play (con «actualización inmediata» si está permitida). Nada de esto toca la partida. */
-const UR_BUILD = 178, UR_VERSION = '18.8', UR_STORE = 'https://play.google.com/store/apps/details?id=com.impulso.ultimorefugio';
+const UR_BUILD = 179, UR_VERSION = '18.9', UR_STORE = 'https://play.google.com/store/apps/details?id=com.impulso.ultimorefugio';
 const UR_NEWS = [
+  { v: '18.9', t: 'Menos memoria y vuelta a tu sitio', it: [
+    'Salas en línea: si salías de la sala pegado a un árbol (o en una puerta que luego se cerró), al volver aparecías en el punto de inicio o en un lugar al azar. Ahora apareces a tu lado, en la casilla libre más cercana.',
+    'Los dibujos de personas y zombis ocupan unas 7 veces menos memoria (se dibujan igual, píxel a píxel): el juego aguanta mejor las hordas en teléfonos con poca memoria.' ] },
   { v: '18.8', t: 'Pantalla despejada', it: [
     'En plena pelea la pantalla queda despejada: el tutorial se reduce a su título, los avisos se atenúan (los de peligro no) y los logros esperan a que termine la pelea para no tapar al personaje.',
     'En el teléfono salen como mucho 2 avisos a la vez (antes 4).',
@@ -7061,7 +7064,7 @@ function renderDlg() {
     h += '</div></div><div class="npcb"><button data-n="back">Volver</button></div>';
   }
   el.innerHTML = h;
-  const pc = $('npcport'); if (pc && typeof humanSprite === 'function') { const g = pc.getContext('2d'); g.imageSmoothingEnabled = false; const sp = npcSpec(n, { front: true, fx: 1 }); sp.pose = 'walk'; sp.dead = false; sp.blood = false; const spr = humanSprite(sp), k = spr.width / 112; g.drawImage(spr, 28 * k, 38 * k, 56 * k, 58 * k, 0, 0, 112, 112); }
+  const pc = $('npcport'); if (pc && typeof humanSprite === 'function') { const g = pc.getContext('2d'); g.imageSmoothingEnabled = false; const sp = npcSpec(n, { front: true, fx: 1 }); sp.pose = 'walk'; sp.dead = false; sp.blood = false; const spr = sprFull189(humanSprite(sp)), k = spr.width / 112; g.drawImage(spr, 28 * k, 38 * k, 56 * k, 58 * k, 0, 0, 112, 112); }
 }
 const FAC_COL = { friend: '#8dd36e', neutral: '#e8c75a', hostile: '#ff6a55' }, HEALP = 12;
 document.addEventListener('click', e => {
@@ -11911,7 +11914,7 @@ function drawPreview() {
   const dirs = [[1, 1], [0, 1], [1, -1], [0, -1]], dd = dirs[prevDir & 3]; // [front, fx]
   const sp = { type: 'p', zomb: false, skin: PLAYER_COL.skin, shirt: OUTFITS[OPT.outfit] || OUTFITS[0], pants: PLAYER_COL.pants, hair: PLAYER_COL.hair, front: !!dd[0], fx: dd[1], frame: 0, pose: 'walk', ph: 0, wid: PROF_WPN[OPT.prof] || null, head: null, pack: OPT.prof !== 'none', jacket: '#5c6c42', hurt: 0 };
   const ks = typeof skinOf === 'function' ? skinOf() : null; if (ks) { sp.shirt = ks.shirt; sp.pants = ks.pants; sp.jacket = ks.jacket; sp.head = ks.head; }
-  const spr = humanSprite(sp); g.imageSmoothingEnabled = false; g.drawImage(spr, 0, 2 * RS);
+  const spr = sprFull189(humanSprite(sp)); g.imageSmoothingEnabled = false; g.drawImage(spr, 0, 2 * RS);
 }
 const WORLDI = () => { const w = OPT.world || {}; return (WGKINDS[w.kind] || WGKINDS.classic).n; };
 function renderWorld() {
@@ -12361,7 +12364,7 @@ function invPortrait() {
   try {
     if (typeof humanSprite !== 'function' || typeof pSpec !== 'function') return null;
     const sp = Object.assign({}, pSpec(), { front: true, fx: 1, frame: 0, pose: 'walk', hurt: 0, ph: 0 });
-    return humanSprite(sp);
+    return sprFull189(humanSprite(sp));
   } catch (e) { return null; }
 }
 function drawInvPortrait() {
@@ -24543,6 +24546,68 @@ setInterval(() => {
   document.head.appendChild(st);
 }
 
+/* ===================== v18.9: SPRITES DE PERSONAJES RECORTADOS (memoria y pintado) =====================
+   Cada sprite de persona/zombi se creaba en un cuadro de 56×56 (×RS) y la figura ocupa ~12 %. Ahora se recorta a la
+   figura (+1 px de margen, alineado a la rejilla de píxeles) y se ajusta su punto de apoyo (ox/oy): se dibuja igual,
+   pero la caché ocupa ~8 veces menos memoria y cada personaje es un dibujo más pequeño de pintar.
+   Las tres vistas de interfaz que usan el cuadro completo (retrato de diálogo, vista previa y retrato de la mochila)
+   piden una copia a tamaño completo (sprFull189). */
+const SPR189 = { off: false, n: 0, saved: 0, bb: null };
+/* El sombreado (humanShade) ya recorre todos los píxeles de la figura: ahí mismo se anotan sus bordes, así el recorte
+   no necesita leer la imagen otra vez (leerla costaba más de lo que ahorraba). */
+{
+  const _hsd = humanShade;
+  humanShade = function (cn, o) {
+    if (SPR189.off) return _hsd.apply(this, arguments);
+    const W_ = cn.width, H_ = cn.height, g = cn.getContext('2d'), im = g.getImageData(0, 0, W_, H_), d = im.data, a0 = new Uint8Array(W_ * H_);
+    let bx0 = W_, by0 = H_, bx1 = -1, by1 = -1;
+    for (let i = 0, y = 0, x = 0; i < a0.length; i++) { const al = d[i * 4 + 3]; a0[i] = al > 40 ? 1 : 0; if (al) { if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y < by0) by0 = y; if (y > by1) by1 = y; } if (++x === W_) { x = 0; y++; } }
+    const z = !!o.zomb;
+    for (let y = 1; y < H_ - 1; y++) for (let x = 1; x < W_ - 1; x++) {
+      const i = y * W_ + x; if (!a0[i]) continue; const p = i * 4; let m = 1;
+      const up = !a0[i - W_], lf = !a0[i - 1], dn = !a0[i + W_], rt = !a0[i + 1], up2 = !a0[i - 2 * W_], lf2 = !a0[i - 2];
+      if (up) m *= 1.16; else if (up2) m *= 1.06; if (lf) m *= 1.08; else if (lf2) m *= 1.03;
+      if (dn) m *= .8; if (rt) m *= .86;
+      m *= 1.05 - Math.min(.14, Math.max(0, (y / (RS / 2) - 40) / 56) * .14);
+      const nz = ((x * 73856093) ^ (y * 19349663)) & 7; m *= 0.985 + nz * .004;
+      if (m !== 1) { d[p] = Math.min(255, d[p] * m); d[p + 1] = Math.min(255, d[p + 1] * m); d[p + 2] = Math.min(255, d[p + 2] * m * (z ? 1.02 : 1)); }
+    }
+    g.putImageData(im, 0, 0);
+    SPR189.bb = bx1 >= 0 ? [bx0, by0, bx1, by1, W_, H_] : null;
+  };
+}
+/* recorte con los bordes anotados (+1 px del contorno oscuro + 1 px lógico de margen, alineado a la rejilla) */
+function spr189Crop(c, bb) {
+  try {
+    if (!bb || bb[4] !== c.width || bb[5] !== c.height) return null;
+    const W_ = c.width, H_ = c.height, a = RS, x0 = bb[0] - 1, y0 = bb[1] - 1, x1 = bb[2] + 1, y1 = bb[3] + 1;
+    const cx0 = Math.max(0, Math.floor(x0 / a) * a - a), cy0 = Math.max(0, Math.floor(y0 / a) * a - a);
+    const cx1 = Math.min(W_, Math.ceil((x1 + 1) / a) * a + a), cy1 = Math.min(H_, Math.ceil((y1 + 1) / a) * a + a);
+    const w = cx1 - cx0, h = cy1 - cy0; if (w <= 0 || h <= 0 || w * h > W_ * H_ * .85) return null;
+    const k = cv(w, h); k.getContext('2d').drawImage(c, -cx0, -cy0);
+    k.hi = c.hi; k.ox = c.ox - cx0 / a; k.oy = c.oy - cy0 / a; if (c.ax !== undefined) k.ax = c.ax - cx0 / a; if (c.ay !== undefined) k.ay = c.ay - cy0 / a;
+    k.lu = c.lu; k.lru = c.lru; k.cx0 = cx0; k.cy0 = cy0; k.fw = W_; k.fh = H_;
+    SPR189.n++; SPR189.saved += W_ * H_ - w * h; return k;
+  } catch (e) { return null; }
+}
+{
+  const _hs = humanSprite;
+  humanSprite = function (o) {
+    SPR189.bb = null;
+    const c = _hs.apply(this, arguments), bb = SPR189.bb; SPR189.bb = null;
+    if (SPR189.off || !c || c.cx0 !== undefined || c.nocrop189 || !bb) return c;   /* sin bordes = no se creó ahora (caché o vecino) */
+    const k = spr189Crop(c, bb); if (!k) { c.nocrop189 = 1; return c; }
+    try { const key = humanKeyMemo129(o); if (HC2.get(key) === c) HC2.set(key, k); } catch (e) { }
+    return k;
+  };
+}
+/* copia a tamaño completo para las vistas de interfaz que cuentan con el cuadro de 56×56 */
+function sprFull189(s) {
+  if (!s || s.cx0 === undefined) return s; if (s._full189) return s._full189;
+  const f = cv(s.fw, s.fh); f.getContext('2d').drawImage(s, s.cx0, s.cy0); f.hi = s.hi; f.ox = s.ox + s.cx0 / RS; f.oy = s.oy + s.cy0 / RS;
+  s._full189 = f; return f;
+}
+
 /* ===================== EDICIÓN PC (Microsoft Store / navegador): sin anuncios ni compras =====================
    Fuera de la app de Android no hay anuncios ni Google Play. Antes se veía un «anuncio» simulado de 5 s y una tienda
    «MODO DEMO» con compras de mentira. En la edición PC:
@@ -26036,7 +26101,7 @@ window.GAME = {
   // Añade una tarjeta al panel de diagnóstico sin modificar su muestreador principal.
   const diag = document.getElementById('v120Diag');
   if (diag) {
-    const head = diag.querySelector('.v120-head span'); if (head) head.textContent = 'DIAGNÓSTICO · 18.8';
+    const head = diag.querySelector('.v120-head span'); if (head) head.textContent = 'DIAGNÓSTICO · 18.9';
     const grid = diag.querySelector('.v120-grid');
     if (grid) { const cell = document.createElement('div'); cell.className = 'v120-cell'; cell.innerHTML = '<small>FAUNA · ACTIVOS / ATASCADOS / DESVÍOS</small><b id="v123Fauna">—</b>'; grid.appendChild(cell); const wcell = document.createElement('div'); wcell.className = 'v120-cell'; wcell.innerHTML = '<small>MUNDO · Z/N/A/OTROS</small><b id="v124WorldKinds">—</b>'; grid.appendChild(wcell); const dcell = document.createElement('div'); dcell.className = 'v120-cell'; dcell.innerHTML = '<small>MUNDO ms · S/E/T/R</small><b id="v124WorldDetail">—</b>'; grid.appendChild(dcell); }
     const copy = diag.querySelector('[data-copy]');
@@ -26077,7 +26142,7 @@ window.GAME = {
   }
   const panel = document.getElementById('v120Diag');
   if (panel) {
-    const head = panel.querySelector('.v120-head span'); if (head) head.textContent = 'DIAGNÓSTICO · 18.8';
+    const head = panel.querySelector('.v120-head span'); if (head) head.textContent = 'DIAGNÓSTICO · 18.9';
     const grid = panel.querySelector('.v120-grid');
     if (grid && !document.getElementById('v126NpcAi')) {
       const cell = document.createElement('div'); cell.className = 'v120-cell';
@@ -26100,7 +26165,7 @@ window.GAME = {
   const panel = document.getElementById('v120Diag');
   if (!panel) return;
   const head = panel.querySelector('.v120-head span');
-  if (head) head.textContent = 'DIAGNÓSTICO · 18.8';
+  if (head) head.textContent = 'DIAGNÓSTICO · 18.9';
   const grid = panel.querySelector('.v120-grid');
   if (grid && !document.getElementById('v127BucketSort')) {
     const cell = document.createElement('div'); cell.className = 'v120-cell';
@@ -26129,7 +26194,7 @@ window.GAME = {
   }
   const panel = document.getElementById('v120Diag');
   if (!panel) return;
-  const head = panel.querySelector('.v120-head span'); if (head) head.textContent = 'DIAGNÓSTICO · 18.8';
+  const head = panel.querySelector('.v120-head span'); if (head) head.textContent = 'DIAGNÓSTICO · 18.9';
   const grid = panel.querySelector('.v120-grid');
   if (grid && !document.getElementById('v128SpecReuse')) {
     const cell = document.createElement('div'); cell.className = 'v120-cell';
@@ -26163,7 +26228,7 @@ window.GAME = {
   const panel = document.getElementById('v120Diag');
   if (!panel) return;
   const head = panel.querySelector('.v120-head span');
-  if (head) head.textContent = 'DIAGNÓSTICO · 18.8';
+  if (head) head.textContent = 'DIAGNÓSTICO · 18.9';
   const grid = panel.querySelector('.v120-grid');
   if (grid && !document.getElementById('v129KeyMemo')) {
     const cell = document.createElement('div'); cell.className = 'v120-cell';
@@ -26194,7 +26259,7 @@ window.GAME = {
   }
   const panel = document.getElementById('v120Diag');
   if (!panel) return;
-  const head = panel.querySelector('.v120-head span'); if (head) head.textContent = 'DIAGNÓSTICO · 18.8';
+  const head = panel.querySelector('.v120-head span'); if (head) head.textContent = 'DIAGNÓSTICO · 18.9';
   const grid = panel.querySelector('.v120-grid');
   if (grid && !document.getElementById('v130LodNpc')) {
     const a = document.createElement('div'); a.className = 'v120-cell';
@@ -26227,7 +26292,7 @@ const UR131_DRAW_LOD_STATS = { full: 0, simple: 0 };
       '\nLOD dibujo NPC distantes · completo/simple: ' + UR131_DRAW_LOD_STATS.full + '/' + UR131_DRAW_LOD_STATS.simple;
   }
   const panel = document.getElementById('v120Diag'); if (!panel) return;
-  const head = panel.querySelector('.v120-head span'); if (head) head.textContent = 'DIAGNÓSTICO · 18.8';
+  const head = panel.querySelector('.v120-head span'); if (head) head.textContent = 'DIAGNÓSTICO · 18.9';
   const grid = panel.querySelector('.v120-grid');
   if (grid && !document.getElementById('v131SimNpc')) {
     const cells = [
@@ -26256,12 +26321,12 @@ const UR131_DRAW_LOD_STATS = { full: 0, simple: 0 };
   const api = window.__UR124_DIAG || window.__UR122_DIAG;
   if (api && typeof api.getReport === 'function') {
     const base = api.getReport.bind(api);
-    api.getReport = () => String(base()).replace(/Último Refugio 13\.1/g, 'Último Refugio 18.8') +
+    api.getReport = () => String(base()).replace(/Último Refugio 13\.1/g, 'Último Refugio 18.9') +
       '\nRim light personajes · dibujados/creados/aciertos: ' + UR132_RIM_STATS.draws + '/' + UR132_RIM_STATS.builds + '/' + UR132_RIM_STATS.hits +
       '\nCaché rim · tamaño/expulsiones/omisiones: ' + UR132_RIM_CACHE.size + '/' + UR132_RIM_STATS.evictions + '/' + UR132_RIM_STATS.bypass;
   }
   const panel = document.getElementById('v120Diag'); if (!panel) return;
-  const head = panel.querySelector('.v120-head span'); if (head) head.textContent = 'DIAGNÓSTICO · 18.8';
+  const head = panel.querySelector('.v120-head span'); if (head) head.textContent = 'DIAGNÓSTICO · 18.9';
   const grid = panel.querySelector('.v120-grid');
   if (grid && !document.getElementById('v132Rim')) {
     const cell = document.createElement('div'); cell.className = 'v120-cell';

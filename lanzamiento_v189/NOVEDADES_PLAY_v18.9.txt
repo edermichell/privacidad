@@ -1,0 +1,13 @@
+PLAY CONSOLE → «¿Qué novedades hay en esta versión?» (máximo 500 caracteres por idioma)
+
+--- Español (Latinoamérica / España) ---
+Novedades de la v18.9:
+• Salas en línea: si salías pegado a un árbol, al volver aparecías lejos. Ahora vuelves a tu sitio.
+• Personas y zombis ocupan unas 7 veces menos memoria: el juego aguanta mejor las hordas en teléfonos modestos.
+• Incluye la 18.8 (pantalla despejada en las peleas) y la 18.7 (juega con mando, menús incluidos).
+
+--- English (optional) ---
+What's new in v18.9:
+• Online rooms: leaving next to a tree used to send you far away when you came back. Now you return to your spot.
+• People and zombies use about 7 times less memory: hordes run better on modest phones.
+• Includes 18.8 (clear screen during fights) and 18.7 (play with a controller, menus included).

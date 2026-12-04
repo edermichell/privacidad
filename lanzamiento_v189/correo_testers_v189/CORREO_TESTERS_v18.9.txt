@@ -1,0 +1,14 @@
+Asunto: Último Refugio v18.9 — ¿se ve todo igual? (y vuelta a tu sitio en las salas)
+
+Hola equipo:
+
+La v18.9 trae dos mejoras "invisibles" que necesito que revisen:
+
+1. Los personajes y zombis ahora ocupan mucha menos memoria (unas 7 veces menos). Deben verse EXACTAMENTE igual que antes. Si ven a alguien cortado, desplazado o raro (en el juego, en los diálogos, en la mochila o en el menú), mándenme captura.
+2. En las salas en línea: si salían pegados a un árbol, al volver aparecían lejos (en el inicio o en un lugar al azar). Ya está arreglado: prueben salir junto a un árbol y volver a entrar.
+
+Si su teléfono tiene poca memoria y antes se les cerraba el juego en peleas grandes, cuéntenme si ahora va mejor.
+
+¡Gracias!
+
+[PEGAR AQUÍ el enlace de la prueba cerrada]
