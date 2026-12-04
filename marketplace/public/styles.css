@@ -1232,3 +1232,68 @@ a.item, .btn-item { transition: transform .15s ease, border-color .15s ease, bac
 .role-pick span { display: grid; gap: 2px; }
 .role-pick small { color: var(--muted); }
 .pw-mode button.on { background: var(--card-2); color: var(--text); }
+
+/* ── Puja: estado de envío, confirmación y "te ganaron por un instante" ── */
+.bidrow .btn.sending { opacity: .75; pointer-events: none; position: relative; overflow: hidden; }
+.bidrow .btn.sending::after { content: ''; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, rgba(255,255,255,.35) 50%, transparent 70%); animation: bid-sweep .7s linear infinite; }
+@keyframes bid-sweep { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+.bidrow .btn.pop { animation: bid-pop .45s cubic-bezier(.2,1.6,.4,1); }
+@keyframes bid-pop { 0% { transform: scale(.94); } 60% { transform: scale(1.04); } 100% { transform: scale(1); } }
+.bidrow .btn.nudge { animation: bid-nudge .4s ease; box-shadow: 0 0 0 3px color-mix(in srgb, var(--gold, #f5b301) 55%, transparent); }
+@keyframes bid-nudge { 0%, 100% { transform: translateX(0); } 20% { transform: translateX(-6px); } 40% { transform: translateX(6px); } 60% { transform: translateX(-3px); } 80% { transform: translateX(3px); } }
+@media (prefers-reduced-motion: reduce) { .bidrow .btn.pop, .bidrow .btn.nudge, .bidrow .btn.sending::after { animation: none; } }
+
+/* ── Chat: mensajes nuevos, vendedor, menciones y modo lento ── */
+.chat-row { position: relative; }
+.chat-new { position: absolute; left: 8px; bottom: 6px; z-index: 3; border: 0; border-radius: 999px; padding: 6px 12px; font: 700 12px/1 inherit; color: #1a1030; background: #fff; box-shadow: 0 6px 18px rgba(0,0,0,.35); cursor: pointer; animation: chat-new-in .25s ease; }
+@keyframes chat-new-in { from { transform: translateY(8px); opacity: 0; } }
+.chat .m.host b { color: var(--gold); }
+.chat .host-tag { display: inline-block; font-size: 10px; font-weight: 800; letter-spacing: .02em; text-transform: uppercase; color: #1a1030; background: var(--gold); border-radius: 6px; padding: 1px 5px; margin-right: 5px; vertical-align: 1px; text-shadow: none; }
+.chat .m.mention > div:last-child { background: rgba(255, 197, 61, .22); border-radius: 10px; padding: 3px 8px; box-shadow: inset 3px 0 0 var(--gold); }
+.chatbar.waiting input { opacity: .7; }
+.host-tools .on-slow { color: var(--gold); box-shadow: inset 0 0 0 1.5px var(--gold); }
+.slow-opts { display: grid; gap: 8px; }
+.slow-opt { display: flex; align-items: center; gap: 12px; text-align: left; padding: 12px 14px; border-radius: 14px; border: 1.5px solid var(--line, rgba(255,255,255,.12)); background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.slow-opt b { min-width: 64px; }
+.slow-opt span { font-size: 13px; opacity: .75; }
+.slow-opt.on { border-color: var(--accent, #8b5cf6); background: color-mix(in srgb, var(--accent, #8b5cf6) 14%, transparent); }
+
+/* ── Objetivos táctiles cómodos (auditoría de accesibilidad) ── */
+.search input { align-self: stretch; height: auto; }
+.section h2 a { padding: 10px 6px; margin: -10px -6px; }
+.follow-btn { position: relative; }
+.follow-btn::after { content: ''; position: absolute; inset: -7px -4px; }
+.host > a:nth-child(2) { overflow: hidden; flex: 1 1 auto; }
+.host .n, .host .r { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.host .follow-btn { flex-shrink: 0; }
+.btns > .btn { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-left: 12px; padding-right: 12px; }
+
+/* ── Herramientas del vendedor en una sola fila (icono arriba, texto abajo) ── */
+.host-tools:not(.sched) { display: flex; gap: 6px; }
+.host-tools:not(.sched) > .btn { flex: 1 1 0; min-width: 0; height: 52px; flex-direction: column; justify-content: center; gap: 3px; padding: 0 2px; font-size: 11px; line-height: 1.1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.host-tools:not(.sched) > .btn svg { width: 18px; height: 18px; }
+.host-tools:not(.sched) > #t-slow, .host-tools:not(.sched) > #t-end, .host-tools:not(.sched) > #t-mic { flex: 0 0 44px; }
+.host-tools:not(.sched) > .btn:only-child { flex-direction: row; }
+
+/* ── Pantallas bajas (iPhone SE y similares): la columna lateral se compacta y nunca tapa el encabezado ── */
+.stage-side { max-height: calc(100dvh - 150px); overflow-y: auto; scrollbar-width: none; }
+.stage-side::-webkit-scrollbar { display: none; }
+@media (max-height: 760px) {
+  .stage-side { gap: 6px; }
+  .side-btn { font-size: 0; gap: 0; }
+  .side-btn .c { width: 40px; height: 40px; }
+  .chat { height: 160px; }
+}
+
+/* ── Administración → Sistema ── */
+.sys-health { display: grid; gap: 2px; padding: 14px 16px; border-radius: 16px; margin-bottom: 12px; border: 1px solid transparent; }
+.sys-health.ok { background: color-mix(in srgb, #22c55e 12%, transparent); border-color: color-mix(in srgb, #22c55e 35%, transparent); }
+.sys-health.warn { background: color-mix(in srgb, #f59e0b 14%, transparent); border-color: color-mix(in srgb, #f59e0b 40%, transparent); }
+.sys-health.bad { background: color-mix(in srgb, #ef4444 14%, transparent); border-color: color-mix(in srgb, #ef4444 45%, transparent); animation: sys-pulse 1.6s ease-in-out infinite; }
+@keyframes sys-pulse { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, #ef4444 25%, transparent); } }
+.sys-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+@media (min-width: 640px) { .sys-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.sys-grid .stat.warn .v { color: #f59e0b; }
+.sys-h { font-size: 15px; margin: 18px 0 8px; }
+.bad-t { color: #ef4444; }
+.list .live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--live); box-shadow: 0 0 0 3px rgba(255,59,78,.3); flex-shrink: 0; }

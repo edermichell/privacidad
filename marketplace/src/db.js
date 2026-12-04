@@ -504,6 +504,10 @@ const MIGRATIONS = [
        OR EXISTS (SELECT 1 FROM listings l WHERE l.seller_id = users.id)
        OR EXISTS (SELECT 1 FROM shows s WHERE s.seller_id = users.id);
   `,
+  `
+  -- Modo lento del chat (segundos entre mensajes de cada espectador; 0 = apagado).
+  ALTER TABLE shows ADD COLUMN slow_mode INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 
 function migrate(raw) {

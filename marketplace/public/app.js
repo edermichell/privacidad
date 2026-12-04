@@ -161,12 +161,16 @@
       const e = new Error((data && data.error) || `Error ${res.status}`);
       e.status = res.status;
       if (data && data.code) e.code = data.code;
+      e.data = data;
       if (res.status === 401 && state.me) { state.me = null; updateBadges(); }
       if (e.code === 'password_change_required' && state.me && !state.me.mustChangePassword) { state.me.mustChangePassword = true; setTimeout(router, 0); }
       throw e;
     }
     return data;
   }
+
+  /** "1 venta" / "3 ventas" */
+  const pl = (n, one, many) => `${n} ${Number(n) === 1 ? one : many}`;
 
   function toast(msg, kind = '', ms = 3200) {
     const el = document.createElement('div');
@@ -568,7 +572,7 @@
 
   async function pageSearch({ query }) {
     const q = query.get('q') || '';
-    view.innerHTML = `<div class="pagehead"><button class="icon-btn" data-back>${I.back}</button><form class="search" id="sf">${I.search}<input name="q" value="${esc(q)}" placeholder="Buscar" enterkeyhint="search"></form></div><div id="res"><div class="spinner"></div></div>`;
+    view.innerHTML = `<div class="pagehead"><button class="icon-btn" data-back aria-label="Atrás">${I.back}</button><form class="search" id="sf" role="search">${I.search}<input name="q" value="${esc(q)}" placeholder="Buscar" enterkeyhint="search"></form></div><div id="res"><div class="spinner"></div></div>`;
     bindBack();
     $('#sf').onsubmit = (e) => { e.preventDefault(); go(`#/buscar?q=${encodeURIComponent(e.target.q.value.trim())}`); };
 
@@ -681,7 +685,7 @@
         <div class="host">
           <a href="#/u/${esc(show.seller.username)}">${avatar(show.seller)}</a>
           <a href="#/u/${esc(show.seller.username)}" style="min-width:0"><div class="n">${esc(show.seller.username)}</div>
-            <div class="r">${data.sellerStats.rating ? `★ ${data.sellerStats.rating} · ` : ''}${data.sellerStats.sales} ventas ${(data.sellerBadges || []).map((b) => `<span title="${esc(b.label)}">${b.icon}</span>`).join('')}</div></a>
+            <div class="r">${data.sellerStats.rating ? `★ ${data.sellerStats.rating} · ` : ''}${data.sellerStats.sales} ${data.sellerStats.sales === 1 ? 'venta' : 'ventas'} ${(data.sellerBadges || []).map((b) => `<span title="${esc(b.label)}">${b.icon}</span>`).join('')}</div></a>
           ${isOwner ? '' : `<button class="follow-btn ${data.isFollowing ? 'on' : ''}" id="follow">${data.isFollowing ? 'Siguiendo' : 'Seguir'}</button>`}
         </div>
         <div class="grow"></div>
@@ -691,7 +695,7 @@
       ${show.status === 'live' ? '<div class="hype" id="hype" title="Emoción del show"><span class="hype-ic">🔥</span><div class="hype-bar"><i></i></div><span class="hype-l"></span></div>' : ''}
       <div id="sched"></div>
       <div class="stage-bottom">
-        <div class="chat-row"><div class="chat" id="chat"></div>
+        <div class="chat-row"><div class="chat" id="chat" role="log" aria-live="polite" aria-label="Chat del show"></div><button class="chat-new" id="chat-new" hidden>↓ <span>0</span></button>
         <div class="stage-side">
         <button class="side-btn" id="b-shop"><span class="c">${I.bag}</span>Tienda</button>
         <button class="side-btn" id="b-sold"><span class="c">${I.list}</span>Vendidos</button>
@@ -715,15 +719,26 @@
 
     // Chat
     const chatEl = $('#chat');
-    const addChat = (m) => {
+    // Si el espectador subió a leer, no lo bajamos a la fuerza: aparece "↓ N nuevos".
+    const chatNew = $('#chat-new');
+    let unread = 0;
+    const nearBottom = () => chatEl.scrollHeight - chatEl.scrollTop - chatEl.clientHeight < 48;
+    const toBottom = () => { chatEl.scrollTop = chatEl.scrollHeight; unread = 0; chatNew.hidden = true; };
+    chatNew.onclick = toBottom;
+    chatEl.addEventListener('scroll', () => { if (unread && nearBottom()) { unread = 0; chatNew.hidden = true; } }, { passive: true });
+    const addChat = (m, stick = nearBottom()) => {
       const div = document.createElement('div');
-      div.className = `m ${m.kind === 'system' ? 'sys' : ''}`;
-      div.innerHTML = m.user ? `${avatar(m.user, 'sm')}<div><b data-u="${m.user.id}" data-n="${esc(m.user.username)}" style="cursor:pointer">${esc(m.user.username)}</b>${esc(m.body)}</div>` : `<div>${esc(m.body)}</div>`;
+      const host = m.user && m.user.id === show.seller.id;
+      const mention = m.user && state.me && m.user.id !== state.me.id && String(m.body || '').toLowerCase().includes(`@${state.me.username.toLowerCase()}`);
+      div.className = `m ${m.kind === 'system' ? 'sys' : ''}${host ? ' host' : ''}${mention ? ' mention' : ''}`;
+      div.innerHTML = m.user ? `${avatar(m.user, 'sm')}<div><b data-u="${m.user.id}" data-n="${esc(m.user.username)}" style="cursor:pointer">${esc(m.user.username)}</b>${host ? '<span class="host-tag">Vendedor</span>' : ''}${esc(m.body)}</div>` : `<div>${esc(m.body)}</div>`;
       chatEl.append(div);
       while (chatEl.children.length > 120) chatEl.firstChild.remove();
-      chatEl.scrollTop = chatEl.scrollHeight;
+      if (stick || (state.me && m.user && m.user.id === state.me.id)) toBottom();
+      else { unread++; chatNew.hidden = false; chatNew.querySelector('span').textContent = unread > 99 ? '99+ nuevos' : pl(unread, 'nuevo', 'nuevos'); }
+      if (mention && navigator.vibrate) navigator.vibrate(15);
     };
-    data.chat.forEach(addChat);
+    data.chat.forEach((m) => addChat(m, true));
     chatEl.addEventListener('click', (ev) => {
       const b = ev.target.closest('[data-u]');
       if (!b || !state.me || Number(b.dataset.u) === state.me.id) return;
@@ -737,9 +752,34 @@
       const input = e.target.body;
       const body = input.value.trim();
       if (!body) return;
+      if (slowUntil > Date.now()) return;
       input.value = '';
-      try { const r = await api('POST', `/api/shows/${showId}/chat`, { body }); if (r && r.masked) toast('🔒 Ocultamos datos de contacto: paga siempre dentro de Remate Live para tener compra protegida.', 'err', 5000); } catch (err) { fail(err); input.value = body; }
+      try {
+        const r = await api('POST', `/api/shows/${showId}/chat`, { body });
+        if (r && r.masked) toast('🔒 Ocultamos datos de contacto: paga siempre dentro de Remate Live para tener compra protegida.', 'err', 5000);
+        if (show.slowMode && !isOwner) slowWait(show.slowMode);
+      } catch (err) {
+        input.value = body;
+        if (err.code === 'slow_mode' && err.data && err.data.wait) return slowWait(err.data.wait);
+        fail(err);
+      }
     };
+    // Modo lento: el campo muestra la regla y una cuenta regresiva tras escribir.
+    let slowUntil = 0; let slowTimer = null;
+    function chatbarHint() {
+      const input = $('#chatf input');
+      if (!input) return;
+      const left = Math.ceil((slowUntil - Date.now()) / 1000);
+      $('#chatf').classList.toggle('waiting', left > 0);
+      input.placeholder = left > 0 ? `🐢 Puedes escribir en ${left} s` : show.slowMode && !isOwner ? `🐢 Modo lento · 1 mensaje cada ${show.slowMode} s` : 'Di algo…';
+    }
+    function slowWait(sec) {
+      slowUntil = Date.now() + sec * 1000;
+      clearInterval(slowTimer);
+      chatbarHint();
+      slowTimer = setInterval(() => { chatbarHint(); if (Date.now() >= slowUntil) clearInterval(slowTimer); }, 500);
+    }
+    chatbarHint();
 
     // Seguir
     const fb = $('#follow');
@@ -819,13 +859,32 @@
     }
 
     // Subasta
+    let aucKey = '';
     function renderAuction(flash) {
       const el = $('#auc');
       if (!el) return;
-      if (!auction || (auction.status !== 'running' && Date.now() + offset - auction.endsAt > 12000)) { el.innerHTML = ''; return; }
+      if (!auction || (auction.status !== 'running' && Date.now() + offset - auction.endsAt > 12000)) { el.innerHTML = ''; aucKey = ''; return; }
       const running = auction.status === 'running';
       const me = state.me;
       const leading = me && auction.leader && auction.leader.id === me.id;
+      // Si solo cambió el precio (lo normal en un live movido), se actualizan los textos sin
+      // reconstruir el panel: así el botón "Pujar" no se reemplaza bajo el dedo del comprador.
+      const autoState = myAuto ? `${myAuto.max}:${!!(leading || myAuto.max >= auction.minNext)}` : '';
+      const key = [auction.id, auction.status, !!leading, isOwner, autoState, auction.suddenDeath, auction.buyNow || '', auction.hasReserve ? auction.reserveMet : ''].join('|');
+      const box = $('.auction', el);
+      if (key === aucKey && box) {
+        const lead = $('.lead', box);
+        if (lead) lead.textContent = `${auction.leader ? (leading ? (running ? 'Vas ganando' : '¡Ganaste!') : `@${auction.leader.username}`) : 'Puja inicial'} · ${auction.bidCount} puja${auction.bidCount === 1 ? '' : 's'}`;
+        const bb = $('#bid', box);
+        if (bb) bb.textContent = `Pujar ${money(auction.minNext)}`;
+        if (flash) { box.classList.remove('flash'); void box.offsetWidth; box.classList.add('flash'); }
+        const target = auction.currentBid ?? auction.startBid;
+        const pr = $('#aprice', box);
+        if (pr && shownPrice !== target) { if (flash) { pr.classList.remove('bump'); void pr.offsetWidth; pr.classList.add('bump'); } rollMoney(pr, shownPrice, target); shownPrice = target; }
+        updateTimer();
+        return;
+      }
+      aucKey = key;
       let action = '';
       if (running && !isOwner) {
         action = leading
@@ -922,19 +981,36 @@
       };
     }
 
+    let bidding = false;
     async function placeBid(amount) {
       if (!requireLogin()) return;
       if (!Number.isFinite(amount)) return toast('Monto inválido', 'err');
+      if (bidding) return; // evita dobles toques mientras la puja viaja
+      bidding = true;
+      const btn = $('#bid'); if (btn) btn.classList.add('sending');
       try {
         const a = await api('POST', `/api/auctions/${auction.id}/bid`, { amount });
         if (navigator.vibrate) navigator.vibrate(30);
         if (a.id === auction.id) { auction = a; offset = a.serverNow - Date.now(); renderAuction(true); }
         sfx.mine();
+        const nb = $('#bid') || $('.bidrow .btn'); if (nb) { nb.classList.remove('pop'); void nb.offsetWidth; nb.classList.add('pop'); }
       } catch (e) {
         if (e.code === 'card_required' || e.code === 'address_required') {
           return cardSheet({ reason: e.message, onDone: () => placeBid(amount) });
         }
+        // El servidor manda la subasta vigente: la pantalla se pone al día sin esperar al tiempo real.
+        const fresh = e.data && e.data.auction;
+        if (fresh && auction && fresh.id === auction.id) { auction = fresh; offset = fresh.serverNow - Date.now(); renderAuction(true); }
+        if (e.code === 'bid_too_low' && fresh) {
+          if (navigator.vibrate) navigator.vibrate([20, 30, 20]);
+          const nb = $('#bid'); if (nb) { nb.classList.remove('nudge'); void nb.offsetWidth; nb.classList.add('nudge'); }
+          return toast(`⚡ Te ganaron por un instante · ahora ${money(fresh.minNext)}`, 'err', 2200);
+        }
+        if (e.code === 'already_leading') return toast('🔨 Ya vas ganando', 'ok', 1800);
         fail(e);
+      } finally {
+        bidding = false;
+        const b2 = $('#bid'); if (b2) b2.classList.remove('sending');
       }
     }
 
@@ -1037,6 +1113,7 @@
         <button class="btn primary" id="t-auc">${I.gavel}Subastar</button>
         <button class="btn flash-btn" id="t-flash">${I.bolt}Oferta</button>
         <button class="btn gold" id="t-gw">${I.gift}Sorteo</button>
+        <button class="btn ghost ${show.slowMode ? 'on-slow' : ''}" id="t-slow" aria-label="Modo lento del chat">🐢${show.slowMode ? ` ${show.slowMode}s` : ''}</button>
         <button class="btn ghost" id="t-end">Fin</button>`;
       $('#t-cam').onclick = () => (localStream ? stopCamera() : startCamera());
       const mb = $('#t-mic');
@@ -1049,6 +1126,14 @@
       $('#t-auc').onclick = auctionSheet;
       $('#t-gw').onclick = giveawaySheet;
       $('#t-flash').onclick = flashSheet;
+      $('#t-slow').onclick = () => {
+        const opts = [[0, 'Apagado', 'Todos escriben libremente'], [5, '5 s', 'Chat rápido pero sin spam'], [10, '10 s', 'Ideal con más de 50 personas'], [30, '30 s', 'Para lives muy llenos'], [60, '1 min', 'Solo mensajes importantes']];
+        const sh = sheet(`<h3>🐢 Modo lento del chat</h3><p class="small muted" style="margin-top:0">Limita cada cuánto puede escribir cada espectador. Tú y el personal escriben sin límite.</p>
+          <div class="slow-opts">${opts.map(([v, l, d]) => `<button class="slow-opt ${v === (show.slowMode || 0) ? 'on' : ''}" data-v="${v}"><b>${l}</b><span>${d}</span></button>`).join('')}</div>`);
+        $$('[data-v]', sh.el).forEach((b) => { b.onclick = async () => {
+          try { const r = await api('PUT', `/api/shows/${showId}/slow-mode`, { seconds: Number(b.dataset.v) }); show.slowMode = r.slowMode; sh.close(); renderTools(); toast(r.slowMode ? `🐢 Modo lento: ${r.slowMode} s` : '💬 Chat libre', 'ok'); } catch (e) { fail(e); }
+        }; });
+      };
       $('#t-end').onclick = async () => {
         if (!(await confirmSheet('¿Terminar transmisión?', 'Se cerrará la subasta en curso y los sorteos abiertos se cancelarán.', 'Terminar', 'live'))) return;
         try { show = await api('POST', `/api/shows/${showId}/end`); afterStatus(); } catch (e) { fail(e); }
@@ -1292,6 +1377,7 @@
           break;
         case 'viewers': if (msg.showId === showId) { show.viewers = msg.count; setViewers(msg.count); } break;
         case 'chat': addChat(msg.message); bump(msg.message && msg.message.kind === 'system' ? 6 : 2); break;
+        case 'chats': { const stick = nearBottom(); (msg.messages || []).forEach((m) => addChat(m, stick)); bump(Math.min(12, 2 * (msg.messages || []).length)); break; }
         case 'auction': {
           const changedLeader = !auction || auction.id !== msg.auction.id || (auction.leader && auction.leader.id) !== (msg.auction.leader && msg.auction.leader.id);
           const wasRunning = auction && auction.id === msg.auction.id && auction.status === 'running';
@@ -1326,8 +1412,15 @@
           break;
         case 'giveaway': upsertGiveaway(msg.giveaway); break;
         case 'reaction': floatReaction(msg.emoji); bump(1.5); break;
+        case 'reactions': {
+          // Llegan agrupadas: se reparten en el tiempo para que suban como una ráfaga natural.
+          const list = Object.entries(msg.counts || {}).flatMap(([e, n]) => Array(Math.min(n, 6)).fill(e));
+          list.slice(0, 14).forEach((e, i) => setTimeout(() => floatReaction(e), i * 70 + Math.random() * 60));
+          bump(Math.min(6, list.length * 1.5));
+          break;
+        }
         case 'flash': flashSale = msg.flash; flashOffset = msg.flash.serverNow - Date.now(); renderFlash(true); break;
-        case 'show': show = { ...show, ...msg.show }; afterStatus(); renderNotes(); break;
+        case 'show': show = { ...show, ...msg.show }; afterStatus(); renderNotes(); chatbarHint(); break;
         case 'notes':
           if (msg.showId === showId) {
             const fresh = msg.notes && msg.notes !== show.notes;
@@ -1493,7 +1586,7 @@
       <div class="row small muted" style="margin:6px 0 14px"><span class="pill">${esc(l.condition)}</span><span>${esc(l.category)}</span><span>· ${l.quantity} disponible${l.quantity === 1 ? '' : 's'}</span></div>
       ${d.liveShow ? `<a class="item" href="#/show/${d.liveShow.id}" style="border:1px solid var(--live)"><span class="pill live">EN VIVO</span><div class="grow ellipsis">${esc(d.liveShow.title)}</div>${I.chev}</a>` : ''}
       ${l.description ? `<p style="white-space:pre-wrap">${esc(l.description)}</p>` : ''}
-      <a class="item" href="#/u/${esc(d.seller.username)}" style="margin:14px 0">${avatar(d.seller, 'md')}<div class="grow"><div class="t">${esc(d.seller.displayName)}</div><div class="small muted">@${esc(d.seller.username)} · ${d.sellerStats.rating ? `★ ${d.sellerStats.rating} · ` : ''}${d.sellerStats.sales} ventas</div></div>${I.chev}</a>
+      <a class="item" href="#/u/${esc(d.seller.username)}" style="margin:14px 0">${avatar(d.seller, 'md')}<div class="grow"><div class="t">${esc(d.seller.displayName)}</div><div class="small muted">@${esc(d.seller.username)} · ${d.sellerStats.rating ? `★ ${d.sellerStats.rating} · ` : ''}${pl(d.sellerStats.sales, 'venta', 'ventas')}</div></div>${I.chev}</a>
       ${badgesRow(d.sellerBadges)}
       <div class="meta">${I.box}<span>Envío nacional ${money(d.shippingCost)}${d.freeShippingMin ? ` · <b class="free-ship">🚚 gratis desde ${money(d.freeShippingMin)}</b>` : ''}</span></div>
       ${d.pickupLocation ? `<div class="meta">${I.home}<span>Entrega en persona: ${esc(d.pickupLocation)}</span></div>` : ''}
@@ -1637,6 +1730,10 @@
         toast(r.leader && r.leader.id === state.me.id ? '🔨 ¡Vas ganando!' : '⚡ Otra puja automática respondió más alto', r.leader && r.leader.id === state.me.id ? 'ok' : 'err');
       } catch (e) {
         if (e.code === 'card_required' || e.code === 'address_required') return cardSheet({ reason: e.message, onDone: () => bid(amount) });
+        const fresh = e.data && e.data.auction;
+        if (fresh && fresh.id === auc.id) { auc = fresh; off = fresh.serverNow - Date.now(); render(true); }
+        if (e.code === 'bid_too_low' && fresh) { if (navigator.vibrate) navigator.vibrate([20, 30, 20]); return toast(`⚡ Alguien pujó primero · ahora ${money(fresh.minNext)}`, 'err', 2400); }
+        if (e.code === 'already_leading') return toast('🔨 Ya vas ganando', 'ok', 1800);
         fail(e);
       }
     }
@@ -1737,7 +1834,7 @@
       <div class="store-head with-banner">${avatar(u, 'lg')}<h2>${esc(u.displayName)}</h2><div class="muted">@${esc(u.username)}</div>
         ${u.bio ? `<p>${esc(u.bio)}</p>` : ''}
         ${badgesRow(d.badges)}${d.freeShippingMin ? `<div class="small free-ship" style="margin-top:6px">🚚 Envío gratis en compras desde ${money(d.freeShippingMin)}</div>` : ''}
-        <div class="profile-stats"><div><b>${d.stats.followers}</b><span class="small muted">Seguidores</span></div><div><b>${d.stats.sales}</b><span class="small muted">Ventas</span></div><div><b>${d.stats.rating ? `★ ${d.stats.rating}` : '—'}</b><span class="small muted">${d.stats.reviews} reseñas</span></div></div>
+        <div class="profile-stats"><div><b>${d.stats.followers}</b><span class="small muted">Seguidores</span></div><div><b>${d.stats.sales}</b><span class="small muted">Ventas</span></div><div><b>${d.stats.rating ? `★ ${d.stats.rating}` : '—'}</b><span class="small muted">${pl(d.stats.reviews, 'reseña', 'reseñas')}</span></div></div>
         ${d.pickupLocation ? `<div class="meta" style="justify-content:center">${I.home}<span>Entrega en ${esc(d.pickupLocation)}</span></div>` : ''}
         <div class="btns" style="margin-top:12px">${mine ? '<a class="btn ghost" href="#/cuenta">Editar perfil</a><a class="btn primary" href="#/tienda">Mi tienda</a>'
           : `<button class="btn ${d.isFollowing ? 'ghost' : 'primary'}" id="fol">${d.isFollowing ? 'Siguiendo' : 'Seguir'}</button><a class="btn ghost" href="#/mensajes/${u.id}">Mensaje</a><button class="btn ghost" id="rep" style="flex:0 0 46px" aria-label="Reportar">${I.flag}</button>`}</div>
@@ -1946,7 +2043,7 @@
       data = await api('GET', `/api/seller/statement?month=${month}`);
       const t = data.totals;
       $('#stb', s.el).innerHTML = `<div class="stat" style="margin-top:12px">
-          <div class="row"><span class="grow muted">Ventas (${t.orders} pedidos)</span><b>${money(t.sales)}</b></div>
+          <div class="row"><span class="grow muted">Ventas (${pl(t.orders, 'pedido', 'pedidos')})</span><b>${money(t.sales)}</b></div>
           <div class="row"><span class="grow muted">Envíos cobrados</span><b>${money(t.shipping)}</b></div>
           <div class="row"><span class="grow muted">Comisión Remate Live</span><b>−${money(t.commission)}</b></div>
           <div class="row" style="margin-top:8px;font-size:18px"><span class="grow">Neto para ti</span><b>${money(t.net)}</b></div>
@@ -2091,7 +2188,7 @@
       ${ai ? `<h4>🤖 Resumen de la IA</h4><p>${esc(ai.summary)}</p>${ai.customerAsks ? `<p class="small"><b>Pide:</b> ${esc(ai.customerAsks)}</p>` : ''}${ai.facts && ai.facts.length ? `<ul class="small">${ai.facts.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}${ai.risks && ai.risks.length ? `<p class="small"><b>Riesgos:</b> ${ai.risks.map(esc).join(' · ')}</p>` : ''}${ai.recommendation ? `<p class="small"><b>Sugerencia:</b> ${esc(ai.recommendation)}</p>` : ''}<p class="small muted">La IA solo sugiere: las acciones las decide una persona.</p>` : ''}
       <h4>👤 Usuario</h4>
       <table class="kv"><tr><td>Cuenta</td><td>@${esc(u.username)} · ${esc(u.displayName)} · desde ${esc(new Date(u.createdAt).toLocaleDateString('es-MX'))}</td></tr>
-        <tr><td>Historial</td><td>${u.purchases} compras · ${u.sales} ventas · ${u.strikes} faltas · ${u.previousTickets} solicitudes previas</td></tr>
+        <tr><td>Historial</td><td>${pl(u.purchases, 'compra', 'compras')} · ${pl(u.sales, 'venta', 'ventas')} · ${pl(u.strikes, 'falta', 'faltas')} · ${pl(u.previousTickets, 'solicitud', 'solicitudes')} previas</td></tr>
         <tr><td>Seguridad</td><td>${u.twoFactor ? '2FA activa' : 'sin 2FA'} · ${u.card ? `tarjeta ${esc(u.card.brand)} •••• ${esc(u.card.last4)}` : 'sin tarjeta'} · Stripe ${u.stripe.transfersActive ? 'activo' : u.stripe.connected ? 'pendiente' : 'no conectado'}${u.bank ? ` · ${esc(u.bank)}` : ''}${u.suspended ? ' · SUSPENDIDA' : ''}</td></tr></table>
       <h4>📦 Pedidos y pagos</h4>
       ${r.orders.length ? `<table class="kv orders-t"><tr><th>Pedido</th><th>Estado</th><th>Total</th><th>Pago</th></tr>${r.orders.map((o) => `<tr><td><a href="#/pedido/${o.id}">#${o.id}</a> ${esc(o.title)} <span class="muted">(${o.role})</span></td><td>${esc(STATUS[o.status][0])}${o.hold ? ' · retenido' : ''}${o.refundId ? ' · reembolsado' : ''}${o.transferred ? ' · depositado' : ''}</td><td>${money(o.total)}</td><td class="mono small">${o.payment ? `#${o.payment.id} ${esc(o.payment.status)}${o.payment.intent ? `<br>${esc(o.payment.intent)}` : ''}${o.payment.risk ? `<br>riesgo ${esc(o.payment.risk)}` : ''}${o.payment.disputed ? '<br>EN DISPUTA' : ''}` : '—'}</td></tr>`).join('')}</table>` : '<p class="small muted">Sin pedidos.</p>'}
@@ -2714,7 +2811,7 @@
         <button class="btn primary block" id="invite">${I.share}Compartir mi enlace</button></div></div>` : ''}
       ${d.founder ? `<div class="section" style="padding-top:0"><div class="founder-card"><span class="fc-star">🌟</span><div class="grow"><b>Vendedor fundador</b><div class="small muted">${d.founder.feeUntil ? `Tu comisión especial de ${rate}% sigue hasta el ${esc(fmtDay(d.founder.feeUntil))}.` : 'Gracias por ser de los primeros vendedores de Remate Live.'}</div></div></div></div>` : ''}
       <div class="commission"><div><b style="font-size:17px;color:var(--text)">Comisión de venta</b><div class="small muted">Sin mensualidades · no se cobra sobre el envío${d.founder && d.founder.feeUntil ? ` · después ${(d.baseCommissionRate * 100).toLocaleString('es-MX', { maximumFractionDigits: 1 })}%` : ''}</div></div><b>${rate}%</b></div>
-      <div class="section" style="padding-top:0"><div class="btns"><a class="btn primary" href="#/tienda/evento">${I.cal}Programa un evento</a><a class="btn ghost" href="#/tienda/publicar">${I.plus}Nueva publicación</a></div>
+      <div class="section" style="padding-top:0"><div class="btns"><a class="btn primary" href="#/tienda/evento">${I.cal}Programar evento</a><a class="btn ghost" href="#/tienda/publicar">${I.plus}Nueva publicación</a></div>
         <div style="height:10px"></div><button class="btn live block" id="golive">🔴 Transmitir ahora</button></div>
       ${state.me && state.me.counts && state.me.counts.offers ? `<div class="section" style="padding-bottom:0"><a class="item offers-cta" href="#/ofertas"><span class="pill warn">${state.me.counts.offers}</span><div class="grow"><b>Ofertas por responder</b><div class="small muted">Vencen en 48 h</div></div>${I.chev}</a></div>` : ''}
       ${d.awaitingPayment ? `<div class="section"><a class="item" href="#/tienda/ventas"><span class="pill warn">${d.awaitingPayment}</span><div class="grow">Pedidos esperando pago del comprador</div>${I.chev}</a></div>` : ''}
@@ -3140,7 +3237,7 @@
     const items = await api('GET', `/api/listings?mine=1&status=${listingsTab}`);
     view.innerHTML = `${pageHead('Listados', `<button class="btn ghost sm" id="imp">📥 Importar</button><a class="btn primary sm" href="#/tienda/publicar">${I.plus}Nueva</a>`)}
       <div class="chips">${Object.entries(labels).map(([k, l]) => `<button class="chip ${k === listingsTab ? 'on' : ''}" data-t="${k}">${l}</button>`).join('')}</div>
-      <div class="section">${items.length ? `<div class="list">${items.map((l) => `<div class="item"><a class="thumb" href="#/p/${l.id}">${thumb(l.image)}</a>
+      <div class="section">${items.length ? `<div class="list">${items.map((l) => `<div class="item"><a class="thumb" href="#/p/${l.id}" aria-label="${esc(l.title)}">${thumb(l.image)}</a>
         <div class="grow"><div class="t ellipsis">${esc(l.title)}</div><div class="small muted">${l.allowBuyNow ? money(l.price) : 'Solo subasta'} · inicia ${money(l.startBid)} · ${l.quantity} disp.</div></div>
         ${l.status !== 'in_auction' ? `<a class="btn ghost sm" href="#/tienda/publicar/${l.id}">Editar</a>` : '<span class="pill live">EN SUBASTA</span>'}
         <button class="btn ghost sm" data-dup="${l.id}" aria-label="Duplicar" title="Duplicar">⧉</button>
@@ -3505,7 +3602,7 @@
     view.innerHTML = `<div class="pagehead"><h1 style="padding-left:6px">Cuenta</h1><a class="btn ghost sm" href="#/u/${esc(me.username)}">Ver perfil</a></div>
       ${me.staffNeeds2fa ? '<div class="section" style="padding-bottom:0"><a class="item offers-cta" href="#/cuenta?activar2fa=1">🛡️<div class="grow"><b>Activa la verificación en dos pasos</b><div class="small muted">La necesitas para usar el centro de soporte</div></div>' + I.chev + '</a></div>' : ''}
       <form class="section stack" id="pf">
-        <button type="button" class="banner-pick" id="bnb" style="${me.banner ? `background-image:url('${esc(me.banner)}')` : ''}">${me.banner ? '' : `${I.photo}<span>Agregar portada de tu tienda</span>`}</button>
+        <button type="button" class="banner-pick" id="bnb" aria-label="Cambiar portada de la tienda" style="${me.banner ? `background-image:url('${esc(me.banner)}')` : ''}">${me.banner ? '' : `${I.photo}<span>Agregar portada de tu tienda</span>`}</button>
         <div class="row"><button type="button" id="avb" style="background:none;border:0;padding:0;cursor:pointer">${avatar({ ...me, avatar: av }, 'lg')}</button>
           <div class="grow"><b>@${esc(me.username)}</b><div class="small muted">Toca tu foto para cambiarla</div></div></div>
         <label class="f">Nombre visible<input class="in" name="displayName" maxlength="40" value="${esc(me.displayName)}"></label>
@@ -3774,7 +3871,7 @@
   }
 
   // ─────────── Administración ───────────
-  const ADMIN_TABS = [['resumen', 'Resumen'], ['pedidos', 'Pedidos'], ['finanzas', 'Finanzas'], ['seguridad', 'Seguridad'], ['equipo', 'Personal'], ['vendedores', 'Vendedores'], ['soporte', 'Soporte'], ['retenidos', 'Retenidos'], ['usuarios', 'Usuarios'], ['reportes', 'Reportes'], ['bitacora', 'Bitácora']];
+  const ADMIN_TABS = [['resumen', 'Resumen'], ['pedidos', 'Pedidos'], ['finanzas', 'Finanzas'], ['seguridad', 'Seguridad'], ['equipo', 'Personal'], ['vendedores', 'Vendedores'], ['soporte', 'Soporte'], ['retenidos', 'Retenidos'], ['usuarios', 'Usuarios'], ['reportes', 'Reportes'], ['bitacora', 'Bitácora'], ['sistema', 'Sistema']];
   const SECURITY_ACTIONS = {
     payout_bank_changed: ['🏦', 'Cambió su cuenta de depósito'], password_changed: ['🔑', 'Cambió su contraseña'],
     '2fa_disabled': ['⚠️', 'Desactivó la verificación en dos pasos'], recovery_code_used: ['🆘', 'Usó un código de respaldo'],
@@ -3798,7 +3895,7 @@
     const bars = days.map((d, i) => {
       const bh = Math.round((d.amount / max) * (h - 18));
       const label = new Date(d.day).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' });
-      return `<g><title>${esc(label)}: ${esc(money(d.amount))} · ${d.orders} pedidos</title>
+      return `<g><title>${esc(label)}: ${esc(money(d.amount))} · ${pl(d.orders, 'pedido', 'pedidos')}</title>
         <rect x="${i * (w + 6)}" y="${h - bh}" width="${w}" height="${Math.max(bh, 2)}" rx="5" class="${d.amount ? 'bar' : 'bar empty'}"/></g>`;
     }).join('');
     const total = days.reduce((t, d) => t + d.amount, 0);
@@ -3838,7 +3935,7 @@
           <div class="stat"><div class="small muted">Usuarios</div><div class="v">${o.users}</div><div class="small muted">+${o.newUsers7d} esta semana · ${o.suspended} suspendidos</div></div>
           <div class="stat"><div class="small muted">En vivo ahora</div><div class="v">${o.liveShows}</div></div>
           <div class="stat"><div class="small muted">Por pagar / por enviar</div><div class="v">${st.pending_payment || 0} / ${st.paid || 0}</div><div class="small ${o.lateShipments ? '' : 'muted'}" style="${o.lateShipments ? 'color:var(--live)' : ''}">${o.lateShipments} con envío atrasado</div></div>
-          <div class="stat"><div class="small muted">Soporte abierto</div><div class="v">${o.openTickets}</div><div class="small muted">${o.heldOrders} pedidos retenidos</div></div>
+          <div class="stat"><div class="small muted">Soporte abierto</div><div class="v">${o.openTickets}</div><div class="small muted">${pl(o.heldOrders, 'pedido', 'pedidos')} retenidos</div></div>
         </div>
         <div style="height:12px"></div>${salesChart(o.salesByDay)}
         ${o.paymentsInReview.length || o.disputed.length ? `<h2>⚠️ Pagos que requieren atención</h2><div class="list">${[...o.paymentsInReview.map((p) => ({ ...p, k: 'En revisión' })), ...o.disputed.map((p) => ({ ...p, k: 'Disputa' }))].map((p) => `<div class="item"><div class="grow"><b>Pago #${p.id} · ${money(p.amount)}</b><div class="small muted">${esc(p.paymentIntent || 'sin referencia')}</div></div><span class="pill bad">${p.k}</span></div>`).join('')}</div><p class="small muted">Resuélvelos en el panel de Stripe (reembolso o respuesta a la disputa).</p>` : '<p class="small muted">✅ Sin pagos en revisión ni disputas.</p>'}`;
@@ -3884,13 +3981,13 @@
         </div>
         <h2>💸 Dinero de los vendedores</h2>
         <div class="list">
-          <div class="item"><span class="sec-ic">🚚</span><div class="grow"><b>En camino</b><div class="small muted">${f.inTransit.count} pedidos pagados o enviados · se libera al entregar</div></div><b>${money(f.inTransit.amount)}</b></div>
+          <div class="item"><span class="sec-ic">🚚</span><div class="grow"><b>En camino</b><div class="small muted">${pl(f.inTransit.count, 'pedido', 'pedidos')} pagados o enviados · se libera al entregar</div></div><b>${money(f.inTransit.amount)}</b></div>
           <a class="item" href="#/admin?tab=pedidos&filter=por_depositar"><span class="sec-ic">🏦</span><div class="grow"><b>Por depositar</b><div class="small muted">${f.pendingDeposits.count} entregados esperando transferencia</div></div><b>${money(f.pendingDeposits.amount)}</b></a>
-          <a class="item" href="#/admin?tab=retenidos"><span class="sec-ic">🔒</span><div class="grow"><b>Retenido por soporte</b><div class="small muted">${f.held.count} pedidos</div></div><b>${money(f.held.amount)}</b></a>
+          <a class="item" href="#/admin?tab=retenidos"><span class="sec-ic">🔒</span><div class="grow"><b>Retenido por soporte</b><div class="small muted">${pl(f.held.count, 'pedido', 'pedidos')}</div></div><b>${money(f.held.amount)}</b></a>
           <div class="item"><span class="sec-ic">✅</span><div class="grow"><b>Depositado en total</b></div><b>${money(f.deposited)}</b></div>
         </div>
         <h2>🏆 Mejores vendedores del mes</h2>
-        ${f.topSellers.length ? `<div class="list">${f.topSellers.map((t, i) => `<a class="item" href="#/u/${esc(t.username)}"><span class="rank-n">${i + 1}</span><div class="grow"><b>@${esc(t.username)}</b><div class="small muted">${t.orders} pedidos · comisión ${money(t.commission)}</div></div><b>${money(t.gmv)}</b></a>`).join('')}</div>` : '<p class="small muted">Aún no hay ventas este mes.</p>'}
+        ${f.topSellers.length ? `<div class="list">${f.topSellers.map((t, i) => `<a class="item" href="#/u/${esc(t.username)}"><span class="rank-n">${i + 1}</span><div class="grow"><b>@${esc(t.username)}</b><div class="small muted">${pl(t.orders, 'pedido', 'pedidos')} · comisión ${money(t.commission)}</div></div><b>${money(t.gmv)}</b></a>`).join('')}</div>` : '<p class="small muted">Aún no hay ventas este mes.</p>'}
         <h2>📄 Exportar para contabilidad</h2>
         <div class="btns"><button class="btn ghost" data-exp="month">CSV de este mes</button><button class="btn ghost" data-exp="prev">CSV del mes anterior</button><button class="btn ghost" data-exp="all">Todo</button></div>
         <p class="small muted">Se abre en Excel o Google Sheets: pedido, fecha, comprador, vendedor, precio, envío, comisión, neto y referencia de pago de Stripe.</p>`;
@@ -3972,7 +4069,7 @@
       const ROLE = { support: ['Soporte', 'acc'], finance: ['Finanzas', 'warn'], admin: ['Admin', 'ok'] };
       el.innerHTML = `<div class="statgrid">
           <div class="stat ${d.aiEnabled ? '' : 'alert'}"><div class="small muted">Asistente IA</div><div class="v">${d.aiEnabled ? '🤖 Activo' : 'Apagado'}</div><div class="small muted">${d.aiEnabled ? esc(d.aiModel) : 'Pon ANTHROPIC_API_KEY en .env'}</div></div>
-          <div class="stat"><div class="small muted">Resueltos por la IA (30 días)</div><div class="v">${st.aiPct}%</div><div class="small muted">${st.resolvedByAi} de ${st.tickets30d} solicitudes</div></div>
+          <div class="stat"><div class="small muted">Resueltos por la IA (30 días)</div><div class="v">${st.aiPct}%</div><div class="small muted">${st.resolvedByAi} de ${pl(st.tickets30d, 'solicitud', 'solicitudes')}</div></div>
           <div class="stat"><div class="small muted">Primera respuesta promedio</div><div class="v">${st.avgFirstResponseMin == null ? '—' : st.avgFirstResponseMin < 60 ? `${st.avgFirstResponseMin} min` : `${Math.round(st.avgFirstResponseMin / 60)} h`}</div></div>
           <div class="stat ${st.unassigned ? 'alert' : ''}"><div class="small muted">Abiertas / sin asignar / dinero</div><div class="v">${st.open} / ${st.unassigned} / ${st.money}</div></div>
         </div>
@@ -4097,7 +4194,7 @@
         const users = await api('GET', `/api/admin/users?q=${encodeURIComponent(q)}`);
         $('#ul').innerHTML = users.length ? `<div class="list">${users.map((u) => `<div class="item" style="align-items:flex-start">${avatar(u, 'md')}<div class="grow">
             <div class="row"><button class="linkish" data-ud="${u.id}"><b>@${esc(u.username)}</b></button>${u.role === 'admin' ? '<span class="pill acc">admin</span>' : ''}${u.suspended ? '<span class="pill bad">suspendido</span>' : ''}${u.twoFactor ? '<span class="pill ok">2FA</span>' : ''}</div>
-            <div class="small muted">${u.sales} ventas · ${u.purchases} compras · ${u.strikes} faltas · ${u.stripe.transfersActive ? 'Stripe activo' : u.stripe.connected ? 'Stripe pendiente' : 'sin Stripe'}${u.bank ? ` · ${esc(u.bank)}` : ''} · desde ${esc(new Date(u.createdAt).toLocaleDateString('es-MX'))}</div>
+            <div class="small muted">${pl(u.sales, 'venta', 'ventas')} · ${pl(u.purchases, 'compra', 'compras')} · ${pl(u.strikes, 'falta', 'faltas')} · ${u.stripe.transfersActive ? 'Stripe activo' : u.stripe.connected ? 'Stripe pendiente' : 'sin Stripe'}${u.bank ? ` · ${esc(u.bank)}` : ''} · desde ${esc(new Date(u.createdAt).toLocaleDateString('es-MX'))}</div>
             <div class="actions" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
               ${u.strikes ? `<button class="btn ghost sm" data-strikes="${u.id}">Quitar faltas</button>` : ''}
               ${u.role !== 'admin' ? `<button class="btn ${u.suspended ? 'ghost' : 'live'} sm" data-sus="${u.id}" data-on="${u.suspended ? 0 : 1}">${u.suspended ? 'Reactivar' : 'Suspender'}</button>` : ''}
@@ -4108,6 +4205,40 @@
       };
       $('#us').onsubmit = (e) => { e.preventDefault(); load(e.target.q.value.trim()); };
       load();
+    } else if (tab === 'sistema') {
+      // Salud del servidor en vivo: se refresca cada 5 s mientras la pestaña está abierta.
+      const mb = (n) => (n < 1048576 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(n < 10485760 ? 1 : 0)} MB`);
+      const dur = (ms) => { const h = Math.floor(ms / 3600000); const d = Math.floor(h / 24); return d ? `${d} d ${h % 24} h` : h ? `${h} h ${Math.floor((ms % 3600000) / 60000)} min` : ms < 60000 ? 'menos de 1 min' : `${Math.floor(ms / 60000)} min`; };
+      const HEALTH = { ok: ['ok', '🟢 Todo bien', 'El servidor responde rápido.'], warn: ['warn', '🟡 Algo cargado', 'Responde, pero con algo de retraso. Revisa si hay muchos lives a la vez.'], bad: ['bad', '🔴 Saturado', 'El servidor tarda en responder. Cierra programas pesados en la PC o reinícialo.'] };
+      const paint = async () => {
+        if (!document.body.contains(el)) return false;
+        let d;
+        try { d = await api('GET', '/api/admin/system'); } catch (e) { el.innerHTML = empty(e.message, I.shield); return false; }
+        const [cls, title, hint] = HEALTH[d.health] || HEALTH.ok;
+        const backupAge = d.db.lastBackup ? Date.now() - d.db.lastBackup : null;
+        el.innerHTML = `<div class="sys-health ${cls}"><b>${title}</b><span class="small">${hint}</span></div>
+          <div class="sys-grid">
+            <div class="stat"><div class="small muted">Conectados ahora</div><div class="v">${d.realtime.users}</div><div class="small muted">${pl(d.realtime.connections, 'conexión', 'conexiones')}</div></div>
+            <div class="stat"><div class="small muted">Lives con público</div><div class="v">${d.realtime.rooms.length}</div><div class="small muted">${d.realtime.rooms.reduce((t, r) => t + r.viewers, 0)} espectadores</div></div>
+            <div class="stat"><div class="small muted">Retardo (p99)</div><div class="v">${d.loop.p99.toFixed(0)} ms</div><div class="small muted">mediana ${d.loop.p50.toFixed(0)} ms</div></div>
+            <div class="stat"><div class="small muted">Memoria</div><div class="v">${mb(d.memory.rss)}</div><div class="small muted">heap ${mb(d.memory.heapUsed)}</div></div>
+            <div class="stat"><div class="small muted">Encendido hace</div><div class="v">${dur(d.uptime)}</div><div class="small muted">${pl(d.requests, 'petición', 'peticiones')}</div></div>
+            <div class="stat ${d.errors5xx ? 'warn' : ''}"><div class="small muted">Errores internos</div><div class="v">${d.errors5xx}</div><div class="small muted">desde que encendió</div></div>
+          </div>
+          ${d.realtime.rooms.length ? `<h3 class="sys-h">En vivo ahora</h3><div class="list">${d.realtime.rooms.slice(0, 10).map((r) => `<a class="item" href="#/show/${r.showId}"><span class="live-dot"></span><span class="grow">Show #${r.showId}</span><b>${pl(r.viewers, 'espectador', 'espectadores')}</b></a>`).join('')}</div>` : ''}
+          <h3 class="sys-h">Base de datos</h3>
+          <div class="list"><div class="item"><span class="grow">Tamaño</span><b>${mb(d.db.size)}</b></div>
+            <div class="item"><span class="grow">Último respaldo</span><b class="${backupAge == null || backupAge > 26 * 3600000 ? 'bad-t' : ''}">${d.db.backupsEnabled ? (backupAge == null ? 'Ninguno aún' : `hace ${dur(backupAge)}`) : 'Desactivados'}</b></div>
+            <div class="item"><span class="grow">Respaldos guardados</span><b>${d.db.backups} (se conservan 14 días)</b></div></div>
+          <h3 class="sys-h">Errores recientes</h3>
+          ${d.recentErrors.length ? `<div class="list">${d.recentErrors.map((x) => `<div class="item" style="align-items:flex-start"><div class="grow" style="min-width:0"><div class="small"><b>${esc(x.where)}</b> · ${esc(ago(x.at))}</div><div class="small muted" style="word-break:break-word">${esc(x.message)}</div></div></div>`).join('')}</div>` : '<p class="small muted">Sin errores internos. 🎉</p>'}
+          <p class="small muted" style="margin-top:14px">Versión ${esc(d.version || 'local')} · Node ${esc(d.node)} · se actualiza cada 5 s</p>`;
+        return true;
+      };
+      if (await paint()) {
+        const t = setInterval(async () => { if (!(await paint())) clearInterval(t); }, 5000);
+        window.addEventListener('hashchange', () => clearInterval(t), { once: true });
+      }
     } else if (tab === 'reportes') {
       const reports = await api('GET', '/api/admin/reports');
       el.innerHTML = reports.length ? `<div class="list">${reports.map((r) => `<div class="item" style="align-items:flex-start"><div class="grow">
@@ -4157,7 +4288,7 @@
         <div class="stat ${st.unpaid ? 'alert' : ''}"><div class="small muted">Sin pagar</div><div class="v">${st.unpaid}</div></div>
         <div class="stat ${st.reportsAgainst ? 'alert' : ''}"><div class="small muted">Reportes en contra</div><div class="v">${st.reportsAgainst}</div></div>
       </div>
-      <div class="small muted" style="margin:10px 0">${st.followers} seguidores · ${st.sessions} sesiones activas · ${st.refunds} reembolsos · Stripe: ${u.stripe.transfersActive ? 'activo' : u.stripe.connected ? 'pendiente' : 'no conectado'}${u.bank ? ` · ${esc(u.bank)}` : ''}</div>
+      <div class="small muted" style="margin:10px 0">${pl(st.followers, 'seguidor', 'seguidores')} · ${st.sessions} sesiones activas · ${st.refunds} reembolsos · Stripe: ${u.stripe.transfersActive ? 'activo' : u.stripe.connected ? 'pendiente' : 'no conectado'}${u.bank ? ` · ${esc(u.bank)}` : ''}</div>
       <div class="btns" style="flex-wrap:wrap">
         <a class="btn ghost sm" href="#/u/${esc(u.username)}">Ver perfil</a><a class="btn ghost sm" href="#/mensajes/${u.id}">Mensaje</a>
         ${st.sessions ? '<button class="btn ghost sm" id="ud-lo">🔐 Cerrar sus sesiones</button>' : ''}

@@ -51,13 +51,14 @@ function trackingUrl(carrier, tracking) {
 }
 
 class AppError extends Error {
-  constructor(status, message, code) {
+  constructor(status, message, code, extra) {
     super(message);
     this.status = status;
     if (code) this.code = code; // código para que el cliente reaccione (p. ej. pedir el 2FA)
+    if (extra) this.extra = extra; // datos frescos para que el cliente se corrija sin otra consulta
   }
 }
-const fail = (status, message, code) => { throw new AppError(status, message, code); };
+const fail = (status, message, code, extra) => { throw new AppError(status, message, code, extra); };
 const str = (v, max, field, { required = true, min = 1 } = {}) => {
   if (v != null && typeof v === 'object') fail(400, `${field}: formato inválido`);
   const s = typeof v === 'string' ? v.trim() : v == null ? '' : String(v).trim();
@@ -228,6 +229,7 @@ function createMarket({
       shippingNote: s.shipping_note,
       pickupLocation: s.pickup_location,
       notes: s.notes || '',
+      slowMode: s.slow_mode || 0,
       viewers: s.status === 'live' ? hub.viewers(s.id) : 0,
       giveaway: g ? { title: g.title, more: giveaways - 1 } : null,
     };
@@ -362,7 +364,7 @@ function createMarket({
       "INSERT INTO chat_messages (show_id, user_id, kind, body, created_at) VALUES (?, NULL, 'system', ?, ?)",
       showId, body, createdAt,
     );
-    hub.toShow(showId, { type: 'chat', message: { id, kind: 'system', body, createdAt, user: null } });
+    emitChat(showId, { id, kind: 'system', body, createdAt, user: null });
   }
 
   // ───────────────────────── Auditoría ─────────────────────────
@@ -1164,10 +1166,15 @@ function createMarket({
     assertNotBanned(s.seller_id, userId);
     body = str(body, 300, 'Mensaje').replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e]/g, '');
     if (!body.trim()) fail(400, 'Mensaje vacío');
+    const privileged = s.seller_id === userId || isStaff(userById(userId));
     const last = chatRate.get(userId) || 0;
-    if (now() - last < 600) fail(429, 'Más despacio 🙂');
+    const gap = privileged ? 600 : Math.max(600, (s.slow_mode || 0) * 1000);
+    if (now() - last < gap) {
+      if (gap > 600) { const wait = Math.ceil((gap - (now() - last)) / 1000); fail(429, `Modo lento: puedes escribir en ${wait} s`, 'slow_mode', { wait }); }
+      fail(429, 'Más despacio 🙂');
+    }
     chatRate.set(userId, now());
-    const mk = s.seller_id === userId || isStaff(userById(userId)) ? { text: body, masked: false } : maskContact(body);
+    const mk = privileged ? { text: body, masked: false } : maskContact(body);
     if (mk.masked) { body = mk.text; audit(userId, 'contact_masked', `chat show #${s.id}`); }
     const u = userById(userId);
     const createdAt = now();
@@ -1175,8 +1182,45 @@ function createMarket({
       'INSERT INTO chat_messages (show_id, user_id, body, created_at) VALUES (?, ?, ?, ?)', s.id, userId, body, createdAt,
     );
     const message = { id, kind: 'chat', body, createdAt, user: { id: u.id, username: u.username, avatarColor: u.avatar_color } };
-    hub.toShow(s.id, { type: 'chat', message });
+    emitChat(s.id, message);
     return mk.masked ? { ...message, masked: true } : message;
+  }
+
+  /**
+   * Difusión del chat. Si el chat va tranquilo, cada mensaje sale al instante; si se acelera
+   * (un live con cientos escribiendo), los mensajes se juntan cada 150 ms en un solo envío
+   * para no saturar los celulares de los espectadores.
+   */
+  const chatQueues = new Map();
+  const CHAT_BATCH_MS = 150;
+  function emitChat(showId, message) {
+    showId = Number(showId);
+    let q = chatQueues.get(showId);
+    if (!q) { q = { last: 0, msgs: [], timer: null }; chatQueues.set(showId, q); }
+    const t = Date.now();
+    if (!q.timer && t - q.last >= CHAT_BATCH_MS) { q.last = t; hub.toShow(showId, { type: 'chat', message }); return; }
+    q.msgs.push(message);
+    if (q.timer) return;
+    q.timer = setTimeout(() => {
+      const msgs = q.msgs;
+      q.msgs = []; q.timer = null; q.last = Date.now();
+      hub.toShow(showId, msgs.length === 1 ? { type: 'chat', message: msgs[0] } : { type: 'chats', messages: msgs });
+    }, Math.max(10, CHAT_BATCH_MS - (t - q.last)));
+    if (q.timer.unref) q.timer.unref();
+  }
+
+  const SLOW_MODES = [0, 5, 10, 30, 60];
+  /** Modo lento: el vendedor (o soporte) limita cada cuánto puede escribir cada espectador. */
+  function setSlowMode(userId, showId, { seconds } = {}) {
+    const s = mustShow(showId);
+    if (s.seller_id !== userId && !isStaff(userById(userId))) fail(403, 'Solo el vendedor puede cambiar el chat');
+    if (s.status === 'ended') fail(400, 'La transmisión ya terminó');
+    const v = typeof seconds === 'number' ? seconds : typeof seconds === 'string' && /^\d{1,3}$/.test(seconds) ? Number(seconds) : NaN;
+    if (!SLOW_MODES.includes(v)) fail(400, 'Modo lento inválido');
+    db.run('UPDATE shows SET slow_mode = ? WHERE id = ?', v, s.id);
+    hub.toShow(s.id, { type: 'show', show: { slowMode: v } });
+    if (s.status === 'live') systemChat(s.id, v ? `🐢 Modo lento activado: un mensaje cada ${v} s por persona` : '💬 Modo lento desactivado');
+    return { slowMode: v };
   }
 
   // ───────────────────────── Subastas ─────────────────────────
@@ -1416,15 +1460,17 @@ function createMarket({
     const result = db.tx(() => {
       const a = db.get('SELECT * FROM auctions WHERE id = ?', Number(auctionId));
       if (!a) fail(404, 'Subasta no encontrada');
-      if (a.status !== 'running' || now() >= a.ends_at) fail(400, 'La subasta ya cerró');
+      // En un live muchos tocan "Pujar" al mismo tiempo: el que llega tarde recibe la subasta vigente
+      // para que su pantalla se ponga al día al instante y pueda volver a pujar con un toque.
+      if (a.status !== 'running' || now() >= a.ends_at) fail(400, 'La subasta ya cerró', 'auction_closed', { auction: auctionOut(a) });
       if (a.seller_id === userId) fail(400, 'No puedes pujar en tu propia subasta');
       assertNotBanned(a.seller_id, userId);
       assertCanBuy(userId);
-      if (a.leader_id === userId) fail(400, 'Ya vas ganando esta subasta');
+      if (a.leader_id === userId) fail(400, 'Ya vas ganando esta subasta', 'already_leading', { auction: auctionOut(a) });
       if (cardToBid) assertCardReady(userId);
       const min = minNextBid(a);
       const value = amount === undefined || amount === null ? min : cents(amount, 'Puja');
-      if (value < min) fail(400, `La puja mínima es $${(min / 100).toFixed(2)}`);
+      if (value < min) fail(400, `Alguien pujó primero: la puja mínima ahora es $${(min / 100).toFixed(2)}`, 'bid_too_low', { auction: auctionOut(a) });
       assertBuyerLimit(userId, value, { exceptAuction: a.id });
       placeBidRow(a, userId, value, { ip: meta.ip || null });
       // Las pujas automáticas de los demás responden al instante.
@@ -1517,9 +1563,19 @@ function createMarket({
     if (now() - r.t > 1000) { r.n = 0; r.t = now(); }
     if (++r.n > 6) fail(429, 'Más despacio 🙂');
     reactRate.set(userId, r);
-    hub.toShow(s.id, { type: 'reaction', emoji });
+    // Con cientos de espectadores, mandar cada corazón por separado satura el canal:
+    // se juntan durante 250 ms y sale un solo mensaje con el conteo por emoji.
+    let batch = reactBatches.get(s.id);
+    if (!batch) {
+      batch = {};
+      reactBatches.set(s.id, batch);
+      const t = setTimeout(() => { reactBatches.delete(s.id); hub.toShow(s.id, { type: 'reactions', counts: batch }); }, 250);
+      if (t.unref) t.unref();
+    }
+    batch[emoji] = (batch[emoji] || 0) + 1;
     return { ok: true };
   }
+  const reactBatches = new Map();
 
   // ───────────────────────── Ofertas relámpago ─────────────────────────
   const flashTimers = new Map();
@@ -4127,7 +4183,7 @@ function createMarket({
     deleteShow, createSellerInvite, listSellerInvites, revokeSellerInvite, sellerInviteInfo, redeemSellerInvite,
     requestInvoice, markInvoiceIssued, sellerStatement, showLeaderboard, badgesOf,
     makeOffer, respondOffer, buyerOfferAction, listOffers, saveSearch, listSavedSearches, deleteSavedSearch, matchSavedSearches,
-    cardSetup, cardConfirm, cardRemove, autoCharge, retryCharge, secondChanceOptions, offerSecondChance, setShowNotes,
+    cardSetup, cardConfirm, cardRemove, autoCharge, retryCharge, secondChanceOptions, offerSecondChance, setShowNotes, setSlowMode, assertAdmin,
     banUser, listBans, report, adminOverview, adminReports, resolveReport, suspendUser, adminAudit,
     listNotifications, readNotifications, conversations, thread, sendMessage, search, stop,
     showSeller: (id) => { const s = db.get('SELECT seller_id FROM shows WHERE id = ?', Number(id)); return s ? s.seller_id : null; },

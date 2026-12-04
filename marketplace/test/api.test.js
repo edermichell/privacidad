@@ -52,3 +52,28 @@ test('API HTTP: sesión, permisos, CSRF y subida de imágenes', async (t) => {
   assert.equal((await fetch(`${base}/../../etc/passwd`)).status, 200); // cae en index.html, nunca fuera de /public
   assert.equal((await call('POST', '/api/auth/logout', {})).status, 200);
 });
+
+test('panel de sistema: solo administradores, con conexiones, retardo y respaldos', async (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'remate-'));
+  const { server, db } = createApp({ dataDir, rateLimits: false, backups: false });
+  await new Promise((r) => server.listen(0, r));
+  t.after(() => { server.close(); fs.rmSync(dataDir, { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  let cookie = '';
+  const call = async (method, url, body) => {
+    const res = await fetch(base + url, { method, headers: { Origin: base, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { Cookie: cookie } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined });
+    const set = res.headers.get('set-cookie'); if (set) cookie = set.split(';')[0];
+    return { status: res.status, data: await res.json().catch(() => null) };
+  };
+  assert.equal((await call('GET', '/api/admin/system')).status, 401);
+  await call('POST', '/api/auth/register', { username: 'jefa', password: 'clave-segura-1' });
+  assert.equal((await call('GET', '/api/admin/system')).status, 403);
+  db.run("UPDATE users SET role = 'admin' WHERE username = 'jefa'");
+  const r = await call('GET', '/api/admin/system');
+  assert.equal(r.status, 200);
+  assert.equal(r.data.health, 'ok');
+  assert.equal(r.data.realtime.connections, 0);
+  assert.ok(r.data.memory.rss > 0 && r.data.uptime >= 0 && r.data.db.size > 0);
+  assert.equal(r.data.db.backupsEnabled, false);
+  assert.deepEqual(r.data.recentErrors, []);
+});

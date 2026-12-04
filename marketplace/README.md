@@ -80,6 +80,7 @@ Remate Live puede usar la misma cuenta que otra app (por ejemplo, una suscripci�
 - **Pagos:** firma de webhooks verificada, eventos idempotentes, verificación de monto y moneda, redirección solo a dominios de Stripe. **Antifraude:** si Stripe Radar marca un cargo con riesgo elevado, sus pedidos se retienen (no se deposita al vendedor) hasta que un administrador los revise. **Cuentas nuevas** sin compras pagadas pueden comprometer como máximo $5,000 MXN entre pujas y pedidos sin pagar (evita pujas "trol").
 - **Compradores morosos:** pedidos sin pagar a las 48 h bloquean nuevas pujas/compras; a las 72 h se cancelan, se repone el inventario y se suma una falta; con 3 faltas la cuenta no puede comprar.
 - **Moderación:** el vendedor puede bloquear usuarios de sus shows (chat, pujas, compras, sorteos); cualquiera puede reportar usuarios y transmisiones; los administradores revisan reportes y suspenden cuentas (se cierran sus sesiones y sus shows en vivo).
+- **Modo lento del chat** (botón 🐢 en las herramientas del live): 5 s, 10 s, 30 s o 1 min entre mensajes de cada espectador; el vendedor y el personal escriben sin límite.
 - **Bitácora de auditoría** de inicios de sesión, intentos fallidos, cambios de contraseña, reembolsos, transferencias, disputas y acciones de administración.
 - **Canal en vivo (WebSocket):** máximo 20 conexiones por IP, corte automático a quien envía más de 25 mensajes por segundo y limpieza de conexiones muertas.
 - **Centro de seguridad** (Administración → Seguridad): cuentas bloqueadas con botón para desbloquear, IPs con más intentos fallidos, pagos riesgosos, administradores sin 2FA y cambios sensibles recientes (cuenta de depósito, contraseña, 2FA).
@@ -182,12 +183,32 @@ Cada notificación de la app también llega al celular aunque la app esté cerra
 
 ## Pruebas de seguridad
 
-`npm run pentest` levanta una copia temporal y local de la app (nunca la real) y la ataca con 56 pruebas:
+`npm run pentest` levanta una copia temporal y local de la app (nunca la real) y la ataca con 63 pruebas:
 - Fuerza bruta (incluida la distribuida), captcha, 2FA, CSRF, IDOR (pedidos, tickets, mensajes, publicaciones, shows), escalada a admin y asignación masiva.
 - Inyección SQL, XSS en las páginas para compartir, subida de archivos maliciosos, lectura de archivos, carreras (sobreventa, invitaciones de un solo uso) y WebSockets.
-- Lo nuevo: funciones de vendedor sin alta, creación de personal y cambio de contraseñas por usuarios sin permiso, uso con contraseña temporal, personal sin 2FA viendo datos de clientes, el admin restableciendo la contraseña de un cliente y fuerza bruta de códigos de invitación.
+- Funciones de vendedor sin alta, creación de personal y cambio de contraseñas por usuarios sin permiso, uso con contraseña temporal, personal sin 2FA viendo datos de clientes, el admin restableciendo la contraseña de un cliente y fuerza bruta de códigos de invitación.
+- Show en vivo bajo ataque: cambiar o saltarse el modo lento, valores maliciosos, inundar de reacciones, datos privados en una puja rechazada, mensajes WebSocket gigantes y señal WebRTC falsa.
 
 Debe terminar con `0 hallazgos`.
+
+## Simulación de carga
+
+`npm run simulate` levanta otra copia temporal (en su propio proceso) y simula un live: compradores conectados por WebSocket que pujan, chatean y reaccionan a la vez. Al final imprime la latencia de cada ruta (p50/p95/máx), pujas aceptadas y rechazadas (y por qué), cuánto tarda una puja en llegar a todos los espectadores, el retardo del servidor y la memoria.
+
+```bash
+npm run simulate                                         # 60 compradores, 4 subastas de 12 s
+npm run simulate -- --buyers 250 --auctions 3 --duration 15
+```
+
+Resultado de referencia con 250 espectadores: pujas p95 ≈ 12 ms, difusión a todos p95 ≈ 4 ms, retardo del servidor p99 ≈ 14 ms, ~110 MB de memoria, 0 errores. Lo que se mejoró gracias a la simulación:
+- **Chat por lotes**: si el chat se acelera, los mensajes se juntan cada 150 ms (de 97 a 13 mensajes por segundo por celular con 250 personas).
+- **Reacciones agrupadas** cada 250 ms y **conteo de espectadores** como máximo una vez por segundo.
+- **Puja que llega tarde**: el servidor responde con la subasta vigente; la app se pone al día y avisa "Te ganaron por un instante · ahora $X" para volver a pujar con un toque.
+- **El botón Pujar ya no se reemplaza** con cada puja ajena (antes un toque podía perderse en un live movido).
+
+## Panel de sistema
+
+**Administración → Sistema** muestra en vivo (cada 5 s): estado general (🟢/🟡/🔴), personas conectadas, lives con público, retardo del servidor, memoria, tiempo encendido, errores internos recientes, tamaño de la base de datos y fecha del último respaldo. Si sale 🔴, cierra programas pesados en la PC o reinicia la tarea RemateLive.
 
 ## Arquitectura
 

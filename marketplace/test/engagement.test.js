@@ -87,11 +87,16 @@ test('oferta relámpago: precio especial, unidades limitadas y cierre automátic
   assert.throws(() => s.market.buyFlash(s.ana.id, f2.id), /terminó/);
 });
 
-test('reacciones en vivo: solo emojis permitidos y con límite de frecuencia', (t) => {
+test('reacciones en vivo: solo emojis permitidos, con límite y agrupadas', async (t) => {
   const s = setup();
   t.after(() => s.market.stop());
   s.market.react(s.ana.id, s.show.id, '🔥');
-  assert.ok(s.events.some((e) => e.type === 'reaction' && e.emoji === '🔥'));
+  s.market.react(s.beto.id, s.show.id, '🔥');
+  s.market.react(s.beto.id, s.show.id, '👏');
+  await new Promise((r) => setTimeout(r, 320));
+  const batches = s.events.filter((e) => e.type === 'reactions');
+  assert.equal(batches.length, 1); // tres reacciones, un solo mensaje
+  assert.deepEqual(batches[0].counts, { '🔥': 2, '👏': 1 });
   assert.throws(() => s.market.react(s.ana.id, s.show.id, '<img>'), /inválida/);
   for (let i = 0; i < 5; i++) s.market.react(s.ana.id, s.show.id, '❤️');
   assert.throws(() => s.market.react(s.ana.id, s.show.id, '❤️'), /despacio/);

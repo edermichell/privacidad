@@ -2,6 +2,7 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const { monitorEventLoopDelay } = require('node:perf_hooks');
 const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const { open } = require('./src/db');
@@ -124,6 +125,22 @@ function createApp({
     ...(newSellerHoldMs != null ? { newSellerHoldMs } : {}),
   });
   market.resumeAuctions();
+  // ── Salud del servidor (Administración → Sistema): retardo del event loop, peticiones y errores recientes.
+  const startedAt = Date.now();
+  const loopDelay = monitorEventLoopDelay({ resolution: 20 });
+  loopDelay.enable();
+  const metrics = { requests: 0, errors5xx: 0, slow: 0, recentErrors: [], loop: null, windowStart: Date.now() };
+  const loopTimer = setInterval(() => {
+    // Ventana de 1 minuto: lo que se ve en el panel es el último minuto, no el promedio histórico.
+    metrics.loop = { p50: loopDelay.percentile(50) / 1e6, p99: loopDelay.percentile(99) / 1e6, max: loopDelay.max / 1e6 };
+    loopDelay.reset();
+  }, 60_000);
+  loopTimer.unref();
+  const noteError = (where, e) => {
+    metrics.errors5xx++;
+    metrics.recentErrors.unshift({ at: Date.now(), where, message: String((e && e.message) || e).slice(0, 160) });
+    metrics.recentErrors.length = Math.min(metrics.recentErrors.length, 15);
+  };
   // Respaldo diario de la base de datos (se conservan 14 días) en DATA_DIR/backups.
   const backupDir = path.join(dataDir, 'backups');
   let lastBackup = 0;
@@ -239,6 +256,7 @@ function createApp({
   route('GET', '/api/shows/:id', ({ user, params }) => market.getShow(params.id, user && user.id), pub);
   route('PATCH', '/api/shows/:id', ({ user, params, body }) => market.updateShow(user.id, params.id, body));
   route('PUT', '/api/shows/:id/notes', ({ user, params, body }) => market.setShowNotes(user.id, params.id, body));
+  route('PUT', '/api/shows/:id/slow-mode', ({ user, params, body }) => market.setSlowMode(user.id, params.id, body));
   route('DELETE', '/api/shows/:id', ({ user, params }) => market.deleteShow(user.id, params.id));
   route('GET', '/api/seller-invites/:code', ({ params }) => market.sellerInviteInfo(params.code), pub);
   route('POST', '/api/seller-invites/redeem', ({ user, body }) => market.redeemSellerInvite(user.id, body && body.code), { rate: 'sensitive' });
@@ -346,6 +364,21 @@ function createApp({
   route('POST', '/api/messages/:userId', ({ user, params, body }) => market.sendMessage(user.id, params.userId, body.body), { rate: 'dm' });
 
   route('GET', '/api/admin/overview', ({ user }) => market.adminOverview(user.id));
+  route('GET', '/api/admin/system', ({ user }) => {
+    market.assertAdmin(user.id);
+    const mem = process.memoryUsage();
+    let dbSize = 0; let backupsCount = 0;
+    try { dbSize = fs.statSync(dbFile || path.join(dataDir, 'remate.db')).size; } catch { /* en memoria */ }
+    try { backupsCount = fs.existsSync(backupDir) ? fs.readdirSync(backupDir).filter((f) => f.endsWith('.db')).length : 0; } catch { /* sin acceso */ }
+    const loop = metrics.loop || { p50: loopDelay.percentile(50) / 1e6, p99: loopDelay.percentile(99) / 1e6, max: loopDelay.max / 1e6 };
+    return {
+      version: VERSION, node: process.version, startedAt, uptime: Date.now() - startedAt,
+      memory: { rss: mem.rss, heapUsed: mem.heapUsed, heapTotal: mem.heapTotal },
+      loop, requests: metrics.requests, errors5xx: metrics.errors5xx, recentErrors: metrics.recentErrors,
+      realtime: hub.stats(), db: { size: dbSize, backups: backupsCount, lastBackup: lastBackup || null, backupsEnabled: !!backups },
+      health: loop.p99 > 200 ? 'bad' : loop.p99 > 60 ? 'warn' : 'ok',
+    };
+  });
   route('GET', '/api/admin/reports', ({ user }) => market.adminReports(user.id));
   route('POST', '/api/admin/reports/:id/resolve', ({ user, params }) => market.resolveReport(user.id, params.id));
   route('POST', '/api/admin/users/:id/suspend', ({ user, params, body }) => market.suspendUser(user.id, params.id, body.on !== false, { code: body.code }));
@@ -579,6 +612,7 @@ function createApp({
       return sendJson(res, 403, { error: 'Cambia tu contraseña temporal para continuar', code: 'password_change_required' });
     }
     if (r.rate && user) limit(r.rate, user.id);
+    metrics.requests++;
     const out = await r.handler({ req, res, params, query: url.searchParams, body, user, token });
     if (!res.headersSent) sendJson(res, 200, out); // algunas rutas (CSV) responden por su cuenta
   }
@@ -613,10 +647,11 @@ function createApp({
     } catch (e) {
       if (e instanceof AppError) {
         if (e.retryAfter) res.setHeader('Retry-After', e.retryAfter);
-        return sendJson(res, e.status, { error: e.message, ...(e.code ? { code: e.code } : {}) });
+        return sendJson(res, e.status, { ...(e.extra || {}), error: e.message, ...(e.code ? { code: e.code } : {}) });
       }
       if (e && e.status === 503 && !res.headersSent) return sendJson(res, 503, { error: e.message }); // pagos en prelanzamiento
       console.error(e);
+      noteError(`${req.method} ${url.pathname.replace(/\/\d+/g, '/:id')}`, e);
       if (!res.headersSent) sendJson(res, 500, { error: 'Error interno' });
     }
   });
