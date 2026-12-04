@@ -536,7 +536,8 @@
       <div class="cat-grid">${cats.map((c) => {
         const [a, b, e] = catStyle(c);
         return `<a class="cat" href="#/c/${encodeURIComponent(c)}" style="background:linear-gradient(135deg,${a},${b})"><span class="e">${e}</span><span>${esc(c)}<br><small>${counts[c] ? `${counts[c]} en vivo` : 'Ver artículos'}</small></span></a>`;
-      }).join('')}</div>`;
+      }).join('')}</div>
+      <div class="section"><a class="sell-banner" href="#/vender"><span class="sb-e">🎙️</span><span class="grow"><b>¿Vendes coleccionables?</b><span class="small block">Haz tus lives aquí: cobro automático y ${(state.config.commissionRate * 100).toLocaleString('es-MX', { maximumFractionDigits: 1 })}% de comisión</span></span>${I.chev}</a></div>`;
     $('#sf').onsubmit = (e) => { e.preventDefault(); const q = e.target.q.value.trim(); if (q) go(`#/buscar?q=${encodeURIComponent(q)}`); };
     return tickEnds();
   }
@@ -667,6 +668,7 @@
       ${show.cover ? `<img class="stage-cover" src="${esc(show.cover)}" alt="">` : `<div class="stage-cover">${poster(show.title, show.category)}</div>`}
       <video id="vid" playsinline autoplay muted hidden></video>
       <div class="stage-shade"></div>
+      <button class="unmute-cta" id="unmute" hidden>${I.mute}<span>Toca para escuchar</span></button>
       <div class="stage-top">
         <button class="icon-btn" data-back aria-label="Salir" style="background:rgba(0,0,0,.4);border-radius:50%">${I.back}</button>
         <div class="host">
@@ -1014,15 +1016,29 @@
     function renderTools() {
       const el = $('#tools');
       if (!el) return;
-      if (show.status === 'scheduled') { el.innerHTML = `<a class="btn ghost" href="#/tienda/evento/${showId}">Editar evento</a>`; return; }
+      el.classList.toggle('sched', show.status === 'scheduled');
+      if (show.status === 'scheduled') {
+        el.innerHTML = `<button class="btn light" id="t-promo">📣 Promocionar</button><a class="btn ghost" href="#/tienda/evento/${showId}">${I.edit || ''}Editar</a><button class="btn ghost danger-t" id="t-del">${I.trash}Borrar</button>`;
+        $('#t-promo').onclick = () => promoKit(show, show.seller);
+        $('#t-del').onclick = async () => { if (await cancelShow(show)) go('#/tienda'); };
+        return;
+      }
       if (show.status === 'ended') { el.innerHTML = '<a class="btn ghost" href="#/tienda/ventas">Ver ventas</a>'; return; }
       el.innerHTML = `
         <button class="btn ${localStream ? 'live' : 'light'}" id="t-cam">${I.cam}${localStream ? 'Detener' : 'Cámara'}</button>
+        ${localStream && localStream.getAudioTracks().length ? `<button class="btn ghost mic-btn ${localStream.getAudioTracks()[0].enabled ? '' : 'off'}" id="t-mic" aria-label="Micrófono">${localStream.getAudioTracks()[0].enabled ? '🎤' : '🔇'}<span class="mic-meter"><i id="mic-lvl"></i></span></button>` : ''}
         <button class="btn primary" id="t-auc">${I.gavel}Subastar</button>
         <button class="btn flash-btn" id="t-flash">${I.bolt}Oferta</button>
         <button class="btn gold" id="t-gw">${I.gift}Sorteo</button>
         <button class="btn ghost" id="t-end">Fin</button>`;
       $('#t-cam').onclick = () => (localStream ? stopCamera() : startCamera());
+      const mb = $('#t-mic');
+      if (mb) mb.onclick = () => {
+        const t = localStream.getAudioTracks()[0];
+        t.enabled = !t.enabled;
+        toast(t.enabled ? '🎤 Micrófono encendido' : '🔇 Micrófono silenciado: no te escuchan', t.enabled ? 'ok' : 'err');
+        renderTools();
+      };
       $('#t-auc').onclick = auctionSheet;
       $('#t-gw').onclick = giveawaySheet;
       $('#t-flash').onclick = flashSheet;
@@ -1149,15 +1165,58 @@
     const peers = new Map();
     let localStream = null;
     let hostCid = null;
-    const showVideo = (on) => { vid.hidden = !on; $('#b-sound').hidden = !on || isOwner; };
+    const showVideo = (on) => { vid.hidden = !on; $('#b-sound').hidden = !on || isOwner; if (!on) $('#unmute').hidden = true; };
+    let meterStop = null;
+    function setMuted(m) {
+      vid.muted = m;
+      $('#b-sound .c').innerHTML = m ? I.mute : I.sound;
+      $('#unmute').hidden = !m || isOwner || vid.hidden;
+    }
+    /** Reproduce el video del vendedor con sonido si el navegador lo permite; si no, en silencio con el aviso "Toca para escuchar". */
+    function playWithSound() {
+      vid.muted = false;
+      vid.play().then(() => setMuted(false)).catch(() => { setMuted(true); vid.play().catch(() => {}); });
+    }
+    /** Medidor del micrófono para el vendedor: así sabe que su audio sí se está enviando. */
+    function startMicMeter(stream) {
+      if (meterStop) meterStop();
+      const track = stream.getAudioTracks()[0];
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!track || !AC) return;
+      const ac = new AC();
+      const src = ac.createMediaStreamSource(new MediaStream([track]));
+      const an = ac.createAnalyser();
+      an.fftSize = 512;
+      src.connect(an);
+      const buf = new Uint8Array(an.fftSize);
+      let raf = 0;
+      const loop = () => {
+        an.getByteTimeDomainData(buf);
+        let peak = 0;
+        for (let i = 0; i < buf.length; i++) peak = Math.max(peak, Math.abs(buf[i] - 128));
+        const bar = $('#mic-lvl');
+        if (bar) bar.style.transform = `scaleX(${track.enabled ? Math.min(1, peak / 50) : 0})`;
+        raf = requestAnimationFrame(loop);
+      };
+      loop();
+      meterStop = () => { cancelAnimationFrame(raf); ac.close().catch(() => {}); meterStop = null; };
+    }
     async function startCamera() {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return toast('Tu navegador no permite usar la cámara (requiere HTTPS)', 'err');
+      const video = { facingMode: 'environment', width: { ideal: 720 }, height: { ideal: 1280 } };
       try {
-        localStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 720 }, height: { ideal: 1280 } }, audio: true });
-      } catch (e) { return toast(`No se pudo abrir la cámara: ${e.message}`, 'err'); }
+        localStream = await navigator.mediaDevices.getUserMedia({ video, audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      } catch (e) {
+        try {
+          localStream = await navigator.mediaDevices.getUserMedia({ video });
+          toast('🎤 No pudimos usar tu micrófono: transmites SIN audio. Revisa el permiso del micrófono en el navegador.', 'err', 8000);
+        } catch (e2) { return toast(`No se pudo abrir la cámara: ${e2.message}`, 'err'); }
+      }
+      if (!localStream.getAudioTracks().length) toast('🎤 Tu transmisión no tiene micrófono: los espectadores no te escucharán.', 'err', 8000);
       vid.srcObject = localStream;
-      vid.muted = true;
+      vid.muted = true; // tu propia vista siempre en silencio (si no, se oye eco)
       showVideo(true);
+      startMicMeter(localStream);
       rtSend({ type: 'rtc', broadcast: true, signal: { kind: 'host-ready' } });
       renderTools();
     }
@@ -1165,6 +1224,7 @@
       if (!localStream) return;
       localStream.getTracks().forEach((t) => t.stop());
       localStream = null;
+      if (meterStop) meterStop();
       peers.forEach((pc) => pc.close());
       peers.clear();
       vid.srcObject = null;
@@ -1186,7 +1246,12 @@
       const pc = new RTCPeerConnection(ICE);
       peers.set('host', pc);
       hostCid = from;
-      pc.ontrack = (e) => { vid.srcObject = e.streams[0]; showVideo(true); vid.play().catch(() => {}); };
+      pc.ontrack = (e) => {
+        if (vid.srcObject === e.streams[0]) return; // llega una vez por pista (video y audio)
+        vid.srcObject = e.streams[0];
+        showVideo(true);
+        playWithSound();
+      };
       pc.onicecandidate = (e) => { if (e.candidate) rtSend({ type: 'rtc', to: from, signal: { kind: 'ice', candidate: e.candidate } }); };
       pc.onconnectionstatechange = () => { if (['failed', 'closed'].includes(pc.connectionState)) showVideo(false); };
       await pc.setRemoteDescription(sdp);
@@ -1208,11 +1273,8 @@
         }
       } catch (e) { console.warn('WebRTC', e); }
     }
-    $('#b-sound').onclick = () => {
-      vid.muted = !vid.muted;
-      $('#b-sound .c').innerHTML = vid.muted ? I.mute : I.sound;
-      vid.play().catch(() => {});
-    };
+    $('#b-sound').onclick = () => { setMuted(!vid.muted); vid.play().catch(() => {}); };
+    $('#unmute').onclick = () => { setMuted(false); vid.play().catch(() => {}); };
 
     // Eventos en tiempo real
     offs.push(rtOn((msg) => {
@@ -1337,6 +1399,7 @@
       timers.forEach(clearInterval);
       offs.forEach((f) => f());
       if (localStream) stopCamera();
+      if (meterStop) meterStop();
       peers.forEach((pc) => pc.close());
       rtLeave();
       document.body.classList.remove('immersive');
@@ -2625,8 +2688,8 @@
       </div>
       <div class="section" style="padding-top:0"><h2>Próximamente <a href="#/tienda/evento">+ Programar</a></h2>
         ${d.upcoming.length ? `<div class="list">${d.upcoming.map((s) => `<div class="item"><div class="thumb">${s.cover ? `<img src="${esc(s.cover)}" alt="">` : catStyle(s.category)[2]}</div>
-          <div class="grow"><div class="t ellipsis">${esc(s.title)}</div><div class="small muted">${s.status === 'live' ? '<span class="pill live">EN VIVO</span>' : esc(fmtDate(s.scheduledAt))}</div></div>
-          ${s.status === 'live' ? `<a class="btn live sm" href="#/show/${s.id}">Entrar</a>` : `<a class="btn ghost sm" href="#/tienda/evento/${s.id}">Editar</a><a class="btn primary sm" href="#/show/${s.id}">Abrir</a>`}</div>`).join('')}</div>`
+          <a class="grow" href="#/show/${s.id}" style="min-width:0;color:inherit;text-decoration:none"><div class="t ellipsis">${esc(s.title)}</div><div class="small muted">${s.status === 'live' ? '<span class="pill live">EN VIVO</span>' : esc(fmtDate(s.scheduledAt))}</div></a>
+          ${s.status === 'live' ? `<a class="btn live sm" href="#/show/${s.id}">Entrar</a>` : `<button class="icon-btn sm" data-promo="${s.id}" aria-label="Promocionar" title="Promocionar">📣</button><a class="btn ghost sm" href="#/tienda/evento/${s.id}">Editar</a><button class="icon-btn sm danger" data-del="${s.id}" aria-label="Borrar evento" title="Borrar evento">${I.trash}</button>`}</div>`).join('')}</div>`
           : `<div class="empty">${I.cal}<div>No tienes eventos próximos</div></div>`}
       </div>
       ${!d.canSell || (!d.stripe.transfersActive && d.provider === 'stripe') ? `<div class="section" style="padding-top:0"><a class="item" href="#/tienda/ganancias" style="border:1px solid #6b5a2a">${I.wallet}<div class="grow"><b>${d.stripe.connected ? 'Termina tu verificación en Stripe' : 'Configura tus depósitos'}</b><div class="small muted">${d.canSell ? 'Para recibir el dinero de tus ventas.' : 'Necesitas Stripe para transmitir y vender.'}</div></div>${I.chev}</a></div>` : ''}
@@ -2634,11 +2697,13 @@
         <div class="row"><div class="grow"><b>Invita a tus compradores</b><div class="small muted">0% de comisión en lo que les vendas a quienes se registren con tu enlace.</div></div><span class="zero">0%</span></div>
         <div class="row small muted" style="margin:8px 0">${I.users}<span>${d.referral.buyers} comprador${d.referral.buyers === 1 ? '' : 'es'} invitado${d.referral.buyers === 1 ? '' : 's'} · ${money(d.referral.saved)} vendidos sin comisión</span></div>
         <button class="btn primary block" id="invite">${I.share}Compartir mi enlace</button></div></div>` : ''}
-      <div class="commission"><div><b style="font-size:17px;color:var(--text)">Comisión de venta</b><div class="small muted">Sin mensualidades · no se cobra sobre el envío</div></div><b>${rate}%</b></div>
+      ${d.founder ? `<div class="section" style="padding-top:0"><div class="founder-card"><span class="fc-star">🌟</span><div class="grow"><b>Vendedor fundador</b><div class="small muted">${d.founder.feeUntil ? `Tu comisión especial de ${rate}% sigue hasta el ${esc(fmtDay(d.founder.feeUntil))}.` : 'Gracias por ser de los primeros vendedores de Remate Live.'}</div></div></div></div>` : ''}
+      <div class="commission"><div><b style="font-size:17px;color:var(--text)">Comisión de venta</b><div class="small muted">Sin mensualidades · no se cobra sobre el envío${d.founder && d.founder.feeUntil ? ` · después ${(d.baseCommissionRate * 100).toLocaleString('es-MX', { maximumFractionDigits: 1 })}%` : ''}</div></div><b>${rate}%</b></div>
       <div class="section" style="padding-top:0"><div class="btns"><a class="btn primary" href="#/tienda/evento">${I.cal}Programa un evento</a><a class="btn ghost" href="#/tienda/publicar">${I.plus}Nueva publicación</a></div>
         <div style="height:10px"></div><button class="btn live block" id="golive">🔴 Transmitir ahora</button></div>
       ${state.me && state.me.counts && state.me.counts.offers ? `<div class="section" style="padding-bottom:0"><a class="item offers-cta" href="#/ofertas"><span class="pill warn">${state.me.counts.offers}</span><div class="grow"><b>Ofertas por responder</b><div class="small muted">Vencen en 48 h</div></div>${I.chev}</a></div>` : ''}
       ${d.awaitingPayment ? `<div class="section"><a class="item" href="#/tienda/ventas"><span class="pill warn">${d.awaitingPayment}</span><div class="grow">Pedidos esperando pago del comprador</div>${I.chev}</a></div>` : ''}
+      <div class="section" style="padding-bottom:0"><a class="item grow-cta" href="#/vender">📣<div class="grow"><b>Haz crecer tu tienda</b><div class="small muted">Kit de promoción, invita a tus compradores y a otros vendedores</div></div>${I.chev}</a></div>
       <div class="section"><h2>Historial de transmisiones</h2>
         ${d.pastShows.length ? `<div class="list">${d.pastShows.map((s) => `<a class="item" href="#/show/${s.id}"><div class="grow"><div class="t ellipsis">${esc(s.title)}</div><div class="small muted">${esc(fmtDate(s.endedAt || s.scheduledAt))} · ${s.sold} vendidos</div></div><b>${money(s.revenue)}</b></a>`).join('')}</div>` : empty('Aún no has transmitido', I.live)}
       </div>`;
@@ -2650,7 +2715,204 @@
       await shareLink(`/t/${encodeURIComponent(d.user.username)}`, d.user.displayName, 'Mi tienda en Remate Live');
     };
     $('#golive').onclick = () => quickLive();
+    $$('[data-del]').forEach((b) => { b.onclick = async () => {
+      const sh = d.upcoming.find((x) => String(x.id) === b.dataset.del);
+      if (await cancelShow(sh)) pageShop();
+    }; });
+    $$('[data-promo]').forEach((b) => { b.onclick = () => promoKit(d.upcoming.find((x) => String(x.id) === b.dataset.promo), d.user); });
   }
+
+  const fmtDay = (ts) => new Date(ts).toLocaleDateString('es-MX', { timeZone: 'America/Mexico_City', day: 'numeric', month: 'long', year: 'numeric' });
+
+  /** Borra (o cancela) un show programado, con confirmación. Devuelve true si se borró. */
+  async function cancelShow(sh) {
+    if (!sh) return false;
+    const ok = await confirmSheet(`¿Borrar "${sh.title}"?`, 'Se quitará de tu agenda y avisaremos a quienes pidieron recordatorio. Los artículos que agregaste siguen en tus listados.', 'Sí, borrar', 'live');
+    if (!ok) return false;
+    try {
+      const r = await api('DELETE', `/api/shows/${sh.id}`);
+      toast(r.deleted ? '🗑 Evento borrado' : 'Evento cancelado (queda en tu historial porque tuvo movimientos)', 'ok');
+      return true;
+    } catch (e) { fail(e); return false; }
+  }
+
+  /** Kit de promoción de un show: textos listos para WhatsApp/Facebook/Instagram e imagen para historias. */
+  function promoKit(sh, seller) {
+    if (!sh) return;
+    const link = `${location.origin}/s/${sh.id}`;
+    const when = sh.status === 'live' ? '¡AHORA EN VIVO!' : fmtDate(sh.scheduledAt);
+    const texts = {
+      wa: `🔴 ${sh.status === 'live' ? '¡Estoy EN VIVO!' : `Show en vivo: ${when}`}\n"${sh.title}"\nSubastas desde $1 y sorteos 🎁 Entra, puja y paga seguro con tarjeta:\n${link}`,
+      fb: `📣 ${sh.title}\n🗓 ${when}\n\nTe espero en mi transmisión en vivo en Remate Live: subastas, sorteos y compra directa. Pagas con tarjeta de forma segura y te llega a tu casa 📦\n\n👉 ${link}`,
+      ig: `🔴 ${sh.title}\n🗓 ${when}\nLink en mi bio o en historias 👆\n#subastas #coleccionables #envivo #remateLive`,
+    };
+    const s = sheet(`<h3>📣 Promociona tu show</h3>
+      <p class="small muted" style="margin-top:0">Comparte en tus grupos y redes. El enlace se ve con la portada de tu show.</p>
+      <div class="promo-img"><canvas id="pk-c" width="1080" height="1350"></canvas></div>
+      <div class="btns"><button class="btn primary" id="pk-dl">${I.download}Descargar imagen</button><button class="btn ghost" id="pk-sh">${I.share}Compartir</button></div>
+      ${[['wa', 'WhatsApp'], ['fb', 'Facebook'], ['ig', 'Instagram']].map(([k, l]) => `<div class="promo-txt"><div class="row"><b class="grow">${l}</b><button class="btn ghost sm" data-cp="${k}">Copiar</button></div><pre>${esc(texts[k])}</pre></div>`).join('')}
+      <div class="btns"><a class="btn wa" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(texts.wa)}">WhatsApp</a><a class="btn fb" target="_blank" rel="noopener" href="https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(link)}">Facebook</a></div>`);
+    const cv = $('#pk-c', s.el);
+    drawPromo(cv, sh, seller, when).catch(() => {});
+    $$('[data-cp]', s.el).forEach((b) => { b.onclick = async () => { try { await navigator.clipboard.writeText(texts[b.dataset.cp]); toast('📋 Texto copiado', 'ok'); } catch { toast('No se pudo copiar', 'err'); } }; });
+    const blob = () => new Promise((res) => cv.toBlob(res, 'image/png'));
+    $('#pk-dl', s.el).onclick = async () => {
+      const b = await blob();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(b);
+      a.download = `remate-live-show-${sh.id}.png`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    };
+    $('#pk-sh', s.el).onclick = async () => {
+      try {
+        const b = await blob();
+        const file = new File([b], `show-${sh.id}.png`, { type: 'image/png' });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], text: texts.wa });
+        else await shareLink(`/s/${sh.id}`, sh.title, texts.wa);
+      } catch { /* cancelado */ }
+    };
+  }
+
+  /** Dibuja la imagen de promoción (1080x1350, formato vertical para Instagram/Facebook/WhatsApp). */
+  async function drawPromo(cv, sh, seller, when) {
+    const g = cv.getContext('2d');
+    const W = cv.width, H = cv.height;
+    const bg = g.createLinearGradient(0, 0, W, H);
+    bg.addColorStop(0, '#1b1036'); bg.addColorStop(0.55, '#0d0b1a'); bg.addColorStop(1, '#2a0e22');
+    g.fillStyle = bg; g.fillRect(0, 0, W, H);
+    const [c1, c2, emoji] = catStyle(sh.category);
+    const load = (src) => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = src; });
+    // Portada
+    const box = { x: 90, y: 200, w: 900, h: 700 };
+    g.save();
+    roundRect(g, box.x, box.y, box.w, box.h, 48); g.clip();
+    const cg = g.createLinearGradient(box.x, box.y, box.x + box.w, box.y + box.h);
+    cg.addColorStop(0, c1); cg.addColorStop(1, c2);
+    g.fillStyle = cg; g.fillRect(box.x, box.y, box.w, box.h);
+    let drew = false;
+    if (sh.cover) {
+      try {
+        const im = await load(sh.cover);
+        const k = Math.max(box.w / im.width, box.h / im.height);
+        g.drawImage(im, box.x + (box.w - im.width * k) / 2, box.y + (box.h - im.height * k) / 2, im.width * k, im.height * k);
+        drew = true;
+      } catch { /* sin portada */ }
+    }
+    if (!drew) { g.font = '260px system-ui, "Apple Color Emoji", "Segoe UI Emoji"'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(emoji, W / 2, box.y + box.h / 2); }
+    g.restore();
+    // Encabezado
+    g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+    g.fillStyle = '#ff2d55'; roundRect(g, 90, 92, sh.status === 'live' ? 250 : 300, 70, 35); g.fill();
+    g.fillStyle = '#fff'; g.font = 'bold 36px system-ui, sans-serif';
+    g.fillText(sh.status === 'live' ? '● EN VIVO' : '● SHOW EN VIVO', 120, 140);
+    g.textAlign = 'right'; g.font = 'bold 40px system-ui, sans-serif'; g.fillStyle = '#b9a6ff';
+    g.fillText('Remate Live', W - 90, 142);
+    // Título
+    g.textAlign = 'left'; g.fillStyle = '#fff'; g.font = 'bold 64px system-ui, sans-serif';
+    const lines = wrapText(g, sh.title, 900).slice(0, 2);
+    lines.forEach((ln, i) => g.fillText(ln, 90, 1000 + i * 76));
+    let y = 1000 + lines.length * 76 + 10;
+    g.font = '44px system-ui, sans-serif'; g.fillStyle = '#ffd166';
+    g.fillText(when, 90, y); y += 64;
+    g.fillStyle = '#c9c6dd'; g.font = '40px system-ui, sans-serif';
+    g.fillText(`@${seller.username} · Subastas desde $1 · Sorteos`, 90, y);
+    // Pie con el enlace
+    g.fillStyle = 'rgba(255,255,255,.08)'; g.fillRect(0, H - 110, W, 110);
+    g.fillStyle = '#fff'; g.font = 'bold 38px system-ui, sans-serif'; g.textAlign = 'center';
+    g.fillText(`${location.host}/s/${sh.id}`, W / 2, H - 42);
+  }
+  function roundRect(g, x, y, w, h, r) {
+    g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+  }
+  function wrapText(g, text, max) {
+    const words = String(text).split(/\s+/);
+    const out = [];
+    let cur = '';
+    for (const w of words) {
+      const t = cur ? `${cur} ${w}` : w;
+      if (g.measureText(t).width > max && cur) { out.push(cur); cur = w; } else cur = t;
+    }
+    if (cur) out.push(cur);
+    if (out.length > 2) out[1] = `${out[1].replace(/.{0,2}$/, '')}…`;
+    return out;
+  }
+
+  // ─────────── Vende en Remate Live (atraer vendedores) ───────────
+  async function pageSell({ query }) {
+    const code = (query.get('code') || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 12);
+    const inv = code ? await api('GET', `/api/seller-invites/${code}`).catch(() => ({ valid: false })) : null;
+    const base = state.config.commissionRate * 100;
+    const pct = (n) => `${Number(n).toLocaleString('es-MX', { maximumFractionDigits: 1 })}%`;
+    const me = state.me;
+    const isFounder = !!(me && me.founder);
+    view.innerHTML = `${pageHead('Vende en Remate Live')}
+      <div class="sell-hero"><div class="auth-orbs" aria-hidden="true"><i></i><i></i><i></i></div>
+        <span class="pill live">🔴 Subastas en vivo</span>
+        <h1>Vende en vivo y <span class="grad-t">cobra seguro</span></h1>
+        <p class="muted">Lo que haces en los lives de Facebook, pero sin apartados que nunca pagan: el que gana, paga al instante con su tarjeta.</p>
+        ${inv && inv.valid ? `<div class="founder-offer"><b>🌟 Invitación de vendedor fundador</b><div><span class="big">${pct(inv.feePct)}</span> de comisión durante <b>${inv.days} días</b></div><div class="small muted">Después, la comisión normal de ${pct(inv.baseFeePct)}. Sin mensualidades.</div></div>`
+          : inv ? '<div class="founder-offer bad">Esta invitación ya no es válida, pero puedes vender igual con la comisión normal.</div>' : ''}
+        <div id="sell-cta"></div>
+      </div>
+      <div class="section"><h2>¿Por qué aquí?</h2><div class="perks">
+        ${[['💳', 'Cobro automático', 'El ganador ya tiene su tarjeta guardada: se le cobra al cerrar la subasta. Adiós "ya no lo quiero".'],
+          ['🏦', 'Depósitos a tu banco', 'Stripe te deposita a tu CLABE. Nosotros nunca tocamos tus datos bancarios.'],
+          ['⚡', 'Puja automática', 'Los compradores dejan su máximo y la app puja por ellos: tus piezas suben solas.'],
+          ['⏱', 'Subastas por tiempo', 'Deja piezas subastándose 1 a 7 días, con precio de reserva y "Cómpralo ya".'],
+          ['🛡', 'Compra protegida', 'Los compradores confían más; tú subes guía y el pago se libera.'],
+          ['📦', 'Importa tu catálogo', 'Sube cientos de piezas con un archivo CSV en un minuto.']]
+          .map(([e, t, d2]) => `<div class="perk"><span class="pe">${e}</span><b>${t}</b><span class="small muted">${d2}</span></div>`).join('')}
+      </div></div>
+      <div class="section"><h2>Facebook Live vs Remate Live</h2>
+        <div class="vs">
+          <div class="vs-row head"><span></span><span>Facebook Live</span><span>Remate Live</span></div>
+          ${[['Pujas', 'Comentarios revueltos', 'Botón y puja automática'], ['Cobro', 'Persigues por inbox', 'Automático a tarjeta'], ['Apartados que no pagan', 'Frecuentes', 'No existen'], ['Envíos', 'Lista a mano', 'Una sola guía por comprador'], ['Estadísticas', '—', 'Ventas, espectadores, seguidores']]
+            .map(([a, b, c]) => `<div class="vs-row"><span>${a}</span><span class="muted">${b}</span><span class="ok">✓ ${c}</span></div>`).join('')}
+        </div></div>
+      <div class="section"><h2>Calcula tus ganancias</h2><div class="calc">
+        <label class="f">Ventas de un show<div class="money-in"><input class="in" id="cv" inputmode="decimal" value="5000"></div></label>
+        <label class="f">Shows al mes<input class="in" id="cn" inputmode="numeric" value="4"></label>
+        <div class="calc-out" id="co"></div></div></div>
+      <div class="section"><h2>Empieza en 3 pasos</h2><ol class="steps">
+        <li><b>Crea tu cuenta</b> y conecta Stripe para recibir depósitos.</li>
+        <li><b>Sube tus piezas</b> (una por una o con CSV) y programa tu show.</li>
+        <li><b>Comparte tu kit de promoción</b> en tus grupos y ¡sal en vivo!</li></ol>
+        <div id="sell-cta2"></div></div>
+      ${me && me.role === 'admin' ? '<div class="section"><a class="btn ghost block" href="#/admin?tab=vendedores">🌟 Crear invitaciones de fundador</a></div>' : ''}
+      <div class="section"><button class="btn ghost block" id="sell-share">${I.share}Compartir esta página con un vendedor</button></div>`;
+    bindBack();
+    const calc = () => {
+      const v = toCents($('#cv').value) || 0;
+      const n = Math.max(0, Math.min(60, parseInt($('#cn').value, 10) || 0));
+      const rate = (inv && inv.valid ? inv.feePct : base) / 100;
+      const gross = v * n;
+      const fee = Math.round(gross * rate);
+      $('#co').innerHTML = `<div class="row"><span class="grow muted">Vendes al mes</span><b>${money(gross)}</b></div>
+        <div class="row"><span class="grow muted">Comisión (${pct(rate * 100)})</span><b>−${money(fee)}</b></div>
+        <div class="row big"><span class="grow">Te quedas</span><b class="ok">${money(gross - fee)}</b></div>
+        <div class="small muted">El envío que cobres es 100% tuyo. Stripe cobra su tarifa de procesamiento por pago.</div>`;
+    };
+    $('#cv').oninput = calc; $('#cn').oninput = calc; calc();
+    const paintCta = () => {
+      let html;
+      if (!state.me) html = `<a class="btn primary block lg" href="#/entrar?next=${encodeURIComponent(`#/vender${code ? `?code=${code}` : ''}`)}">Crear mi cuenta de vendedor</a>`;
+      else if (inv && inv.valid && !isFounder) html = '<button class="btn primary block lg" id="redeem">🌟 Activar mi beneficio de fundador</button>';
+      else html = '<a class="btn primary block lg" href="#/tienda">Ir a mi tienda</a>';
+      $('#sell-cta').innerHTML = html;
+      $('#sell-cta2').innerHTML = html.replace('id="redeem"', 'data-redeem');
+      $$('#redeem, [data-redeem]').forEach((b) => { b.onclick = async () => {
+        try {
+          await api('POST', '/api/seller-invites/redeem', { code }); // el aviso de bienvenida llega como notificación
+          await refreshMe();
+          go('#/tienda');
+        } catch (e) { fail(e); }
+      }; });
+    };
+    paintCta();
+    $('#sell-share').onclick = () => shareLink(`/vender${inv && inv.valid ? `/${code}` : ''}`, 'Vende en Remate Live', 'Subastas en vivo con cobro automático a tarjeta. Te recomiendo vender aquí:');
+  }
+
 
   function quickLive() {
     const cats = state.config.categories;
@@ -2826,6 +3088,7 @@
         <p class="small muted">El envío se cobra una sola vez por comprador en cada transmisión, sin importar cuántos artículos gane.</p>
         <button class="btn primary block" name="sched">${s ? 'Guardar cambios' : 'Programar'}</button>
         ${s ? '' : '<button type="button" class="btn live block" id="now">🔴 Transmitir ahora</button>'}
+        ${s && s.status === 'scheduled' ? `<button type="button" class="btn ghost block danger-t" id="delshow">${I.trash}Borrar este evento</button>` : ''}
       </form>`;
     bindBack();
     const f = $('#sf');
@@ -2844,6 +3107,8 @@
     if (now) now.onclick = async () => {
       try { const r = await api('POST', '/api/shows', body(true)); go(`#/show/${r.id}`); } catch (err) { fail(err); }
     };
+    const del = $('#delshow');
+    if (del) del.onclick = async () => { if (await cancelShow(s)) go('#/tienda'); };
   }
 
   async function pageEarnings({ query } = {}) {
@@ -3111,6 +3376,7 @@
         <a class="item" href="#/favoritos">${I.heart}<span class="grow">Favoritos</span>${I.chev}</a>
         <a class="item" href="#/ofertas">💬<span class="grow">Ofertas</span>${me.counts.offers ? `<span class="pill warn">${me.counts.offers}</span>` : ''}${I.chev}</a>
         <button class="item btn-item" id="svl">🔔<span class="grow">Búsquedas guardadas</span>${I.chev}</button>
+        <a class="item" href="#/vender">📣<span class="grow"><b>Vende en Remate Live</b><span class="small muted block">Beneficios, calculadora y kit de promoción</span></span>${I.chev}</a>
         <a class="item" href="#/ayuda">${I.help}<span class="grow">Ayuda y soporte</span>${I.chev}</a>
         ${me.role === 'admin' ? `<a class="item" href="#/admin">🛡️<span class="grow">Administración</span>${I.chev}</a>` : ''}
       </div>
@@ -3356,7 +3622,7 @@
   }
 
   // ─────────── Administración ───────────
-  const ADMIN_TABS = [['resumen', 'Resumen'], ['pedidos', 'Pedidos'], ['finanzas', 'Finanzas'], ['seguridad', 'Seguridad'], ['equipo', 'Equipo'], ['soporte', 'Soporte'], ['retenidos', 'Retenidos'], ['usuarios', 'Usuarios'], ['reportes', 'Reportes'], ['bitacora', 'Bitácora']];
+  const ADMIN_TABS = [['resumen', 'Resumen'], ['pedidos', 'Pedidos'], ['finanzas', 'Finanzas'], ['seguridad', 'Seguridad'], ['equipo', 'Equipo'], ['vendedores', 'Vendedores'], ['soporte', 'Soporte'], ['retenidos', 'Retenidos'], ['usuarios', 'Usuarios'], ['reportes', 'Reportes'], ['bitacora', 'Bitácora']];
   const SECURITY_ACTIONS = {
     payout_bank_changed: ['🏦', 'Cambió su cuenta de depósito'], password_changed: ['🔑', 'Cambió su contraseña'],
     '2fa_disabled': ['⚠️', 'Desactivó la verificación en dos pasos'], recovery_code_used: ['🆘', 'Usó un código de respaldo'],
@@ -3511,6 +3777,43 @@
         <h2>📜 Cambios sensibles recientes</h2>
         ${sec.sensitive.length ? `<div class="list">${sec.sensitive.map((a) => { const [ic, label] = SECURITY_ACTIONS[a.action] || ['•', a.action]; return `<div class="item small"><span class="sec-ic">${ic}</span><div class="grow"><b>${esc(label)}</b> ${a.username ? `@${esc(a.username)}` : ''}<div class="muted ellipsis">${esc(a.detail || '')}${a.ip ? ` · ${esc(a.ip)}` : ''}</div></div><span class="muted">${ago(a.createdAt)}</span></div>`; }).join('')}</div>` : '<p class="small muted">Sin cambios sensibles.</p>'}`;
       $$('[data-unlock]', el).forEach((b) => { b.onclick = async () => { try { await api('POST', `/api/admin/users/${b.dataset.unlock}/unlock`); toast('Cuenta desbloqueada 🔓', 'ok'); reload(); } catch (e) { fail(e); } }; });
+    } else if (tab === 'vendedores') {
+      const list = await api('GET', '/api/admin/seller-invites');
+      const base = state.config.commissionRate * 100;
+      el.innerHTML = `<p class="small muted" style="margin-top:0">Invita a vendedores con una <b>comisión especial</b> por tiempo limitado. Quien la usa queda como <b>🌟 Vendedor fundador</b> en su perfil.</p>
+        <form class="stack card-form" id="invf">
+          <div class="two"><label class="f">Comisión especial (%)<input class="in" name="feePct" inputmode="decimal" value="0"></label>
+          <label class="f">Durante (días)<input class="in" name="days" inputmode="numeric" value="90"></label></div>
+          <div class="two"><label class="f">Usos (vendedores)<input class="in" name="maxUses" inputmode="numeric" value="1"></label>
+          <label class="f">La invitación vence en (días)<input class="in" name="validDays" inputmode="numeric" value="30"></label></div>
+          <label class="f">Nota (solo para ti)<input class="in" name="note" maxlength="80" placeholder="Ej. Juan, tienda de Pokémon en Puebla"></label>
+          <button class="btn primary block">🌟 Crear invitación</button>
+          <p class="small muted">La comisión normal es ${base.toLocaleString('es-MX', { maximumFractionDigits: 1 })}%. Se pide tu verificación en dos pasos.</p>
+        </form>
+        <h2>Invitaciones</h2>
+        ${list.length ? `<div class="list">${list.map((v) => `<div class="item"><div class="grow"><div class="row"><b class="mono">${esc(v.code)}</b><span class="pill ${v.active ? 'ok' : 'bad'}">${v.active ? 'Activa' : v.revoked ? 'Revocada' : v.uses >= v.maxUses ? 'Agotada' : 'Vencida'}</span></div>
+          <div class="small muted">${v.feePct}% por ${v.days} días · ${v.uses}/${v.maxUses} usos${v.expiresAt ? ` · vence ${esc(fmtDay(v.expiresAt))}` : ''}${v.note ? ` · ${esc(v.note)}` : ''}</div></div>
+          ${v.active ? `<button class="btn ghost sm" data-icopy="${esc(v.code)}">Copiar link</button><button class="btn ghost sm" data-irev="${esc(v.code)}">Revocar</button>` : ''}</div>`).join('')}</div>` : empty('Aún no creas invitaciones', I.users)}`;
+      const inviteUrl = (c) => `${location.origin}/vender/${c}`;
+      const copy = async (c) => {
+        const text = `Te invito a vender en Remate Live como vendedor fundador 🌟 Subastas en vivo con cobro automático a tarjeta:\n${inviteUrl(c)}`;
+        try { await navigator.clipboard.writeText(text); toast('📋 Invitación copiada: pégala en WhatsApp', 'ok'); } catch { toast(inviteUrl(c)); }
+      };
+      $('#invf', el).onsubmit = async (e) => {
+        e.preventDefault();
+        const f = e.target;
+        const body = { feePct: Number(String(f.feePct.value).replace(',', '.')), days: Number(f.days.value), maxUses: Number(f.maxUses.value), validDays: Number(f.validDays.value), note: f.note.value };
+        try {
+          const v = await withSecondFactor((code) => api('POST', '/api/admin/seller-invites', { ...body, code }));
+          await copy(v.code);
+          reload();
+        } catch (err) { fail(err); }
+      };
+      $$('[data-icopy]', el).forEach((b) => { b.onclick = () => copy(b.dataset.icopy); });
+      $$('[data-irev]', el).forEach((b) => { b.onclick = async () => {
+        if (!(await confirmSheet('¿Revocar invitación?', 'El enlace dejará de funcionar. Quien ya la usó conserva su beneficio.', 'Revocar', 'live'))) return;
+        try { await api('DELETE', `/api/admin/seller-invites/${b.dataset.irev}`); reload(); } catch (err) { fail(err); }
+      }; });
     } else if (tab === 'equipo') {
       const d = await api('GET', '/api/admin/team');
       const st = d.stats;
@@ -3678,6 +3981,7 @@
     [/^\/mensajes$/, pageInbox, ''],
     [/^\/mensajes\/(\d+)$/, pageThread, ''],
     [/^\/entrar$/, pageAuth, 'account'],
+    [/^\/vender$/, pageSell, 'shop'],
     [/^\/cuenta$/, pageAccount, 'account'],
     [/^\/admin$/, pageAdmin, 'account'],
     [/^\/legal\/(terminos|privacidad)$/, pageLegal, 'account'],

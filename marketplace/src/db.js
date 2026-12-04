@@ -468,6 +468,30 @@ const MIGRATIONS = [
   ALTER TABLE auctions ADD COLUMN reserve_price INTEGER;
   ALTER TABLE auctions ADD COLUMN buy_now_price INTEGER;
   `,
+  `
+  -- Vendedores fundadores: comisión especial por tiempo limitado con invitación
+  ALTER TABLE users ADD COLUMN fee_bps INTEGER;
+  ALTER TABLE users ADD COLUMN fee_until INTEGER;
+  ALTER TABLE users ADD COLUMN founder_at INTEGER;
+  CREATE TABLE IF NOT EXISTS seller_invites (
+    code TEXT PRIMARY KEY,
+    created_by INTEGER NOT NULL REFERENCES users(id),
+    note TEXT NOT NULL DEFAULT '',
+    fee_bps INTEGER NOT NULL DEFAULT 0,
+    days INTEGER NOT NULL DEFAULT 90,
+    max_uses INTEGER NOT NULL DEFAULT 1,
+    uses INTEGER NOT NULL DEFAULT 0,
+    expires_at INTEGER,
+    revoked_at INTEGER,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS seller_invite_uses (
+    code TEXT NOT NULL REFERENCES seller_invites(code),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (code, user_id)
+  );
+  `,
 ];
 
 function migrate(raw) {

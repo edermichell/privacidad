@@ -233,6 +233,12 @@ function createApp({
   route('GET', '/api/shows/:id', ({ user, params }) => market.getShow(params.id, user && user.id), pub);
   route('PATCH', '/api/shows/:id', ({ user, params, body }) => market.updateShow(user.id, params.id, body));
   route('PUT', '/api/shows/:id/notes', ({ user, params, body }) => market.setShowNotes(user.id, params.id, body));
+  route('DELETE', '/api/shows/:id', ({ user, params }) => market.deleteShow(user.id, params.id));
+  route('GET', '/api/seller-invites/:code', ({ params }) => market.sellerInviteInfo(params.code), pub);
+  route('POST', '/api/seller-invites/redeem', ({ user, body }) => market.redeemSellerInvite(user.id, body && body.code), { rate: 'sensitive' });
+  route('GET', '/api/admin/seller-invites', ({ user }) => market.listSellerInvites(user.id));
+  route('POST', '/api/admin/seller-invites', ({ user, body }) => market.createSellerInvite(user.id, body));
+  route('DELETE', '/api/admin/seller-invites/:code', ({ user, params }) => market.revokeSellerInvite(user.id, params.code));
   route('POST', '/api/shows/:id/start', ({ user, params }) => market.startShow(user.id, params.id));
   route('POST', '/api/shows/:id/end', ({ user, params }) => market.endShow(user.id, params.id));
   route('POST', '/api/shows/:id/remind', ({ user, params, body }) => market.remind(user.id, params.id, body.on !== false));
@@ -467,9 +473,20 @@ function createApp({
     });
   }
 
+  /** Vista previa de "Vende en Remate Live" (con la oferta de fundador si trae código de invitación). */
+  function sellerPitch(code) {
+    const info = code ? market.sellerInviteInfo(code) : { valid: false };
+    const base = (commissionRate * 100).toLocaleString('es-MX', { maximumFractionDigits: 1 });
+    return {
+      title: info.valid ? `Te invitan a vender en Remate Live: ${info.feePct}% de comisión por ${info.days} días` : `Vende en vivo en Remate Live: ${base}% de comisión`,
+      description: 'Subastas en vivo con cobro automático a tarjeta: sin apartados que no pagan, sin mensualidades y con depósitos directos a tu banco.',
+      hash: `#/vender${info.valid ? `?code=${encodeURIComponent(String(code).toUpperCase())}` : ''}`,
+      image: null,
+    };
+  }
   /** Página mínima con etiquetas Open Graph que redirige a la app (sin scripts: solo meta refresh). */
   function sharePage(req, res, kind, id, query) {
-    const data = market.sharePreview({ s: 'show', a: 'listing', t: 'store' }[kind], id);
+    const data = kind === 'v' ? sellerPitch(id) : market.sharePreview({ s: 'show', a: 'listing', t: 'store' }[kind], id);
     const origin = publicUrl ? new URL(publicUrl).origin : `http://${req.headers.host || 'localhost'}`;
     let hash = data ? data.hash : '#/';
     // Enlace de invitación de una tienda: /t/<usuario>?invita=1 → registro con referido
@@ -557,6 +574,8 @@ function createApp({
       // Enlaces para compartir con vista previa (WhatsApp, Facebook, X…): /s/<show>, /a/<artículo>, /t/<tienda>
       const share = /^\/(s|a|t)\/([A-Za-z0-9_.]{1,40})\/?$/.exec(url.pathname);
       if (share) return sharePage(req, res, share[1], share[2], url.searchParams);
+      const pitch = /^\/vender(?:\/([A-Za-z0-9]{4,12}))?\/?$/.exec(url.pathname);
+      if (pitch) return sharePage(req, res, 'v', pitch[1] || '', url.searchParams);
       if (url.pathname.startsWith('/uploads/')) {
         const name = path.basename(url.pathname);
         if (!/^[a-f0-9]{24}\.(png|jpg|webp|gif)$/.test(name)) { res.writeHead(404); res.end(); return; }

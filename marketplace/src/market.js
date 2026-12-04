@@ -781,6 +781,7 @@ function createMarket({
       canSell: canSell(u),
       stripe: stripeStatus(u),
       twoFactor: !!u.totp_enabled,
+      founder: !!u.founder_at,
       card: cardOf(u),
       taxInfo: parseJson(u.tax_info),
       staff: isStaff(u) ? { role: u.role, canMoney: canMoney(u), myOpen: db.get("SELECT COUNT(*) n FROM tickets WHERE assignee_id = ? AND status != 'closed'", u.id).n } : null,
@@ -869,6 +870,7 @@ function createMarket({
     const u = userById(userId);
     if (!u || u.deleted_at) return [];
     const out = [];
+    if (u.founder_at) out.push({ key: 'founder', icon: '🌟', label: 'Vendedor fundador', desc: 'De los primeros vendedores de Remate Live' });
     if (u.stripe_transfers_active) out.push({ key: 'verified', icon: '✅', label: 'Vendedor verificado', desc: 'Stripe verificó su identidad y su cuenta bancaria' });
     const ship = db.get(
       `SELECT COUNT(*) n, AVG(shipped_at - paid_at) avg FROM orders WHERE seller_id = ? AND shipped_at IS NOT NULL AND paid_at IS NOT NULL AND paid_at > ?`,
@@ -1083,6 +1085,27 @@ function createMarket({
     const out = showOut(mustShow(s.id));
     hub.toShow(s.id, { type: 'show', show: out });
     return out;
+  }
+
+  /**
+   * Borra un show programado (o vencido) que no se transmitió. Si ya tuvo ventas o subastas,
+   * se marca como terminado para conservar el historial. Avisa a quienes pidieron recordatorio.
+   */
+  function deleteShow(sellerId, id) {
+    const s = ownShow(sellerId, id);
+    if (s.status === 'live') fail(400, 'Termina la transmisión antes de borrarla');
+    if (s.status === 'ended') fail(400, 'Esta transmisión ya terminó; queda en tu historial');
+    const fans = db.all('SELECT user_id FROM show_reminders WHERE show_id = ?', s.id).map((r) => r.user_id);
+    const u = userById(sellerId);
+    const used = db.get('SELECT 1 FROM orders WHERE show_id = ? LIMIT 1', s.id) || db.get('SELECT 1 FROM auctions WHERE show_id = ? LIMIT 1', s.id);
+    db.tx(() => {
+      if (used) db.run("UPDATE shows SET status = 'ended', ended_at = ? WHERE id = ?", now(), s.id);
+      else db.run('DELETE FROM shows WHERE id = ?', s.id);
+    });
+    for (const uid of fans) notify(uid, `📅 @${u.username} canceló "${s.title}". Te avisaremos de su próximo show.`, `#/u/${u.username}`);
+    hub.toShow(s.id, { type: 'show', show: { ...showOut(s), status: 'ended' } });
+    audit(sellerId, 'show_deleted', `#${s.id} ${s.title}`);
+    return { ok: true, deleted: !used };
   }
 
   function remind(userId, showId, on = true) {
@@ -1771,12 +1794,19 @@ function createMarket({
     return orderOut(order);
   }
 
+  /** Comisión vigente del vendedor: la especial de fundador mientras dure, si no la general. */
+  function sellerRate(sellerId) {
+    const u = userById(sellerId);
+    if (u && u.fee_bps != null && u.fee_until && u.fee_until > now()) return u.fee_bps / 10000;
+    return commissionRate;
+  }
+
   // ───────────────────────── Pedidos ─────────────────────────
   function createOrder({ buyerId, sellerId, showId, listing, price, quantity, source }) {
     const subtotal = price * quantity;
     // Como Palmstreet: sin comisión en ventas a compradores que el vendedor trajo con su enlace.
     const referred = referralZeroFee && (userById(buyerId) || {}).referred_by === sellerId;
-    const commission = referred ? 0 : commissionFor(subtotal, commissionRate);
+    const commission = referred ? 0 : commissionFor(subtotal, sellerRate(sellerId));
     return db.insert(
       `INSERT INTO orders (buyer_id, seller_id, show_id, listing_id, title, image, source, price, quantity, commission, seller_net, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -3632,6 +3662,66 @@ function createMarket({
     return null;
   }
 
+  // ───────────────────────── Invitaciones de vendedor fundador ─────────────────────────
+  function inviteOut(r) {
+    return {
+      code: r.code, note: r.note, feePct: r.fee_bps / 100, days: r.days, maxUses: r.max_uses, uses: r.uses,
+      expiresAt: r.expires_at, revoked: !!r.revoked_at, createdAt: r.created_at,
+      active: !r.revoked_at && r.uses < r.max_uses && (!r.expires_at || r.expires_at > now()),
+    };
+  }
+  /** Administración crea una invitación: comisión especial (p. ej. 0%) durante N días. */
+  function createSellerInvite(adminId, { note = '', feePct = 0, days = 90, maxUses = 1, validDays = 30, code: otp } = {}) {
+    assertAdmin(adminId);
+    requireSecondFactor(adminId, otp);
+    const fee = Number(feePct);
+    if (!(fee >= 0 && fee <= commissionRate * 100)) fail(400, `La comisión especial debe estar entre 0% y ${commissionRate * 100}%`);
+    const d = intIn(days, 1, 365, 'Días con la comisión especial');
+    const max = intIn(maxUses, 1, 500, 'Usos');
+    const valid = intIn(validDays, 1, 365, 'Vigencia de la invitación');
+    const code = crypto.randomBytes(6).toString('base64url').replace(/[-_]/g, 'x').toUpperCase().slice(0, 8);
+    db.run(
+      'INSERT INTO seller_invites (code, created_by, note, fee_bps, days, max_uses, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      code, adminId, str(note, 80, 'Nota', { required: false }) || '', Math.round(fee * 100), d, max, now() + valid * DAY, now(),
+    );
+    audit(adminId, 'seller_invite_created', `${code} ${fee}% ${d} días x${max}`);
+    return inviteOut(db.get('SELECT * FROM seller_invites WHERE code = ?', code));
+  }
+  function listSellerInvites(adminId) {
+    assertAdmin(adminId);
+    return db.all('SELECT * FROM seller_invites ORDER BY created_at DESC LIMIT 100').map(inviteOut);
+  }
+  function revokeSellerInvite(adminId, code) {
+    assertAdmin(adminId);
+    db.run('UPDATE seller_invites SET revoked_at = ? WHERE code = ? AND revoked_at IS NULL', now(), String(code));
+    return { ok: true };
+  }
+  /** Vista pública de una invitación (para la página "Vende en Remate Live"). */
+  function sellerInviteInfo(code) {
+    const r = db.get('SELECT * FROM seller_invites WHERE code = ?', String(code || '').toUpperCase().slice(0, 12));
+    if (!r) return { valid: false };
+    const o = inviteOut(r);
+    return { valid: o.active, feePct: o.feePct, days: o.days, baseFeePct: commissionRate * 100 };
+  }
+  /** El vendedor canjea su invitación: queda como fundador con la comisión especial. */
+  function redeemSellerInvite(userId, code) {
+    const u = mustUser(userId);
+    const out = db.tx(() => {
+      const r = db.get('SELECT * FROM seller_invites WHERE code = ?', String(code || '').toUpperCase().slice(0, 12));
+      if (!r || !inviteOut(r).active) fail(400, 'La invitación no es válida o ya se usó');
+      if (db.get('SELECT 1 FROM seller_invite_uses WHERE user_id = ?', u.id)) fail(409, 'Tu cuenta ya usó una invitación de vendedor');
+      db.run('INSERT INTO seller_invite_uses (code, user_id, created_at) VALUES (?, ?, ?)', r.code, u.id, now());
+      db.run('UPDATE seller_invites SET uses = uses + 1 WHERE code = ?', r.code);
+      const until = now() + r.days * DAY;
+      db.run('UPDATE users SET fee_bps = ?, fee_until = ?, founder_at = COALESCE(founder_at, ?) WHERE id = ?', r.fee_bps, until, now(), u.id);
+      return { feePct: r.fee_bps / 100, until };
+    });
+    audit(u.id, 'seller_invite_redeemed', String(code));
+    notify(u.id, `🌟 ¡Bienvenido como vendedor fundador! Tu comisión es de ${out.feePct}% hasta el ${new Date(out.until).toLocaleDateString('es-MX', { timeZone: 'America/Mexico_City', day: 'numeric', month: 'long', year: 'numeric' })}.`, '#/tienda');
+    notifyAdmins(`🌟 @${u.username} se unió como vendedor fundador (${out.feePct}%).`, `#/u/${u.username}`);
+    return out;
+  }
+
   function dashboard(sellerId) {
     const u = mustUser(sellerId);
     return {
@@ -3659,7 +3749,9 @@ function createMarket({
          (SELECT COALESCE(SUM(price*quantity),0) FROM orders o WHERE o.show_id = s.id AND o.status IN ('paid','shipped','delivered')) revenue
          FROM shows s WHERE seller_id = ? AND status = 'ended' ORDER BY ended_at DESC LIMIT 20`, sellerId,
       ).map((s) => ({ ...showOut(s), sold: s.sold, revenue: s.revenue })),
-      commissionRate,
+      commissionRate: sellerRate(sellerId),
+      baseCommissionRate: commissionRate,
+      founder: u.founder_at ? { since: u.founder_at, feeUntil: u.fee_until && u.fee_until > now() ? u.fee_until : null } : null,
     };
   }
 
@@ -3919,6 +4011,7 @@ function createMarket({
     pushSubscribe, pushUnsubscribe, pushTest, sendPush, aiTurn, aiReport, requestHuman, staffQueue, assignTicket,
     addInternalNote, ticketReport, regenerateReport, adminTeam, adminSetRole,
     sellerAnalytics, duplicateListing, importListings, sharePreview, setAutoBid, cancelAutoBid, startTimedAuction, endingSoon, buyNowAuction,
+    deleteShow, createSellerInvite, listSellerInvites, revokeSellerInvite, sellerInviteInfo, redeemSellerInvite,
     requestInvoice, markInvoiceIssued, sellerStatement, showLeaderboard, badgesOf,
     makeOffer, respondOffer, buyerOfferAction, listOffers, saveSearch, listSavedSearches, deleteSavedSearch, matchSavedSearches,
     cardSetup, cardConfirm, cardRemove, autoCharge, retryCharge, secondChanceOptions, offerSecondChance, setShowNotes,

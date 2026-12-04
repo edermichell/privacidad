@@ -137,9 +137,16 @@ Los administradores se nombran desde el servidor (nunca desde la app): `npm run 
 - Galería de hasta 6 fotos por artículo (carrusel, vista ampliada con zoom), favoritos y portada de tienda en el perfil.
 - **Invita a tus compradores:** 0 % de comisión en las ventas a quienes se registran con el enlace del vendedor (`referralZeroFee`).
 
+**Atraer vendedores**
+- Página pública **Vende en Remate Live** (`/vender`, también en Explorar, Cuenta y Mi tienda): beneficios, comparación con los lives de Facebook, calculadora de ganancias y pasos para empezar. Al compartirla se ve con vista previa.
+- **Invitaciones de vendedor fundador** (Administración → Vendedores): creas un enlace `/vender/<código>` con una comisión especial (p. ej. 0%) por N días, número de usos y vigencia. Quien la canjea queda con esa comisión hasta la fecha y con la insignia 🌟 **Vendedor fundador** para siempre. Una invitación por cuenta; se pueden revocar. Pide la verificación en dos pasos del administrador.
+
 **Vendedores (Mi tienda)**
 - Tablero: ventas por preparar, listados disponibles, saldo disponible, eventos próximos, historial de transmisiones con ingresos.
 - **Programa un evento** (portada, fecha, envío, punto de entrega) o **Transmitir ahora**. Se avisa a seguidores.
+- **Borrar un evento programado** (🗑 en Mi tienda, en el formulario del evento o en la vista del show): se quita de la agenda y se avisa a quien pidió recordatorio. Si ya tuvo ventas o subastas, se cancela y queda en el historial. No se puede borrar uno en vivo o terminado.
+- **Kit de promoción** (📣 en cada evento próximo): imagen vertical 1080×1350 lista para historias (portada, título, fecha, tu usuario y el enlace), textos para WhatsApp, Facebook e Instagram con botón de copiar y botones para compartir.
+- **Audio del show**: el micrófono usa cancelación de eco y supresión de ruido; el vendedor ve un **medidor de micrófono** y un botón para silenciarlo, y recibe un aviso si su transmisión va sin audio. El espectador escucha automáticamente si el navegador lo permite; si no (iPhone y Chrome bloquean el sonido hasta que tocas la pantalla), aparece un botón grande **"Toca para escuchar"**.
 - En vivo: cámara del teléfono, **subastas** desde inventario o “subasta rápida”, duración 15–90 s, **anti-francotirador** (una puja en los últimos 5 s extiende el reloj) o **muerte súbita**, cerrar antes de tiempo, **sorteos** con elección aleatoria del ganador.
 - Publicaciones con foto, condición, precio “comprar ahora”, puja inicial y cantidad; se muestra lo que recibes después de comisión.
 - **Mis ventas** agrupadas por paquete (mismo comprador + mismo show) con dirección, marcar enviado con guía, entregas en persona y reembolsos (el inventario se repone).
