@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120" role="img" aria-label="Sin resultados">
+  <defs><linearGradient id="a" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b6cff"/><stop offset="1" stop-color="#ff4d8d"/></linearGradient></defs>
+  <style>.sw{animation:s 3.6s ease-in-out infinite;transform-origin:70px 56px}@keyframes s{0%,100%{transform:rotate(-8deg) translateX(-4px)}50%{transform:rotate(8deg) translateX(6px)}}.tw{animation:t 2.2s ease-in-out infinite;transform-box:fill-box;transform-origin:center}@keyframes t{0%,100%{opacity:.3;transform:scale(.6)}50%{opacity:1;transform:scale(1)}}@media (prefers-reduced-motion:reduce){.sw,.tw{animation:none}}</style>
+  <ellipse cx="80" cy="108" rx="44" ry="6" fill="#000" opacity=".3"/>
+  <rect x="50" y="34" width="44" height="62" rx="7" fill="#2b2541" transform="rotate(-8 72 65)"/>
+  <rect x="62" y="30" width="44" height="62" rx="7" fill="#3a3156" transform="rotate(6 84 61)"/>
+  <g class="sw"><circle cx="70" cy="56" r="22" fill="#1b1729" fill-opacity=".55" stroke="url(#a)" stroke-width="7"/><rect x="86" y="72" width="30" height="10" rx="5" fill="url(#a)" transform="rotate(45 86 72)"/><path d="M58 50 a13 13 0 0 1 10 -8" stroke="#fff" stroke-width="3" stroke-linecap="round" fill="none" opacity=".7"/></g>
+  <text x="70" y="62" text-anchor="middle" font-family="Arial, sans-serif" font-size="18" font-weight="900" fill="#b9a6ff">?</text>
+  <path class="tw" d="M128 28 l2 5 5 2-5 2-2 5-2-5-5-2 5-2z" fill="#ffd36b"/><circle class="tw" cx="28" cy="80" r="2.5" fill="#fff"/>
+</svg>

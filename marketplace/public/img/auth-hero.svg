@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 220" role="img" aria-label="Martillo de subasta y cartas coleccionables">
+  <defs>
+    <linearGradient id="g1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b6cff"/><stop offset="1" stop-color="#ff4d8d"/></linearGradient>
+    <linearGradient id="g2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffd36b"/><stop offset="1" stop-color="#ff8a3d"/></linearGradient>
+    <linearGradient id="g3" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2fd1c5"/><stop offset="1" stop-color="#3d7bff"/></linearGradient>
+    <linearGradient id="wood" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#b9772e"/><stop offset=".5" stop-color="#e0a456"/><stop offset="1" stop-color="#9a5f20"/></linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <radialGradient id="glow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#8b6cff" stop-opacity=".55"/><stop offset="1" stop-color="#8b6cff" stop-opacity="0"/></radialGradient>
+    <clipPath id="c1"><rect x="-32" y="-46" width="64" height="92" rx="9"/></clipPath>
+  </defs>
+  <style>
+    .float { animation: float 5s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+    .f2 { animation-delay: -1.6s; } .f3 { animation-delay: -3.1s; }
+    @keyframes float { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+    .gavel { animation: strike 2.8s cubic-bezier(.5,0,.3,1) infinite; transform-origin: 236px 128px; }
+    @keyframes strike { 0%, 55%, 100% { transform: rotate(0); } 68% { transform: rotate(-26deg); } 76% { transform: rotate(4deg); } 82% { transform: rotate(0); } }
+    .tw { animation: tw 2.4s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+    .t2 { animation-delay: -.8s; } .t3 { animation-delay: -1.6s; }
+    @keyframes tw { 0%,100% { opacity: .25; transform: scale(.6); } 50% { opacity: 1; transform: scale(1); } }
+    .sh { animation: sh 3.6s ease-in-out infinite; }
+    @keyframes sh { 0%, 60% { transform: translateX(-90px); } 100% { transform: translateX(90px); } }
+    .live { animation: lv 1.4s ease-in-out infinite; }
+    @keyframes lv { 50% { opacity: .55; } }
+    @media (prefers-reduced-motion: reduce) { .float, .gavel, .tw, .sh, .live { animation: none; } }
+  </style>
+  <ellipse cx="180" cy="118" rx="150" ry="96" fill="url(#glow)"/>
+  <ellipse cx="180" cy="196" rx="112" ry="10" fill="#000" opacity=".28"/>
+  <!-- Cartas -->
+  <g class="float f2"><g transform="translate(120 112) rotate(-14)">
+    <rect x="-32" y="-46" width="64" height="92" rx="9" fill="url(#g3)"/>
+    <rect x="-25" y="-38" width="50" height="40" rx="5" fill="#fff" opacity=".22"/>
+    <circle cx="0" cy="-18" r="11" fill="#fff" opacity=".85"/><rect x="-22" y="10" width="44" height="5" rx="2.5" fill="#fff" opacity=".6"/><rect x="-22" y="20" width="30" height="5" rx="2.5" fill="#fff" opacity=".4"/>
+  </g></g>
+  <g class="float f3"><g transform="translate(244 108) rotate(13)">
+    <rect x="-32" y="-46" width="64" height="92" rx="9" fill="url(#g2)"/>
+    <rect x="-25" y="-38" width="50" height="40" rx="5" fill="#fff" opacity=".25"/>
+    <path d="M0-32 l5 10 11 1.6-8 7.8 1.9 11L0-6.8-9.9-1.6-8-12.6l-8-7.8 11-1.6z" fill="#fff" opacity=".9"/>
+    <rect x="-22" y="10" width="44" height="5" rx="2.5" fill="#fff" opacity=".65"/><rect x="-22" y="20" width="26" height="5" rx="2.5" fill="#fff" opacity=".45"/>
+  </g></g>
+  <g class="float"><g transform="translate(182 100)">
+    <rect x="-36" y="-52" width="72" height="104" rx="10" fill="url(#g1)"/>
+    <rect x="-29" y="-44" width="58" height="48" rx="6" fill="#fff" opacity=".2"/>
+    <path d="M-12-28 a12 12 0 1 0 24 0 a12 12 0 1 0 -24 0" fill="#fff" opacity=".9"/><path d="M-14-28h28" stroke="#8b6cff" stroke-width="3"/>
+    <rect x="-26" y="12" width="52" height="6" rx="3" fill="#fff" opacity=".7"/><rect x="-26" y="24" width="34" height="6" rx="3" fill="#fff" opacity=".45"/>
+    <g clip-path="url(#c1)" transform="scale(1.13)"><rect class="sh" x="-30" y="-60" width="26" height="120" fill="url(#shine)" transform="rotate(18)"/></g>
+    <g class="live" transform="translate(-22 -66)"><rect width="44" height="16" rx="8" fill="#ff3b4e"/><circle cx="9" cy="8" r="3" fill="#fff"/><text x="15" y="12" font-family="Arial, sans-serif" font-size="9" font-weight="800" fill="#fff">LIVE</text></g>
+  </g></g>
+  <!-- Martillo -->
+  <g class="gavel">
+    <rect x="232" y="120" width="70" height="9" rx="4.5" fill="url(#wood)" transform="rotate(-38 236 128)"/>
+    <g transform="rotate(-38 236 128)"><rect x="210" y="104" width="30" height="42" rx="7" fill="url(#wood)"/><rect x="206" y="110" width="38" height="7" rx="3" fill="#ffd36b"/><rect x="206" y="133" width="38" height="7" rx="3" fill="#ffd36b"/></g>
+  </g>
+  <rect x="190" y="180" width="64" height="12" rx="4" fill="url(#wood)"/>
+  <!-- Destellos -->
+  <g fill="#ffd36b"><path class="tw" d="M60 50 l3 8 8 3-8 3-3 8-3-8-8-3 8-3z"/><path class="tw t2" d="M300 40 l2.4 6 6 2.4-6 2.4-2.4 6-2.4-6-6-2.4 6-2.4z"/><path class="tw t3" d="M318 150 l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/></g>
+  <g fill="#fff"><circle class="tw t3" cx="84" cy="164" r="3"/><circle class="tw" cx="272" cy="26" r="2.5"/><circle class="tw t2" cx="44" cy="120" r="2"/></g>
+  <!-- Monedas -->
+  <g class="float f3"><circle cx="70" cy="186" r="11" fill="url(#g2)"/><text x="70" y="190.5" text-anchor="middle" font-family="Arial, sans-serif" font-size="12" font-weight="900" fill="#7a4300">$</text></g>
+  <g class="float f2"><circle cx="300" cy="186" r="9" fill="url(#g2)"/><text x="300" y="190" text-anchor="middle" font-family="Arial, sans-serif" font-size="10" font-weight="900" fill="#7a4300">$</text></g>
+</svg>

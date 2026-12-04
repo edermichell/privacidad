@@ -165,7 +165,7 @@ function createMarket({
 
   function auctionOut(a) {
     if (!a) return null;
-    const l = db.get('SELECT title, image, condition, description FROM listings WHERE id = ?', a.listing_id);
+    const l = db.get('SELECT title, image, condition, description, category FROM listings WHERE id = ?', a.listing_id);
     const leader = a.leader_id ? userById(a.leader_id) : null;
     return {
       id: a.id,
@@ -174,6 +174,7 @@ function createMarket({
       title: l ? l.title : '',
       image: l ? l.image : null,
       condition: l ? l.condition : '',
+      category: l ? l.category : '',
       startBid: a.start_bid,
       currentBid: a.current_bid,
       minNext: minNextBid(a),
@@ -417,8 +418,50 @@ function createMarket({
   }
 
   const DUMMY_HASH = hashPassword('remate-live-dummy-password');
+  // ── Intentos de inicio de sesión (por IP + usuario y por IP), en memoria ──
+  // A los 3 fallos se bloquea 15 min ese usuario desde esa IP (y el tiempo se duplica si insiste).
+  // Desde el primer fallo, o si la IP ya falló 3 veces con cualquier usuario, se pide el captcha.
+  const MAX_TRIES = 3;
+  const tries = new Map(); //   "ip|usuario" -> { n, until, locks, at }
+  const ipFails = new Map(); // ip -> { n, at }
+  const WINDOW = 30 * 60 * 1000;
+  function pruneTries() {
+    if (tries.size < 20000 && ipFails.size < 20000) return;
+    for (const [k, v] of tries) if (now() - v.at > WINDOW && (!v.until || v.until < now())) tries.delete(k);
+    for (const [k, v] of ipFails) if (now() - v.at > WINDOW) ipFails.delete(k);
+  }
+  const triesKey = (ip, username) => `${ip || '?'}|${String(username || '').trim().toLowerCase().slice(0, 40)}`;
+  /** ¿Hay que pedir el captcha para este intento? */
+  function loginNeedsCaptcha(ip, username) {
+    const t = tries.get(triesKey(ip, username));
+    const f = ipFails.get(ip || '?');
+    return !!((t && t.n >= 1 && now() - t.at < WINDOW) || (f && f.n >= MAX_TRIES && now() - f.at < WINDOW));
+  }
+  function loginFailed(ip, username) {
+    pruneTries();
+    const key = triesKey(ip, username);
+    const t = tries.get(key) || { n: 0, until: 0, locks: 0, at: now() };
+    if (now() - t.at > WINDOW) { t.n = 0; }
+    t.n++; t.at = now();
+    const f = ipFails.get(ip || '?') || { n: 0, at: now() };
+    if (now() - f.at > WINDOW) f.n = 0;
+    f.n++; f.at = now();
+    ipFails.set(ip || '?', f);
+    if (t.n >= MAX_TRIES) {
+      t.until = now() + 15 * 60000 * 2 ** Math.min(t.locks, 6);
+      t.locks++; t.n = 0;
+      tries.set(key, t);
+      return 0;
+    }
+    tries.set(key, t);
+    return MAX_TRIES - t.n;
+  }
+
   function login({ username, password }, meta = {}) {
     if (username != null && typeof username === 'object') fail(400, 'Usuario inválido');
+    const t = tries.get(triesKey(meta.ip, username));
+    if (t && t.until > now()) fail(429, `Demasiados intentos fallidos. Intenta de nuevo en ${Math.ceil((t.until - now()) / 60000)} min.`);
+    if (meta.captchaOk === false && loginNeedsCaptcha(meta.ip, username)) fail(428, 'Confirma que no eres un robot para continuar.', 'captcha_required');
     const u = db.get('SELECT * FROM users WHERE username = ?', String(username || '').trim().slice(0, 40));
     // El bloqueo solo frena a IPs desconocidas: así un atacante no puede dejar fuera al dueño
     // de la cuenta, que sigue entrando desde las IPs donde ya inició sesión antes.
@@ -430,7 +473,10 @@ function createMarket({
     const valid = verifyPassword(String(password || '').slice(0, 200), u ? u.password_hash : DUMMY_HASH);
     if (!u || !valid) {
       if (u) registerFailure(u, 'login_failed', meta);
-      fail(401, 'Usuario o contraseña incorrectos');
+      // Mismo trato exista o no la cuenta (no revela qué usuarios existen).
+      const left = loginFailed(meta.ip, username);
+      if (!left) fail(429, 'Usuario o contraseña incorrectos. Llegaste a 3 intentos fallidos: por seguridad espera 15 min para volver a intentar.', 'captcha_required');
+      fail(401, `Usuario o contraseña incorrectos. Te ${left === 1 ? 'queda 1 intento' : `quedan ${left} intentos`}.`, 'captcha_required');
     }
     if (u.suspended_at) fail(403, 'Esta cuenta está suspendida. Contacta a soporte.');
     if (u.deleted_at) fail(401, 'Usuario o contraseña incorrectos');
@@ -452,16 +498,17 @@ function createMarket({
   /** Cuenta un intento fallido (contraseña o 2FA) y bloquea de forma progresiva: 15 min, 30, 60… hasta 24 h. */
   function registerFailure(u, action, meta = {}) {
     const n = (db.get('SELECT failed_logins n FROM users WHERE id = ?', u.id).n || 0) + 1;
-    const lockMin = n >= 5 ? Math.min(24 * 60, 15 * 2 ** (n - 5)) : 0;
+    const lockMin = n >= 3 ? Math.min(24 * 60, 15 * 2 ** (n - 3)) : 0;
     db.run('UPDATE users SET failed_logins = ?, locked_until = ? WHERE id = ?', n, lockMin ? now() + lockMin * 60000 : null, u.id);
     audit(u.id, action, `intento ${n}`, meta.ip);
-    if (n === 5) {
-      notify(u.id, '⚠️ Detectamos varios intentos fallidos de entrar a tu cuenta. La bloqueamos temporalmente para equipos desconocidos; tú puedes seguir entrando desde tus dispositivos de siempre. Si no fuiste tú, activa la verificación en dos pasos.', '#/cuenta?seguridad=1');
+    if (n === 3) {
+      notify(u.id, '⚠️ Detectamos 3 intentos fallidos de entrar a tu cuenta. La bloqueamos temporalmente para equipos desconocidos; tú puedes seguir entrando desde tus dispositivos de siempre. Si no fuiste tú, activa la verificación en dos pasos.', '#/cuenta?seguridad=1');
       notifyAdmins(`🔐 Cuenta @${u.username} bloqueada por intentos fallidos (última IP ${meta.ip || '?'}).`, '#/admin?tab=seguridad');
     }
   }
   function finishLogin(u, meta = {}) {
     db.run('UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = ?', u.id);
+    tries.delete(triesKey(meta.ip, u.username));
     // Aviso si es la primera vez que se inicia sesión desde esta IP (y no es la primera sesión de la cuenta).
     const hasHistory = db.get("SELECT 1 FROM audit_log WHERE user_id = ? AND action = 'login' LIMIT 1", u.id);
     const knownIp = meta.ip && db.get("SELECT 1 FROM audit_log WHERE user_id = ? AND action = 'login' AND ip = ? LIMIT 1", u.id, meta.ip);
@@ -3164,6 +3211,8 @@ function createMarket({
     assertAdmin(adminId);
     const u = mustUser(Number(userId));
     db.run('UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = ?', u.id);
+    const suffix = `|${u.username.toLowerCase()}`;
+    for (const k of tries.keys()) if (k.endsWith(suffix)) tries.delete(k);
     audit(adminId, 'account_unlocked', `@${u.username}`);
     notify(u.id, '🔓 Soporte desbloqueó tu cuenta. Si no reconoces los intentos fallidos, cambia tu contraseña.', '#/cuenta?seguridad=1');
     return { ok: true };

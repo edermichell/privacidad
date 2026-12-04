@@ -25,12 +25,17 @@ test('bloqueo por intentos fallidos: frena al atacante pero no deja fuera al due
   const { market } = mk();
   t.after(() => market.stop());
   market.register({ username: 'victima', password: PW }, { ip: '1.1.1.1' });
-  for (let i = 0; i < 5; i++) assert.throws(() => market.login({ username: 'victima', password: `mala-${i}` }, { ip: '6.6.6.6' }), { status: 401 });
-  // El atacante queda bloqueado aunque adivine la contraseña…
+  // 3 intentos: los dos primeros avisan cuántos quedan y el tercero bloquea
+  assert.throws(() => market.login({ username: 'victima', password: 'mala-1' }, { ip: '6.6.6.6' }), { status: 401, message: /quedan 2 intentos/ });
+  assert.throws(() => market.login({ username: 'victima', password: 'mala-2' }, { ip: '6.6.6.6' }), { status: 401, message: /queda 1 intento/ });
+  assert.throws(() => market.login({ username: 'victima', password: 'mala-3' }, { ip: '6.6.6.6' }), { status: 429 });
+  // El atacante queda bloqueado aunque adivine la contraseña, y también desde otra IP desconocida…
   assert.throws(() => market.login({ username: 'victima', password: PW }, { ip: '6.6.6.6' }), { status: 429 });
-  // …pero la víctima entra desde su IP de siempre, y eso reinicia el contador.
+  assert.throws(() => market.login({ username: 'victima', password: PW }, { ip: '7.7.7.7' }), { status: 429 });
+  // …pero la víctima entra desde su IP de siempre.
   assert.ok(market.login({ username: 'victima', password: PW }, { ip: '1.1.1.1' }).token);
-  assert.ok(market.login({ username: 'victima', password: PW }, { ip: '6.6.6.6' }).token);
+  // Un usuario que no existe recibe exactamente el mismo trato (no se revela qué cuentas existen)
+  assert.throws(() => market.login({ username: 'fantasma', password: 'x' }, { ip: '6.6.6.6' }), { status: 401, message: /quedan 2 intentos/ });
 });
 
 test('2FA: los códigos fallidos cuentan para el bloqueo (no se puede adivinar pidiendo tickets nuevos)', (t) => {
@@ -166,4 +171,38 @@ test('WebSocket: tope de conexiones por IP y corte a quien inunda el canal', asy
   const closed = new Promise((res) => ws.on('close', (code) => res(code)));
   for (let i = 0; i < 100; i++) ws.send(JSON.stringify({ type: 'ping' }));
   assert.equal(await closed, 1008);
+});
+
+test('captcha: tras un fallo se exige, y una IP que prueba muchos usuarios también', (t) => {
+  const { market } = mk();
+  t.after(() => market.stop());
+  market.register({ username: 'luz', password: PW }, { ip: '1.1.1.1' });
+  const noCap = { ip: '5.5.5.5', captchaOk: false };
+  // El primer intento no pide captcha
+  assert.throws(() => market.login({ username: 'luz', password: 'mala' }, noCap), { status: 401 });
+  // Después de fallar, sin captcha no se puede seguir probando…
+  assert.throws(() => market.login({ username: 'luz', password: PW }, noCap), { status: 428, code: 'captcha_required' });
+  // …y con captcha resuelto sí
+  assert.ok(market.login({ username: 'luz', password: PW }, { ip: '5.5.5.5', captchaOk: true }).token);
+  // Relleno de credenciales: una IP que falla con 3 usuarios distintos necesita captcha para cualquiera
+  for (const u of ['a1', 'a2', 'a3']) assert.throws(() => market.login({ username: u, password: 'x' }, { ip: '8.8.8.8', captchaOk: true }), { status: 401 });
+  assert.throws(() => market.login({ username: 'luz', password: PW }, { ip: '8.8.8.8', captchaOk: false }), { status: 428 });
+});
+
+test('captcha de prueba de trabajo: válido una sola vez, firmado y con caducidad', () => {
+  const { createCaptcha, solve } = require('../src/captcha');
+  let clock = 1_000_000;
+  const cap = createCaptcha({ now: () => clock });
+  const c = cap.challenge({ max: 2000 });
+  const number = solve(c);
+  assert.ok(number >= 0);
+  assert.equal(cap.verify({ ...c, number: number === 0 ? 1 : number - 1 }), false); // número equivocado
+  assert.equal(cap.verify({ ...c, number, max: 999999 }), false); // dificultad alterada: la firma no cuadra
+  assert.equal(cap.verify({ ...c, number }), true);
+  assert.equal(cap.verify({ ...c, number }), false); // no se puede reusar
+  const c2 = cap.challenge({ max: 2000 });
+  clock += 11 * 60 * 1000;
+  assert.equal(cap.verify({ ...c2, number: solve(c2) }), false); // caducó
+  assert.equal(createCaptcha().verify({ ...c2, number: solve(c2) }), false); // firmado por otro servidor
+  assert.equal(cap.verify('basura'), false);
 });

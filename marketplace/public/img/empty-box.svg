@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120" role="img" aria-label="Caja vacía">
+  <defs><linearGradient id="a" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b6cff"/><stop offset="1" stop-color="#ff4d8d"/></linearGradient>
+  <linearGradient id="b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a3156"/><stop offset="1" stop-color="#241f36"/></linearGradient></defs>
+  <style>.fl{animation:f 4s ease-in-out infinite;transform-box:fill-box;transform-origin:center}.d2{animation-delay:-2s}@keyframes f{50%{transform:translateY(-5px) rotate(8deg)}}.tw{animation:t 2.2s ease-in-out infinite;transform-box:fill-box;transform-origin:center}@keyframes t{0%,100%{opacity:.3;transform:scale(.6)}50%{opacity:1;transform:scale(1)}}@media (prefers-reduced-motion:reduce){.fl,.tw{animation:none}}</style>
+  <ellipse cx="80" cy="108" rx="46" ry="6" fill="#000" opacity=".3"/>
+  <path d="M38 56 L80 44 L122 56 L122 96 L80 108 L38 96Z" fill="url(#b)"/>
+  <path d="M80 68 L80 108 L122 96 L122 56Z" fill="#2b2541"/>
+  <path d="M38 56 L80 68 L122 56 L80 44Z" fill="#4a3f6e"/>
+  <path d="M38 56 L24 40 L66 28 L80 44Z" fill="#544781"/><path d="M122 56 L136 40 L94 28 L80 44Z" fill="#5d4f8f"/>
+  <path d="M38 56 L80 68 L80 108 L38 96Z" fill="none" stroke="url(#a)" stroke-width="2" opacity=".6"/>
+  <g class="fl"><rect x="64" y="10" width="20" height="28" rx="4" fill="url(#a)" transform="rotate(-12 74 24)"/></g>
+  <g class="fl d2"><circle cx="102" cy="18" r="6" fill="#ffd36b"/></g>
+  <path class="tw" d="M30 22 l2 5 5 2-5 2-2 5-2-5-5-2 5-2z" fill="#ffd36b"/><circle class="tw" cx="132" cy="70" r="2.5" fill="#fff"/>
+</svg>

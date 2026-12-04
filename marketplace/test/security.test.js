@@ -33,7 +33,7 @@ test('contraseñas débiles, bloqueo por intentos fallidos y sesiones con hash',
   assert.throws(() => s.market.register({ username: 'pepe', password: 'password123' }), /fácil de adivinar/);
   assert.throws(() => s.market.register({ username: 'pepe', password: 'pepe2024!!' }), /fácil de adivinar/);
 
-  for (let i = 0; i < 5; i++) assert.throws(() => s.market.login({ username: 'ana', password: 'incorrecta' }), /incorrectos/);
+  for (let i = 0; i < 3; i++) assert.throws(() => s.market.login({ username: 'ana', password: 'incorrecta' }), /incorrectos/);
   assert.throws(() => s.market.login({ username: 'ana', password: 'clave-segura-1' }), /Demasiados intentos/);
   s.tick(16 * 60 * 1000);
   const { token } = s.market.login({ username: 'ana', password: 'clave-segura-1' });
@@ -184,4 +184,27 @@ test('contraseñas filtradas: se rechazan al registrarse y al cambiarla; sin ser
   const cookie = ok.headers.get('set-cookie').split(';')[0];
   const ch = await post('/api/me/password', { current: 'Clave-Fuerte-2026!', next: 'Contrasena-Filtrada-1' }, cookie);
   assert.equal(ch.status, 400);
+});
+
+test('captcha en la API: registro exige resolverlo, trampa para bots y login tras un fallo', async (t) => {
+  const { solve } = require('../src/captcha');
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'remate-cap-'));
+  const { server } = createApp({ dataDir, rateLimits: false, backups: false, captcha: true });
+  await new Promise((r) => server.listen(0, r));
+  t.after(() => { server.close(); fs.rmSync(dataDir, { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const post = (url, body) => fetch(base + url, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify(body) });
+  const solved = async () => { const c = await (await fetch(base + '/api/captcha')).json(); return { ...c, number: solve(c) }; };
+  const user = { username: 'robotin', password: 'Clave-Fuerte-2026!' };
+  const r1 = await post('/api/auth/register', user);
+  assert.equal(r1.status, 428);
+  assert.equal((await r1.json()).code, 'captcha_required');
+  assert.equal((await post('/api/auth/register', { ...user, website: 'http://spam', captcha: await solved() })).status, 400);
+  const cap = await solved();
+  assert.equal((await post('/api/auth/register', { ...user, captcha: cap })).status, 200);
+  assert.equal((await post('/api/auth/register', { ...user, username: 'robotin2', captcha: cap })).status, 428); // reusar la solución no sirve
+  // Login: primer intento sin captcha; tras fallar, lo exige
+  assert.equal((await post('/api/auth/login', { username: 'robotin', password: 'mala' })).status, 401);
+  assert.equal((await post('/api/auth/login', user)).status, 428);
+  assert.equal((await post('/api/auth/login', { ...user, captcha: await solved() })).status, 200);
 });

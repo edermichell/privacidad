@@ -215,7 +215,12 @@
     const [a, b, e] = catStyle(category);
     return `<div class="poster" style="background:linear-gradient(160deg,${a},${b})"><div style="font-size:38px;margin-bottom:8px">${e}</div>${esc(title)}</div>`;
   };
-  const thumb = (img) => (img ? `<img src="${esc(img)}" alt="" loading="lazy">` : I.photo);
+  const thumb = (img, cat) => {
+    if (img) return `<img src="${esc(img)}" alt="" loading="lazy">`;
+    if (!cat) return I.photo;
+    const [a, b, e] = catStyle(cat);
+    return `<span class="ph-art" style="--a:${a};--b:${b}"><span>${e}</span></span>`;
+  };
 
   /** Selector de imagen: redimensiona en el navegador y sube al servidor. */
   function pickImage(max = 1280) {
@@ -424,7 +429,7 @@
   }
 
   const productCard = (l) => `<a class="pcard" href="#/p/${l.id}">
-      <div class="img">${thumb(l.image)}${l.images && l.images.length > 1 ? `<span class="pc-count">${I.photo}${l.images.length}</span>` : ''}</div>
+      <div class="img">${thumb(l.image, l.category)}${l.images && l.images.length > 1 ? `<span class="pc-count">${I.photo}${l.images.length}</span>` : ''}</div>
       <div class="b"><div class="t">${esc(l.title)}</div><div class="p">${money(l.price)}</div>
       <div class="small muted">${esc(l.condition)}${l.quantity > 1 ? ` · ${l.quantity} disp.` : ''}</div></div></a>`;
 
@@ -438,7 +443,7 @@
     return `${String(m).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
   };
   const timedCard = (a) => `<a class="pcard tcard" href="#/p/${a.listingId}">
-      <div class="img">${thumb(a.image)}<span class="t-left ${a.endsAt - a.serverNow < 3600000 ? 'soon' : ''}" data-ends="${a.endsAt}" data-off="${a.serverNow - Date.now()}">⏳ ${fmtLeft(a.endsAt - a.serverNow)}</span></div>
+      <div class="img">${thumb(a.image, a.category)}<span class="t-left ${a.endsAt - a.serverNow < 3600000 ? 'soon' : ''}" data-ends="${a.endsAt}" data-off="${a.serverNow - Date.now()}">⏳ ${fmtLeft(a.endsAt - a.serverNow)}</span></div>
       <div class="b"><div class="t">${esc(a.title)}</div><div class="p">${money(a.currentBid ?? a.startBid)}</div>
       <div class="small muted">${a.bidCount ? `🔨 ${a.bidCount} puja${a.bidCount === 1 ? '' : 's'}` : a.buyNow ? `⚡ Cómpralo ya ${money(a.buyNow)}` : 'Sin pujas todavía'}</div></div></a>`;
   /** Actualiza cada segundo todos los [data-ends] de la página; devuelve la función de limpieza. */
@@ -458,7 +463,8 @@
   const skeletonGrid = (n) => `<div class="grid" aria-busy="true" aria-label="Cargando">${Array.from({ length: n }, () => `<div class="show-card skel-card">
       <div class="seller-line"><span class="av skel"></span><span class="skel skel-line" style="width:60%"></span></div>
       <div class="cover skel"></div><div class="skel skel-line" style="width:90%;margin-top:10px"></div><div class="skel skel-line" style="width:55%"></div></div>`).join('')}</div>`;
-  const empty = (text, icon = I.box) => `<div class="empty">${icon}<div>${esc(text)}</div></div>`;
+  const EMPTY_ART = new Map([[I.search, 'empty-search'], [I.live, 'empty-live'], [I.cal, 'empty-live']]);
+  const empty = (text, icon = I.box) => `<div class="empty"><img class="empty-art" src="/img/${EMPTY_ART.get(icon) || 'empty-box'}.svg" alt="" width="160" height="120"><div>${esc(text)}</div></div>`;
   const pageHead = (title, right = '') => `<div class="pagehead"><button class="icon-btn" data-back aria-label="Atrás">${I.back}</button><h1>${esc(title)}</h1>${right}</div>`;
   function bindBack(root = view) {
     $$('[data-back]', root).forEach((b) => { b.onclick = () => (history.length > 1 ? history.back() : go('#/')); });
@@ -1409,7 +1415,7 @@
     const l = d.listing;
     const mine = state.me && state.me.id === d.seller.id;
     view.innerHTML = `${pageHead('Artículo')}
-      <div class="section">${gallery(l.images)}
+      <div class="section">${gallery(l.images, l.category)}
       <div class="row" style="margin-top:16px;align-items:flex-start"><h2 class="grow" style="margin:0 0 4px;display:block">${esc(l.title)}</h2>
         <button class="fav-btn" id="lshare" aria-label="Compartir">${I.share}</button>
         ${mine ? '' : `<button class="fav-btn ${d.favorited ? 'on' : ''}" id="fav" aria-pressed="${d.favorited}" aria-label="Guardar en favoritos">${I.heart}<span>${d.favorites || ''}</span></button>`}</div>
@@ -1617,8 +1623,8 @@
   }
 
   /** Carrusel de fotos con puntos y vista ampliada. */
-  function gallery(images) {
-    if (!images || !images.length) return `<div class="gallery empty">${I.photo}</div>`;
+  function gallery(images, cat) {
+    if (!images || !images.length) return `<div class="gallery empty">${cat ? thumb(null, cat) : I.photo}</div>`;
     return `<div class="gallery"><div class="g-track">${images.map((src, i) => `<button class="g-slide" data-i="${i}" aria-label="Ver foto ${i + 1}"><img src="${esc(src)}" alt="" ${i ? 'loading="lazy"' : ''}></button>`).join('')}</div>
       ${images.length > 1 ? `<div class="g-dots">${images.map((_, i) => `<i class="${i ? '' : 'on'}"></i>`).join('')}</div><span class="g-count">1/${images.length}</span>` : ''}</div>`;
   }
@@ -3017,22 +3023,30 @@
     if (state.me) { go(query.get('next') || '#/'); return; }
     const ref = (query.get('ref') || '').replace(/[^a-zA-Z0-9_.]/g, '').slice(0, 24);
     let mode = ref ? 'register' : 'login';
-    view.innerHTML = `<div class="hero-auth"><img src="/icon.svg" alt=""><h1>Remate Live</h1><p class="muted">Subastas en vivo, sorteos y la comisión más baja para vendedores.</p>
+    view.innerHTML = `<div class="hero-auth"><div class="auth-orbs" aria-hidden="true"><i></i><i></i><i></i></div><img class="auth-art" src="/img/auth-hero.svg" alt="" width="360" height="220"><h1><span class="grad-t">Remate Live</span></h1><p class="muted">Subastas en vivo, sorteos y la comisión más baja para vendedores.</p>
       ${ref ? `<div class="invite">${I.users}<span>Te invitó <b>@${esc(ref)}</b>. Crea tu cuenta y sigue su tienda.</span></div>` : ''}</div>
-      <div class="section"><div class="seg" id="am"><button data-m="login">Entrar</button><button data-m="register">Crear cuenta</button></div>
+      <div class="section"><div class="auth-card"><div class="seg" id="am"><button data-m="login">Entrar</button><button data-m="register">Crear cuenta</button></div>
       <form class="stack" id="af" style="margin-top:16px">
+        <input class="hp" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
         <label class="f">Usuario<input class="in" name="username" autocomplete="username" autocapitalize="none" maxlength="24" required></label>
         <label class="f" id="dn">Nombre visible<input class="in" name="displayName" maxlength="40"></label>
         <label class="f">Contraseña<input class="in" type="password" name="password" autocomplete="current-password" minlength="8" required></label>
+        <div id="capw"></div>
         <div class="err" id="ae"></div>
         <button class="btn primary block" id="ab"></button>
-        <p class="small muted center" id="legal" hidden>Al crear tu cuenta aceptas los <a href="#/legal/terminos">Términos</a> y el <a href="#/legal/privacidad">Aviso de privacidad</a>. Debes ser mayor de 18 años.</p></form></div>`;
+        <p class="small muted center" id="legal" hidden>Al crear tu cuenta aceptas los <a href="#/legal/terminos">Términos</a> y el <a href="#/legal/privacidad">Aviso de privacidad</a>. Debes ser mayor de 18 años.</p></form></div>
+        <div class="auth-trust"><span>🔒 Pago seguro con Stripe</span><span>🛡️ Compra protegida</span><span>🤖 Anti-bots</span></div></div>`;
+    const cap = captchaBox();
+    let needCap = false; // en "Entrar" el captcha aparece después de un intento fallido
     const paint = () => {
       $$('#am button').forEach((b) => b.classList.toggle('on', b.dataset.m === mode));
       $('#dn').hidden = mode !== 'register';
       $('#ab').textContent = mode === 'login' ? 'Entrar' : 'Crear cuenta';
       $('#legal').hidden = mode !== 'register';
       $('#af').password.autocomplete = mode === 'login' ? 'current-password' : 'new-password';
+      const show = mode === 'register' || needCap;
+      if (show && !cap.el.isConnected) $('#capw').append(cap.el);
+      if (!show && cap.el.isConnected) cap.el.remove();
     };
     $$('#am button').forEach((b) => { b.onclick = () => { mode = b.dataset.m; paint(); }; });
     paint();
@@ -3040,8 +3054,11 @@
       e.preventDefault();
       const f = e.target;
       $('#ae').textContent = '';
+      const btn = $('#ab');
+      btn.disabled = true;
       try {
-        const r = await api('POST', `/api/auth/${mode}`, { username: f.username.value, password: f.password.value, displayName: f.displayName.value, ref: mode === 'register' && ref ? ref : undefined });
+        const captcha = cap.el.isConnected ? await cap.get() : undefined;
+        const r = await api('POST', `/api/auth/${mode}`, { username: f.username.value, password: f.password.value, displayName: f.displayName.value, website: f.website.value || undefined, captcha, ref: mode === 'register' && ref ? ref : undefined });
         if (r && r.twoFactor) {
           // Segundo paso: el servidor aún no abrió sesión; pide el código.
           let hint = '';
@@ -3058,7 +3075,14 @@
         rtReconnect();
         toast(`¡Hola, ${state.me.displayName}!`, 'ok');
         go(query.get('next') || '#/');
-      } catch (err) { $('#ae').textContent = err.message; }
+      } catch (err) {
+        $('#ae').textContent = err.message;
+        const box = $('.auth-card');
+        if (box) { box.classList.remove('shake'); void box.offsetWidth; box.classList.add('shake'); }
+        // Cada solución del captcha sirve una sola vez; tras un fallo se pide de nuevo.
+        cap.reset();
+        if (err.code === 'captcha_required' && !needCap) { needCap = true; paint(); }
+      } finally { btn.disabled = false; }
     };
   }
 
@@ -3692,6 +3716,99 @@
     navigator.serviceWorker.register('/sw.js').catch(() => { /* opcional */ });
   }
 
+  // ───────────────────────── Captcha anti-bots ─────────────────────────
+  const toHex = (buf) => Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
+  // SHA-256 en JS puro, solo si el navegador no ofrece Web Crypto (páginas sin HTTPS).
+  function sha256Hex(msg) {
+    const K = [0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2];
+    const bytes = new TextEncoder().encode(msg);
+    const l = bytes.length;
+    const words = new Array(((l + 9 + 63) >> 6) << 4).fill(0);
+    for (let i = 0; i < l; i++) words[i >> 2] |= bytes[i] << (24 - (i % 4) * 8);
+    words[l >> 2] |= 0x80 << (24 - (l % 4) * 8);
+    words[words.length - 1] = l * 8;
+    const H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+    const r = (x, n) => (x >>> n) | (x << (32 - n));
+    const W = new Array(64);
+    for (let j = 0; j < words.length; j += 16) {
+      for (let i = 0; i < 64; i++) {
+        W[i] = i < 16 ? words[j + i] : (((r(W[i - 2], 17) ^ r(W[i - 2], 19) ^ (W[i - 2] >>> 10)) + W[i - 7] + (r(W[i - 15], 7) ^ r(W[i - 15], 18) ^ (W[i - 15] >>> 3)) + W[i - 16]) | 0);
+      }
+      let [a, b, c, d, e, f, g, h] = H;
+      for (let i = 0; i < 64; i++) {
+        const t1 = (h + (r(e, 6) ^ r(e, 11) ^ r(e, 25)) + ((e & f) ^ (~e & g)) + K[i] + W[i]) | 0;
+        const t2 = ((r(a, 2) ^ r(a, 13) ^ r(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+        h = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+      }
+      [a, b, c, d, e, f, g, h].forEach((v, i) => { H[i] = (H[i] + v) | 0; });
+    }
+    return H.map((v) => (v >>> 0).toString(16).padStart(8, '0')).join('');
+  }
+  async function solveCaptcha(c, onProgress) {
+    const enc = new TextEncoder();
+    const subtle = window.crypto && window.crypto.subtle;
+    const B = 400;
+    for (let start = 0; start <= c.max; start += B) {
+      const end = Math.min(start + B, c.max + 1);
+      if (subtle) {
+        const nums = [];
+        for (let n = start; n < end; n++) nums.push(n);
+        const hs = await Promise.all(nums.map((n) => subtle.digest('SHA-256', enc.encode(c.salt + n))));
+        for (let i = 0; i < hs.length; i++) if (toHex(hs[i]) === c.challenge) return nums[i];
+      } else {
+        for (let n = start; n < end; n++) if (sha256Hex(c.salt + n) === c.challenge) return n;
+        await new Promise((r) => setTimeout(r));
+      }
+      if (onProgress) onProgress(end / c.max);
+    }
+    return -1;
+  }
+  /** Casilla "No soy un robot". get() resuelve (si hace falta) y devuelve la solución para enviar. */
+  function captchaBox() {
+    const el = document.createElement('div');
+    el.className = 'captcha';
+    el.innerHTML = `<button type="button" class="cap-box" aria-label="No soy un robot"><svg class="cap-ring" viewBox="0 0 36 36"><circle cx="18" cy="18" r="15"/></svg>
+      <svg class="cap-tick" viewBox="0 0 24 24"><path d="M5 12.5l4.2 4.2L19 7"/></svg></button>
+      <div class="grow"><div class="cap-t">No soy un robot</div><div class="cap-s">Verificación privada · sin rastreo</div></div><span class="cap-logo" aria-hidden="true">🛡️</span>`;
+    let sol = null;
+    let busy = null;
+    const st = (t) => { $('.cap-s', el).textContent = t; };
+    async function run() {
+      el.classList.remove('done', 'err');
+      el.classList.add('working');
+      st('Verificando…');
+      const t0 = Date.now();
+      try {
+        const c = await api('GET', '/api/captcha');
+        if (c.off) { sol = 'off'; } else {
+          const ring = $('.cap-ring circle', el);
+          const number = await solveCaptcha(c, (p) => { ring.style.strokeDashoffset = String(94 - 94 * Math.min(1, p * 1.6)); });
+          if (number < 0) throw new Error('No se pudo verificar');
+          sol = { algorithm: c.algorithm, challenge: c.challenge, salt: c.salt, max: c.max, signature: c.signature, number };
+        }
+        await new Promise((r) => setTimeout(r, Math.max(0, 700 - (Date.now() - t0)))); // que se alcance a ver
+        el.classList.remove('working');
+        el.classList.add('done');
+        st('¡Listo! Verificado');
+        if (navigator.vibrate) navigator.vibrate(15);
+      } catch (e) {
+        el.classList.remove('working');
+        el.classList.add('err');
+        st('No se pudo verificar. Toca para reintentar.');
+        throw e;
+      }
+    }
+    $('.cap-box', el).onclick = () => { if (!sol && !busy) busy = run().catch(() => {}).finally(() => { busy = null; }); };
+    return {
+      el,
+      async get() {
+        if (!sol) { busy = busy || run().finally(() => { busy = null; }); await busy; }
+        return sol === 'off' ? undefined : sol;
+      },
+      reset() { sol = null; el.classList.remove('done', 'working', 'err'); st('Verificación privada · sin rastreo'); const c = $('.cap-ring circle', el); if (c) c.style.strokeDashoffset = ''; },
+    };
+  }
+
   /** Guía de bienvenida (solo la primera vez, sin cuenta): 3 pasos para entender la app. */
   function welcomeTour() {
     try { if (localStorage.getItem('rl-welcome')) return; } catch { return; }
@@ -3715,7 +3832,37 @@
     paint();
   }
 
+  function installEffects() {
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduce) return;
+    document.addEventListener('pointerdown', (e) => {
+      const b = e.target.closest('.btn, .chip, .cat');
+      if (!b || b.disabled) return;
+      const r = b.getBoundingClientRect();
+      const d = Math.max(r.width, r.height) * 2;
+      const w = document.createElement('span');
+      w.className = 'ripple';
+      w.style.cssText = `width:${d}px;height:${d}px;left:${e.clientX - r.left - d / 2}px;top:${e.clientY - r.top - d / 2}px`;
+      b.append(w);
+      setTimeout(() => w.remove(), 600);
+    }, { passive: true });
+    if (!('IntersectionObserver' in window)) return;
+    const io = new IntersectionObserver((entries) => {
+      entries.forEach((en) => { if (en.isIntersecting) { en.target.classList.add('in'); io.unobserve(en.target); } });
+    }, { rootMargin: '0px 0px -30px 0px' });
+    const watch = (root) => {
+      let k = 0;
+      root.querySelectorAll('.pcard:not(.rv), .show-card:not(.rv)').forEach((el) => {
+        el.classList.add('rv');
+        el.style.setProperty('--d', `${Math.min(6, k++ % 8) * 45}ms`);
+        io.observe(el);
+      });
+    };
+    new MutationObserver(() => watch(view)).observe(view, { childList: true, subtree: true });
+  }
+
   async function boot() {
+    installEffects();
     registerServiceWorker();
     try { state.config = await api('GET', '/api/config'); } catch { /* usa valores por defecto */ }
     await refreshMe();

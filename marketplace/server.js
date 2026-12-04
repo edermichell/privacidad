@@ -7,6 +7,7 @@ const zlib = require('node:zlib');
 const { open } = require('./src/db');
 const { createMarket, AppError } = require('./src/market');
 const { createBreachCheck } = require('./src/breach');
+const { createCaptcha } = require('./src/captcha');
 const { createHub } = require('./src/realtime');
 const { parseCookies } = require('./src/auth');
 const { createStripeProvider, createSimulatedProvider, createDisabledProvider } = require('./src/payments');
@@ -77,6 +78,7 @@ function createApp({
   stripePublishableKey = null,
   requireSellerPayouts = false,
   rateLimits = true,
+  captcha = false, //  captcha anti-bots (prueba de trabajo) en registro y tras fallos de inicio de sesión
   breachCheck = false, // revisar contraseñas filtradas (Have I Been Pwned); en producción se activa desde configFromEnv
   backups = true,
   newSellerHoldMs = null,
@@ -92,6 +94,9 @@ function createApp({
   const SESSION_COOKIE = secureCookies ? '__Host-rl_session' : 'rl_session';
   const allowedOrigins = new Set(publicUrl ? [new URL(publicUrl).origin, ...extraOrigins] : []);
   const ipOf = (req) => clientIp(req, trustProxy);
+  const cap = captcha ? createCaptcha() : null;
+  /** true si el captcha no está activo o la solución enviada es válida. */
+  const captchaOk = (body) => !cap || cap.verify(body && body.captcha);
   const breachCount = typeof breachCheck === 'function' ? breachCheck : createBreachCheck({ enabled: !!breachCheck });
   async function assertNotBreached(password) {
     const n = await breachCount(password);
@@ -160,14 +165,21 @@ function createApp({
 
   route('GET', '/api/health', () => ({ ok: true, version: VERSION }), pub);
   route('GET', '/api/config', () => ({ ...market.config(), stripePublishableKey }), pub);
+  route('GET', '/api/captcha', ({ req }) => {
+    limit('api', `cap:${ipOf(req)}`);
+    return cap ? cap.challenge({ max: 50000 }) : { off: true };
+  }, pub);
   route('POST', '/api/auth/register', async ({ body, res, req }) => {
     limit('auth', ipOf(req));
+    // Trampa para bots: campo invisible que una persona nunca llena.
+    if (body && body.website) throw new AppError(400, 'No pudimos crear la cuenta. Intenta de nuevo.');
+    if (!captchaOk(body)) throw new AppError(428, 'Confirma que no eres un robot para crear tu cuenta.', 'captcha_required');
     await assertNotBreached(body && body.password);
     return withSession(res, market.register(body, meta(req)));
   }, pub);
   route('POST', '/api/auth/login', ({ body, res, req }) => {
     limit('auth', ipOf(req));
-    const r = market.login(body, meta(req));
+    const r = market.login(body, { ...meta(req), captchaOk: !cap || (body && body.captcha ? cap.verify(body.captcha) : false) });
     return r.twoFactor ? { twoFactor: true, ticket: r.ticket } : withSession(res, r);
   }, pub);
   route('POST', '/api/auth/2fa', ({ body, res, req }) => { limit('auth', ipOf(req)); return withSession(res, market.loginTwoFactor(body, meta(req))); }, pub);
@@ -648,6 +660,7 @@ function configFromEnv(env = process.env) {
     trustProxy: env.TRUST_PROXY === '1',
     // Rechaza contraseñas filtradas (activo por defecto; BREACH_CHECK=0 lo apaga si la PC no tiene internet)
     breachCheck: env.BREACH_CHECK !== '0',
+    captcha: env.CAPTCHA !== '0',
     stripePublishableKey: payments.name === 'stripe' ? env.STRIPE_PUBLISHABLE_KEY : null,
     requireSellerPayouts: env.REQUIRE_SELLER_PAYOUTS ? env.REQUIRE_SELLER_PAYOUTS === '1' : payments.name === 'stripe',
     // Tarjeta guardada obligatoria para pujar (por defecto: sí con Stripe real).
