@@ -69,6 +69,7 @@ function createApp({
   dbFile,
   commissionRate = 0.05,
   publicUrl = '',
+  extraOrigins = [], // otros dominios que también sirven la app (ej. el link anterior mientras se cambia de dominio)
   secureCookies = false,
   trustProxy = false,
   payments,
@@ -87,7 +88,7 @@ function createApp({
   const provider = payments || createSimulatedProvider({ publicUrl });
   // Con HTTPS se usa el prefijo __Host-: el navegador exige Secure, Path=/ y sin Domain.
   const SESSION_COOKIE = secureCookies ? '__Host-rl_session' : 'rl_session';
-  const allowedOrigins = new Set(publicUrl ? [new URL(publicUrl).origin] : []);
+  const allowedOrigins = new Set(publicUrl ? [new URL(publicUrl).origin, ...extraOrigins] : []);
   const ipOf = (req) => clientIp(req, trustProxy);
 
   let market;
@@ -581,6 +582,13 @@ function configFromEnv(env = process.env) {
   if (!(rate >= 0 && rate < 1)) throw new Error('COMMISSION_RATE debe estar entre 0 y 1 (ej. 0.05)');
   if (publicUrl) new URL(publicUrl); // valida formato
   if (prod && !publicUrl.startsWith('https://')) throw new Error('En producción define PUBLIC_URL con https:// (ej. https://remate.mx)');
+  // Dominios adicionales (separados por coma) desde los que también se puede usar la app.
+  const extraOrigins = String(env.EXTRA_ORIGINS || '').split(',').map((x) => x.trim()).filter(Boolean).map((x) => {
+    let u;
+    try { u = new URL(x); } catch { throw new Error(`EXTRA_ORIGINS: "${x}" no es una URL válida`); }
+    if (u.protocol !== 'https:' && !(u.protocol === 'http:' && !prod)) throw new Error(`EXTRA_ORIGINS: "${x}" debe usar https://`);
+    return u.origin;
+  });
 
   let payments;
   const key = env.STRIPE_SECRET_KEY || '';
@@ -618,6 +626,7 @@ function configFromEnv(env = process.env) {
     dataDir: env.DATA_DIR || path.join(__dirname, 'data'),
     commissionRate: rate,
     publicUrl,
+    extraOrigins,
     secureCookies: env.SECURE_COOKIES ? env.SECURE_COOKIES === '1' : publicUrl.startsWith('https://'),
     trustProxy: env.TRUST_PROXY === '1',
     stripePublishableKey: payments.name === 'stripe' ? env.STRIPE_PUBLISHABLE_KEY : null,

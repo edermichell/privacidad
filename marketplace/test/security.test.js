@@ -147,3 +147,19 @@ test('HTTP: origen ajeno, WebSocket entre sitios, cabeceras y límites de tasa',
   assert.equal(await wsResult('https://malicioso.example'), 'rejected');
   assert.equal(await wsResult('https://remate.test'), 'open');
 });
+
+test('dominio propio: EXTRA_ORIGINS mantiene funcionando el link anterior y nada más', async (t) => {
+  assert.throws(() => configFromEnv({ NODE_ENV: 'production', PUBLIC_URL: 'https://x.mx', EXTRA_ORIGINS: 'http://viejo.mx' }), /https/);
+  assert.throws(() => configFromEnv({ PUBLIC_URL: 'https://x.mx', EXTRA_ORIGINS: 'no es url' }), /EXTRA_ORIGINS/);
+  const cfg = configFromEnv({ PUBLIC_URL: 'https://remate.nuevo.org', EXTRA_ORIGINS: 'https://server.tail.ts.net:8443/, https://otro.mx' });
+  assert.deepEqual(cfg.extraOrigins, ['https://server.tail.ts.net:8443', 'https://otro.mx']);
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'remate-dom-'));
+  const { server } = createApp({ dataDir, publicUrl: cfg.publicUrl, extraOrigins: cfg.extraOrigins, rateLimits: false, backups: false });
+  await new Promise((r) => server.listen(0, r));
+  t.after(() => { server.close(); fs.rmSync(dataDir, { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const post = (origin) => fetch(base + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin }, body: JSON.stringify({ username: 'x', password: 'y' }) });
+  assert.notEqual((await post('https://remate.nuevo.org')).status, 403);
+  assert.notEqual((await post('https://server.tail.ts.net:8443')).status, 403);
+  assert.equal((await post('https://malicioso.example')).status, 403);
+});

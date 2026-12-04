@@ -175,6 +175,17 @@ scripts/seed.js      Datos e ilustraciones de demostración
 - Activar pagos: `powershell -ExecutionPolicy Bypass -File scripts\set-stripe-keys.ps1`
 - **Actualizar** a la última versión: `powershell -ExecutionPolicy Bypass -File scripts\update-windows.ps1` (respalda la base, actualiza, reinicia y, si la versión nueva no arranca, regresa sola a la anterior).
 
+### Dominio propio (Cloudflare Tunnel)
+
+Tailscale Funnel solo sirve direcciones `*.ts.net`. Para usar tu dominio (ej. `remate.tudominio.org`):
+
+1. Agrega el dominio en Cloudflare (plan gratis) y cambia los *nameservers* donde lo compraste. Espera a que diga **Activo**.
+2. En Cloudflare **Zero Trust → Redes → Túneles → Crear túnel → Cloudflared**, ponle nombre y elige Windows. Copia el comando `cloudflared.exe service install eyJ…` (**no lo pegues en ningún chat**: es una llave).
+3. En el túnel, agrega la ruta pública: subdominio y dominio → servicio `HTTP` `localhost:3100`.
+4. En PowerShell como administrador: `powershell -ExecutionPolicy Bypass -File scripts\set-domain.ps1 -Domain remate.tudominio.org` y pega el comando cuando lo pida (no se muestra).
+
+El script instala `cloudflared` como servicio, cambia `PUBLIC_URL` y deja funcionando el link anterior con `EXTRA_ORIGINS`.
+
 ### Actualización automática (para trabajar desde el celular)
 
 ```powershell
