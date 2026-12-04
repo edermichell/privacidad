@@ -6,6 +6,7 @@ const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const { open } = require('./src/db');
 const { createMarket, AppError } = require('./src/market');
+const { createBreachCheck } = require('./src/breach');
 const { createHub } = require('./src/realtime');
 const { parseCookies } = require('./src/auth');
 const { createStripeProvider, createSimulatedProvider, createDisabledProvider } = require('./src/payments');
@@ -76,6 +77,7 @@ function createApp({
   stripePublishableKey = null,
   requireSellerPayouts = false,
   rateLimits = true,
+  breachCheck = false, // revisar contraseñas filtradas (Have I Been Pwned); en producción se activa desde configFromEnv
   backups = true,
   newSellerHoldMs = null,
   requireCardToBid = null,
@@ -90,6 +92,13 @@ function createApp({
   const SESSION_COOKIE = secureCookies ? '__Host-rl_session' : 'rl_session';
   const allowedOrigins = new Set(publicUrl ? [new URL(publicUrl).origin, ...extraOrigins] : []);
   const ipOf = (req) => clientIp(req, trustProxy);
+  const breachCount = typeof breachCheck === 'function' ? breachCheck : createBreachCheck({ enabled: !!breachCheck });
+  async function assertNotBreached(password) {
+    const n = await breachCount(password);
+    if (n > 0) {
+      throw new AppError(400, `Esa contraseña apareció ${n.toLocaleString('es-MX')} ${n === 1 ? 'vez' : 'veces'} en filtraciones de otros sitios y es de las primeras que prueban los atacantes. Elige otra.`, 'breached_password');
+    }
+  }
 
   let market;
   const hub = createHub({
@@ -151,7 +160,11 @@ function createApp({
 
   route('GET', '/api/health', () => ({ ok: true, version: VERSION }), pub);
   route('GET', '/api/config', () => ({ ...market.config(), stripePublishableKey }), pub);
-  route('POST', '/api/auth/register', ({ body, res, req }) => { limit('auth', ipOf(req)); return withSession(res, market.register(body, meta(req))); }, pub);
+  route('POST', '/api/auth/register', async ({ body, res, req }) => {
+    limit('auth', ipOf(req));
+    await assertNotBreached(body && body.password);
+    return withSession(res, market.register(body, meta(req)));
+  }, pub);
   route('POST', '/api/auth/login', ({ body, res, req }) => {
     limit('auth', ipOf(req));
     const r = market.login(body, meta(req));
@@ -165,7 +178,10 @@ function createApp({
   }, pub);
   route('GET', '/api/me', ({ user }) => (user ? market.me(user.id) : null), pub);
   route('PATCH', '/api/me', ({ user, body }) => market.updateMe(user.id, body));
-  route('POST', '/api/me/password', ({ user, body, token, req }) => market.changePassword(user.id, body, token, meta(req)), { rate: 'sensitive' });
+  route('POST', '/api/me/password', async ({ user, body, token, req }) => {
+    await assertNotBreached(body && body.next);
+    return market.changePassword(user.id, body, token, meta(req));
+  }, { rate: 'sensitive' });
   route('POST', '/api/me/logout-others', ({ user, token }) => market.logoutOthers(user.id, token));
   route('GET', '/api/me/sessions', ({ user, token }) => market.listSessions(user.id, token));
   route('POST', '/api/me/2fa/setup', ({ user }) => market.twoFactorSetup(user.id), { rate: 'sensitive' });
@@ -232,6 +248,7 @@ function createApp({
   route('POST', '/api/listings', ({ user, body }) => market.createListing(user.id, body));
   route('GET', '/api/listings/:id', ({ params, user, req }) => market.getListing(params.id, user && user.id, { viewKey: ipOf(req) }), pub);
   route('POST', '/api/listings/:id/timed-auction', ({ user, params, body }) => market.startTimedAuction(user.id, params.id, body));
+  route('POST', '/api/auctions/:id/buy-now', ({ user, params, req }) => market.buyNowAuction(user.id, params.id, { ip: ipOf(req) }), { rate: 'bid' });
   route('GET', '/api/auctions/ending', ({ query }) => market.endingSoon({ category: query.get('category') || undefined, limit: query.get('limit') }), pub);
   route('POST', '/api/listings/:id/duplicate', ({ user, params }) => market.duplicateListing(user.id, params.id));
   route('POST', '/api/listings/import', ({ user, body }) => market.importListings(user.id, body), { rate: 'upload' });
@@ -629,6 +646,8 @@ function configFromEnv(env = process.env) {
     extraOrigins,
     secureCookies: env.SECURE_COOKIES ? env.SECURE_COOKIES === '1' : publicUrl.startsWith('https://'),
     trustProxy: env.TRUST_PROXY === '1',
+    // Rechaza contraseñas filtradas (activo por defecto; BREACH_CHECK=0 lo apaga si la PC no tiene internet)
+    breachCheck: env.BREACH_CHECK !== '0',
     stripePublishableKey: payments.name === 'stripe' ? env.STRIPE_PUBLISHABLE_KEY : null,
     requireSellerPayouts: env.REQUIRE_SELLER_PAYOUTS ? env.REQUIRE_SELLER_PAYOUTS === '1' : payments.name === 'stripe',
     // Tarjeta guardada obligatoria para pujar (por defecto: sí con Stripe real).

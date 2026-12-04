@@ -163,3 +163,25 @@ test('dominio propio: EXTRA_ORIGINS mantiene funcionando el link anterior y nada
   assert.notEqual((await post('https://server.tail.ts.net:8443')).status, 403);
   assert.equal((await post('https://malicioso.example')).status, 403);
 });
+
+test('contraseñas filtradas: se rechazan al registrarse y al cambiarla; sin servicio no se bloquea', async (t) => {
+  const { createBreachCheck } = require('../src/breach');
+  assert.equal(await createBreachCheck({ fetchImpl: async () => { throw new Error('sin red'); } })('Clave-Fuerte-2026!'), 0);
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'remate-pwn-'));
+  const leaked = new Set(['Contrasena-Filtrada-1']);
+  const { server } = createApp({ dataDir, rateLimits: false, backups: false, breachCheck: async (p) => (leaked.has(p) ? 3861493 : 0) });
+  await new Promise((r) => server.listen(0, r));
+  t.after(() => { server.close(); fs.rmSync(dataDir, { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const post = (url, body, cookie) => fetch(base + url, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base, ...(cookie ? { Cookie: cookie } : {}) }, body: JSON.stringify(body) });
+  const bad = await post('/api/auth/register', { username: 'pepe', password: 'Contrasena-Filtrada-1' });
+  assert.equal(bad.status, 400);
+  const j = await bad.json();
+  assert.equal(j.code, 'breached_password');
+  assert.match(j.error, /filtraciones/);
+  const ok = await post('/api/auth/register', { username: 'pepe', password: 'Clave-Fuerte-2026!' });
+  assert.equal(ok.status, 200);
+  const cookie = ok.headers.get('set-cookie').split(';')[0];
+  const ch = await post('/api/me/password', { current: 'Clave-Fuerte-2026!', next: 'Contrasena-Filtrada-1' }, cookie);
+  assert.equal(ch.status, 400);
+});

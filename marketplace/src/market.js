@@ -183,6 +183,8 @@ function createMarket({
       duration: a.duration,
       endsAt: a.ends_at,
       status: a.status,
+      ...(a.reserve_price ? { hasReserve: true, reserveMet: a.current_bid != null && a.current_bid >= a.reserve_price } : {}),
+      ...(a.buy_now_price && a.status === 'running' && !a.bid_count ? { buyNow: a.buy_now_price } : {}),
       serverNow: now(),
     };
   }
@@ -1146,6 +1148,11 @@ function createMarket({
         }
       }
     }
+    const a = db.get('SELECT * FROM auctions WHERE id = ?', auctionId);
+    if (a.reserve_price && a.status === 'running' && a.leader_id && a.current_bid < a.reserve_price) {
+      const lp = db.get('SELECT max_amount FROM auto_bids WHERE auction_id = ? AND user_id = ?', a.id, a.leader_id);
+      if (lp && lp.max_amount >= a.reserve_price) placeBidRow(a, a.leader_id, a.reserve_price, { auto: true });
+    }
     return [...exhausted];
   }
   function autoBidOut(auctionId, userId) {
@@ -1192,7 +1199,7 @@ function createMarket({
   }
 
   /** Pone una publicación en subasta de 1 hora a 7 días; termina sola y cobra al ganador como cualquier subasta. */
-  function startTimedAuction(sellerId, listingId, { startBid, hours = 24 } = {}) {
+  function startTimedAuction(sellerId, listingId, { startBid, hours = 24, reserve, buyNow } = {}) {
     assertSellerReady(sellerId);
     const h = Number(hours);
     if (!TIMED_HOURS.includes(h)) fail(400, 'Duración inválida (1 h, 6 h, 1, 3 o 7 días)');
@@ -1205,11 +1212,15 @@ function createMarket({
         fail(429, 'Máximo 50 subastas por tiempo activas a la vez');
       }
       const start = startBid !== undefined && startBid !== null ? cents(startBid, 'Puja inicial', { min: 100 }) : l.start_bid;
+      const res = reserve ? cents(reserve, 'Precio de reserva', { min: 100 }) : null;
+      if (res !== null && res <= start) fail(400, 'El precio de reserva debe ser mayor que la puja inicial');
+      const bn = buyNow ? cents(buyNow, 'Precio de Cómpralo ya', { min: 100 }) : null;
+      if (bn !== null && bn <= Math.max(start, res || 0)) fail(400, 'El precio de Cómpralo ya debe ser mayor que la puja inicial y la reserva');
       const show = storeShow(sellerId);
       const id = db.insert(
-        `INSERT INTO auctions (show_id, listing_id, seller_id, start_bid, sudden_death, duration, ends_at, created_at)
-         VALUES (?, ?, ?, ?, 0, ?, ?, ?)`,
-        show.id, l.id, sellerId, start, h * 3600, now() + h * 3600 * 1000, now(),
+        `INSERT INTO auctions (show_id, listing_id, seller_id, start_bid, sudden_death, duration, ends_at, created_at, reserve_price, buy_now_price)
+         VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
+        show.id, l.id, sellerId, start, h * 3600, now() + h * 3600 * 1000, now(), res, bn,
       );
       db.run("UPDATE listings SET status = 'in_auction' WHERE id = ?", l.id);
       return db.get('SELECT * FROM auctions WHERE id = ?', id);
@@ -1222,6 +1233,25 @@ function createMarket({
       notify(f.user_id, `⏳ "${l.title}" que guardaste entró a subasta desde ${money(out.start_bid)}.`, `#/p/${out.listing_id}`);
     }
     return auctionOut(out);
+  }
+
+  /** "Cómpralo ya": cierra la subasta al instante a ese precio, mientras nadie haya pujado. */
+  function buyNowAuction(userId, auctionId, meta = {}) {
+    db.tx(() => {
+      const a = db.get('SELECT * FROM auctions WHERE id = ?', Number(auctionId));
+      if (!a) fail(404, 'Subasta no encontrada');
+      if (a.status !== 'running' || now() >= a.ends_at) fail(400, 'La subasta ya cerró');
+      if (!a.buy_now_price) fail(400, 'Esta subasta no tiene Cómpralo ya');
+      if (a.bid_count) fail(409, 'Ya hay pujas: Cómpralo ya dejó de estar disponible');
+      if (a.seller_id === userId) fail(400, 'No puedes comprar tu propia subasta');
+      assertNotBanned(a.seller_id, userId);
+      assertCanBuy(userId);
+      if (cardToBid) assertCardReady(userId);
+      assertBuyerLimit(userId, a.buy_now_price, { exceptAuction: a.id });
+      placeBidRow(a, userId, a.buy_now_price, { ip: meta.ip || null });
+    });
+    audit(userId, 'auction_buy_now', `#${auctionId}`);
+    return finishAuction(Number(auctionId), { force: true });
   }
 
   /** Subastas por tiempo que terminan pronto (para Explorar y el perfil del vendedor). */
@@ -1316,6 +1346,11 @@ function createMarket({
       if (!a || a.status !== 'running') return null;
       if (!force && now() < a.ends_at) { schedule(a); return null; }
       const l = db.get('SELECT * FROM listings WHERE id = ?', a.listing_id);
+      if (a.leader_id && a.reserve_price && a.current_bid < a.reserve_price) {
+        db.run("UPDATE auctions SET status = 'unsold', ends_at = MIN(ends_at, ?) WHERE id = ?", now(), a.id);
+        db.run("UPDATE listings SET status = 'available' WHERE id = ? AND status = 'in_auction'", l.id);
+        return { a: db.get('SELECT * FROM auctions WHERE id = ?', a.id), orderId: null, l, reserveMissed: true };
+      }
       if (a.leader_id) {
         db.run("UPDATE auctions SET status = 'sold', ends_at = MIN(ends_at, ?) WHERE id = ?", now(), a.id);
         const qty = l.quantity - 1;
@@ -1347,6 +1382,10 @@ function createMarket({
       } else {
         notify(winner.id, `¡Ganaste "${done.l.title}"! Completa tu pago.`, '#/pedidos');
       }
+    } else if (done.reserveMissed) {
+      const top = userById(done.a.leader_id);
+      notify(done.a.seller_id, `⏳ "${done.l.title}" no alcanzó tu precio de reserva. La mejor puja fue ${money(done.a.current_bid)} de @${top.username}: puedes escribirle o volver a subastarlo.`, `#/p/${done.l.id}`);
+      notify(top.id, `La subasta de "${done.l.title}" terminó sin alcanzar el precio de reserva del vendedor, así que no se vendió. No se te cobró nada.`, `#/p/${done.l.id}`);
     } else if (timed) {
       notify(done.a.seller_id, `⏳ La subasta de "${done.l.title}" terminó sin pujas. Puedes volver a subastarlo o dejarlo a precio fijo.`, `#/p/${done.l.id}`);
     } else {
@@ -3830,7 +3869,7 @@ function createMarket({
     adminOrders, adminUserDetail, adminLogoutUser, adminFinance, adminExportCsv, adminBroadcast,
     pushSubscribe, pushUnsubscribe, pushTest, sendPush, aiTurn, aiReport, requestHuman, staffQueue, assignTicket,
     addInternalNote, ticketReport, regenerateReport, adminTeam, adminSetRole,
-    sellerAnalytics, duplicateListing, importListings, sharePreview, setAutoBid, cancelAutoBid, startTimedAuction, endingSoon,
+    sellerAnalytics, duplicateListing, importListings, sharePreview, setAutoBid, cancelAutoBid, startTimedAuction, endingSoon, buyNowAuction,
     requestInvoice, markInvoiceIssued, sellerStatement, showLeaderboard, badgesOf,
     makeOffer, respondOffer, buyerOfferAction, listOffers, saveSearch, listSavedSearches, deleteSavedSearch, matchSavedSearches,
     cardSetup, cardConfirm, cardRemove, autoCharge, retryCharge, secondChanceOptions, offerSecondChance, setShowNotes,

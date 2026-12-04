@@ -463,6 +463,11 @@ const MIGRATIONS = [
   CREATE INDEX IF NOT EXISTS auctions_running ON auctions(status, ends_at);
   CREATE INDEX IF NOT EXISTS auctions_listing ON auctions(listing_id, status);
   `,
+  `
+  -- Subastas por tiempo: precio de reserva (oculto) y "Cómpralo ya"
+  ALTER TABLE auctions ADD COLUMN reserve_price INTEGER;
+  ALTER TABLE auctions ADD COLUMN buy_now_price INTEGER;
+  `,
 ];
 
 function migrate(raw) {

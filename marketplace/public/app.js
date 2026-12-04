@@ -440,7 +440,7 @@
   const timedCard = (a) => `<a class="pcard tcard" href="#/p/${a.listingId}">
       <div class="img">${thumb(a.image)}<span class="t-left ${a.endsAt - a.serverNow < 3600000 ? 'soon' : ''}" data-ends="${a.endsAt}" data-off="${a.serverNow - Date.now()}">⏳ ${fmtLeft(a.endsAt - a.serverNow)}</span></div>
       <div class="b"><div class="t">${esc(a.title)}</div><div class="p">${money(a.currentBid ?? a.startBid)}</div>
-      <div class="small muted">${a.bidCount ? `🔨 ${a.bidCount} puja${a.bidCount === 1 ? '' : 's'}` : 'Sin pujas todavía'}</div></div></a>`;
+      <div class="small muted">${a.bidCount ? `🔨 ${a.bidCount} puja${a.bidCount === 1 ? '' : 's'}` : a.buyNow ? `⚡ Cómpralo ya ${money(a.buyNow)}` : 'Sin pujas todavía'}</div></div></a>`;
   /** Actualiza cada segundo todos los [data-ends] de la página; devuelve la función de limpieza. */
   function tickEnds(root = view) {
     const t = setInterval(() => {
@@ -1473,6 +1473,11 @@
       <p class="small muted" style="margin-top:0">Pon <b>${esc(l.title)}</b> en subasta aunque no estés transmitiendo. Termina sola y se cobra al ganador como en un show. Si alguien puja en los últimos 2 minutos, se alarga 2 minutos más.</p>
       <form class="stack" id="tf"><label class="f">Puja inicial<div class="money-in"><input class="in" name="start" inputmode="decimal" value="${esc(centsToInput(l.startBid || Math.max(100, Math.round(l.price / 2))))}" required></div></label>
         <div class="small muted">Duración</div><div class="chips" style="padding:0;flex-wrap:wrap;overflow:visible" id="tdur">${opts.map(([h, t]) => `<button type="button" class="chip ${h === 24 ? 'on' : ''}" data-h="${h}">${t}</button>`).join('')}</div>
+        <details class="t-extra"><summary>Opciones avanzadas: reserva y Cómpralo ya</summary>
+          <div class="two" style="margin-top:10px"><label class="f">Precio de reserva<div class="money-in"><input class="in" name="reserve" inputmode="decimal" placeholder="Opcional"></div></label>
+          <label class="f">Cómpralo ya<div class="money-in"><input class="in" name="buynow" inputmode="decimal" placeholder="Opcional"></div></label></div>
+          <p class="small muted" style="margin:6px 0 0"><b>Reserva:</b> lo mínimo en que aceptas venderlo; nadie ve el monto, solo si ya se alcanzó. <b>Cómpralo ya:</b> alguien puede llevárselo al instante a ese precio mientras no haya pujas.</p>
+        </details>
         <button class="btn gold block">Iniciar subasta</button></form>`);
     let hours = 24;
     $$('[data-h]', s.el).forEach((c) => { c.onclick = () => { hours = Number(c.dataset.h); $$('[data-h]', s.el).forEach((x) => x.classList.toggle('on', x === c)); }; });
@@ -1481,7 +1486,8 @@
       const btn = e.target.querySelector('button.gold');
       btn.disabled = true;
       try {
-        await api('POST', `/api/listings/${l.id}/timed-auction`, { startBid: toCents(e.target.start.value), hours });
+        const opt = (v) => (String(v || '').trim() ? toCents(v) : undefined);
+        await api('POST', `/api/listings/${l.id}/timed-auction`, { startBid: toCents(e.target.start.value), hours, reserve: opt(e.target.reserve.value), buyNow: opt(e.target.buynow.value) });
         s.close(); sfx.mine && sfx.mine(); toast('⏳ ¡Subasta iniciada! Avisamos a quien lo tenía en favoritos.', 'ok', 4000);
         router();
       } catch (err) { btn.disabled = false; fail(err); }
@@ -1503,11 +1509,13 @@
       const price = auc.currentBid ?? auc.startBid;
       const leading = state.me && auc.leader && auc.leader.id === state.me.id;
       el.className = `tauc ${running ? '' : 'done'} ${leading ? 'leading' : ''}`;
-      el.innerHTML = `<div class="tauc-top"><span class="pill gold">⏳ Subasta</span><span class="small muted" style="text-align:right">${running ? `Termina ${esc(fmtDate(auc.endsAt))}` : 'Terminada'}</span></div>
+      const reservePill = auc.hasReserve ? (auc.reserveMet ? '<span class="pill ok">✅ Reserva alcanzada</span>' : '<span class="pill warn">🔒 Reserva no alcanzada</span>') : '';
+      el.innerHTML = `<div class="tauc-top"><span class="row" style="gap:6px;flex-wrap:wrap"><span class="pill gold">⏳ Subasta</span>${reservePill}</span><span class="small muted" style="text-align:right">${running ? `Termina ${esc(fmtDate(auc.endsAt))}` : 'Terminada'}</span></div>
         <div class="tauc-mid"><div><div class="small muted">${auc.currentBid == null ? 'Puja inicial' : 'Puja actual'}</div><div class="big-price" id="tprice">${money(shown)}</div></div>
           <div class="tauc-left ${running && left() < 3600000 ? 'soon' : ''}" id="tleft">${running ? fmtLeft(left()) : '🔨'}</div></div>
         <div class="small" style="margin:2px 0 10px">${!running ? (auc.status === 'sold' ? `🏆 Vendido a @${esc(auc.leader.username)} por ${money(price)}` : 'Terminó sin pujas')
           : leading ? '<b class="ok-t">🎉 Vas ganando</b>' : auc.leader ? `@${esc(auc.leader.username)} va ganando` : 'Nadie ha pujado: ¡sé el primero!'} · ${auc.bidCount} puja${auc.bidCount === 1 ? '' : 's'}</div>
+        ${running && !mine && auc.buyNow ? `<button class="btn gold block" id="tbuynow" style="margin-bottom:8px">⚡ Cómpralo ya por ${money(auc.buyNow)}</button>` : ''}
         ${running && !mine ? `<div class="btns"><button class="btn primary" id="tbid">Pujar ${money(auc.minNext)}</button><button class="btn ghost" id="tother" style="flex:0 0 auto">Otra cantidad</button></div>
           <button class="btn ghost block" id="tauto" style="margin-top:8px">${myAuto ? `⚡ Puja automática hasta ${money(myAuto.max)} · cambiar` : '⚡ Puja automática (pujamos por ti)'}</button>` : ''}
         ${running && mine ? '<p class="small muted" style="margin:0">Es tu subasta: te avisamos con cada puja y al terminar.</p>' : ''}`;
@@ -1523,6 +1531,25 @@
       };
       const a = $('#tauto', el);
       if (a) a.onclick = () => autoSheet();
+      const bn = $('#tbuynow', el);
+      if (bn) bn.onclick = () => buyNowNow();
+    }
+    async function buyNowNow() {
+      if (!requireLogin()) return;
+      const s = sheet(`<h3>⚡ Cómpralo ya</h3><p>Te llevas <b>${esc(auc.title)}</b> por <b>${money(auc.buyNow)}</b> + envío y la subasta termina al instante.</p>
+        <button class="btn gold block" id="bnok">Comprar por ${money(auc.buyNow)}</button>`);
+      $('#bnok', s.el).onclick = async () => {
+        try {
+          const r = await api('POST', `/api/auctions/${auc.id}/buy-now`);
+          s.close(); auc = r; render(true); sfx.win && sfx.win();
+          toast('🎉 ¡Es tuyo! Revisa tu pedido.', 'ok', 5000);
+          setTimeout(() => go('#/pedidos'), 1200);
+        } catch (err) {
+          s.close();
+          if (err.code === 'card_required' || err.code === 'address_required') return cardSheet({ reason: err.message, onDone: () => buyNowNow() });
+          fail(err);
+        }
+      };
     }
     async function bid(amount) {
       if (!requireLogin()) return;
@@ -3665,13 +3692,37 @@
     navigator.serviceWorker.register('/sw.js').catch(() => { /* opcional */ });
   }
 
+  /** Guía de bienvenida (solo la primera vez, sin cuenta): 3 pasos para entender la app. */
+  function welcomeTour() {
+    try { if (localStorage.getItem('rl-welcome')) return; } catch { return; }
+    if (state.me || !['', '#/', '#/explorar'].includes(location.hash)) return;
+    const steps = [
+      ['🔴', 'Subastas en vivo', 'Entra a una transmisión, mira el artículo en cámara y chatea con el vendedor en tiempo real.'],
+      ['🔨', 'Puja en segundos', 'Toca “Pujar” o deja una puja automática con tu máximo: pujamos por ti sin pasarnos. También hay subastas por tiempo de hasta 7 días.'],
+      ['🛡️', 'Compra protegida', 'Pagas con Stripe y el vendedor cobra hasta que recibes tu pedido. Si algo sale mal, soporte pausa el pago.'],
+    ];
+    let i = 0;
+    const done = () => { try { localStorage.setItem('rl-welcome', '1'); } catch { /* privado */ } };
+    const s = sheet('<div class="tour" id="tour"></div>', { onClose: done });
+    const paint = () => {
+      const [e, t, d] = steps[i];
+      $('#tour', s.el).innerHTML = `<div class="tour-e">${e}</div><h3>${t}</h3><p class="muted">${d}</p>
+        <div class="tour-dots">${steps.map((_, k) => `<i class="${k === i ? 'on' : ''}"></i>`).join('')}</div>
+        <div class="btns"><button class="btn ghost" data-skip>${i ? 'Atrás' : 'Saltar'}</button><button class="btn primary" data-next>${i === steps.length - 1 ? '¡Empezar!' : 'Siguiente'}</button></div>`;
+      $('[data-skip]', s.el).onclick = () => { if (i) { i--; paint(); } else s.close(); };
+      $('[data-next]', s.el).onclick = () => { if (i < steps.length - 1) { i++; paint(); } else s.close(); };
+    };
+    paint();
+  }
+
   async function boot() {
     registerServiceWorker();
     try { state.config = await api('GET', '/api/config'); } catch { /* usa valores por defecto */ }
     await refreshMe();
     rtConnect();
     window.addEventListener('hashchange', router);
-    router();
+    await router();
+    setTimeout(welcomeTour, 600);
     setInterval(() => { if (state.me) refreshMe(); }, 60000);
   }
   boot();

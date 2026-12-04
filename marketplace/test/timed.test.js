@@ -109,3 +109,56 @@ test('antifraude: oculta teléfonos, correos y enlaces en chat y mensajes, salvo
   // Anti-spam: máximo 20 por minuto
   assert.throws(() => { for (let i = 0; i < 25; i++) s.market.sendMessage(s.beto.id, s.seller.id, `hola ${i}`); }, /demasiados mensajes/);
 });
+
+test('reserva: oculta, la puja automática sube hasta ella y sin alcanzarla no se vende', (t) => {
+  const s = setup();
+  t.after(() => s.market.stop());
+  assert.throws(() => s.market.startTimedAuction(s.seller.id, s.listing.id, { startBid: 10000, reserve: 5000, hours: 1 }), /reserva debe ser mayor/);
+  const a = s.market.startTimedAuction(s.seller.id, s.listing.id, { startBid: 10000, reserve: 50000, hours: 1 });
+  assert.equal(a.hasReserve, true);
+  assert.equal(a.reserveMet, false);
+  assert.equal(JSON.stringify(a).includes('50000'), false, 'el monto de la reserva nunca se expone');
+  // Puja manual por debajo de la reserva
+  const b = s.market.bid(s.beto.id, a.id, 20000);
+  assert.equal(b.reserveMet, false);
+  // Ana deja un máximo que alcanza la reserva: la puja sube justo a la reserva
+  const r = s.market.setAutoBid(s.ana.id, a.id, { max: 80000 });
+  assert.equal(r.auction.leader.username, 'ana');
+  assert.equal(r.auction.currentBid, 50000);
+  assert.equal(r.auction.reserveMet, true);
+  s.clock.add(2 * H);
+  assert.equal(s.market.finishAuction(a.id).status, 'sold');
+
+  // Otra subasta que no alcanza la reserva
+  const l2 = s.market.createListing(s.seller.id, { title: 'Blastoise', category: 'Pokémon', price: 90000 });
+  const a2 = s.market.startTimedAuction(s.seller.id, l2.id, { startBid: 10000, reserve: 90000, hours: 1 });
+  s.market.bid(s.beto.id, a2.id, 30000);
+  s.clock.add(2 * H);
+  assert.equal(s.market.finishAuction(a2.id).status, 'unsold');
+  assert.equal(s.db.get('SELECT COUNT(*) n FROM orders WHERE auction_id = ?', a2.id).n, 0);
+  assert.equal(s.db.get('SELECT status FROM listings WHERE id = ?', l2.id).status, 'available');
+  assert.ok(s.market.listNotifications(s.beto.id).some((n) => n.body.includes('sin alcanzar el precio de reserva')));
+  assert.ok(s.market.listNotifications(s.seller.id).some((n) => n.body.includes('no alcanzó tu precio de reserva')));
+});
+
+test('Cómpralo ya: cierra al instante y desaparece con la primera puja', (t) => {
+  const s = setup();
+  t.after(() => s.market.stop());
+  assert.throws(() => s.market.startTimedAuction(s.seller.id, s.listing.id, { startBid: 10000, buyNow: 9000, hours: 24 }), /Cómpralo ya debe ser mayor/);
+  const a = s.market.startTimedAuction(s.seller.id, s.listing.id, { startBid: 10000, buyNow: 40000, hours: 24 });
+  assert.equal(a.buyNow, 40000);
+  assert.throws(() => s.market.buyNowAuction(s.seller.id, a.id), /propia subasta/);
+  const done = s.market.buyNowAuction(s.ana.id, a.id);
+  assert.equal(done.status, 'sold');
+  assert.equal(done.leader.username, 'ana');
+  const o = s.db.get('SELECT * FROM orders WHERE auction_id = ?', a.id);
+  assert.equal(o.price, 40000);
+  assert.equal(o.buyer_id, s.ana.id);
+  assert.throws(() => s.market.buyNowAuction(s.beto.id, a.id), /ya cerró/);
+
+  const l2 = s.market.createListing(s.seller.id, { title: 'Venusaur', category: 'Pokémon', price: 90000 });
+  const a2 = s.market.startTimedAuction(s.seller.id, l2.id, { startBid: 10000, buyNow: 40000, hours: 24 });
+  const b = s.market.bid(s.beto.id, a2.id, 10000);
+  assert.equal(b.buyNow, undefined);
+  assert.throws(() => s.market.buyNowAuction(s.ana.id, a2.id), /Ya hay pujas/);
+});

@@ -16,7 +16,20 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url);
   // Nunca se guardan respuestas de la API, pagos, el tiempo real ni otros sitios.
   if (req.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/') || url.pathname === '/ws') return;
-  // Red primero (siempre la versión más nueva); la copia local solo se usa sin conexión.
+  // Archivos con versión (?v=…) nunca cambian: se sirven de la copia local al instante (carga inmediata).
+  if (url.searchParams.has('v') && /\.(js|css|svg|png|jpg|webp|woff2?)$/.test(url.pathname)) {
+    e.respondWith(caches.open(CACHE).then((c) => c.match(req).then((hit) => hit || fetch(req).then((res) => {
+      if (res.ok && res.type === 'basic') {
+        const copy = res.clone();
+        // Se borran las versiones anteriores del mismo archivo para no llenar el almacenamiento.
+        c.keys().then((keys) => Promise.all(keys.filter((k) => { const u = new URL(k.url); return u.pathname === url.pathname && u.search !== url.search; }).map((k) => c.delete(k))))
+          .then(() => c.put(req, copy));
+      }
+      return res;
+    }))));
+    return;
+  }
+  // Lo demás: red primero (siempre la versión más nueva); la copia local solo se usa sin conexión.
   e.respondWith(fetch(req).then((res) => {
     if (res.ok && res.type === 'basic' && !url.pathname.startsWith('/uploads/')) {
       const copy = res.clone();

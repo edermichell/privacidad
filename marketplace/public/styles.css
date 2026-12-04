@@ -1041,3 +1041,16 @@ a.item, .btn-item { transition: transform .15s ease, border-color .15s ease, bac
 .tauc-left.final { color: #fff; background: linear-gradient(120deg, #ff3b4e, #ff7a3d); animation: pulse 1s infinite; }
 @media (prefers-reduced-motion: reduce) { .tauc.bumped, .tauc-left.final { animation: none; } }
 .pill.gold { white-space: nowrap; }
+.t-extra { border: 1px dashed rgba(255,255,255,.14); border-radius: 12px; padding: 10px 12px; }
+.t-extra summary { cursor: pointer; font-size: 13.5px; color: var(--muted); font-weight: 600; }
+.t-extra[open] summary { color: var(--text); }
+
+/* ───────── Guía de bienvenida ───────── */
+.tour { text-align: center; padding: 4px 4px 0; }
+.tour-e { font-size: 56px; line-height: 1; margin: 6px 0 10px; animation: popIn .45s ease; filter: drop-shadow(0 8px 20px rgba(139,108,255,.35)); }
+.tour h3 { margin: 0 0 6px; font-size: 22px; }
+.tour p { margin: 0 auto 14px; max-width: 34ch; }
+.tour-dots { display: flex; justify-content: center; gap: 6px; margin-bottom: 14px; }
+.tour-dots i { width: 7px; height: 7px; border-radius: 99px; background: rgba(255,255,255,.2); transition: width .25s, background .25s; }
+.tour-dots i.on { width: 22px; background: linear-gradient(90deg, #8b6cff, #ff4d8d); }
+@media (prefers-reduced-motion: reduce) { .tour-e { animation: none; } }
