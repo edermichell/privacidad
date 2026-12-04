@@ -77,6 +77,7 @@ function createApp({
   payments,
   stripePublishableKey = null,
   requireSellerPayouts = false,
+  staffTwoFactor = false, // soporte y finanzas necesitan 2FA activa
   sellerSignup = false, // las cuentas nacen como comprador; vender requiere el alta de vendedor
   rateLimits = true,
   captcha = false, //  captcha anti-bots (prueba de trabajo) en registro y tras fallos de inicio de sesión
@@ -108,7 +109,10 @@ function createApp({
 
   let market;
   const hub = createHub({
-    resolveUser: (req) => market.userByToken(parseCookies(req.headers.cookie)[SESSION_COOKIE]),
+    resolveUser: (req) => {
+      const u = market.userByToken(parseCookies(req.headers.cookie)[SESSION_COOKIE]);
+      return u && !u.must_change_password ? u : null; // con contraseña temporal entra como anónimo
+    },
     showSeller: (id) => market.showSeller(id),
   });
   let pushProvider = push;
@@ -116,7 +120,7 @@ function createApp({
     try { pushProvider = createPush({ dataDir, subject: publicUrl || undefined }); } catch (e) { console.error('Push no disponible:', e.message); pushProvider = null; }
   }
   market = createMarket({
-    db, hub, commissionRate, payments: provider, requireSellerPayouts, requireCardToBid, ai, push: pushProvider, sellerSignup,
+    db, hub, commissionRate, payments: provider, requireSellerPayouts, requireCardToBid, ai, push: pushProvider, sellerSignup, staffTwoFactor,
     ...(newSellerHoldMs != null ? { newSellerHoldMs } : {}),
   });
   market.resumeAuctions();
@@ -699,6 +703,8 @@ function configFromEnv(env = process.env) {
     stripePublishableKey: payments.name === 'stripe' ? env.STRIPE_PUBLISHABLE_KEY : null,
     // Cuentas de comprador por defecto con alta de vendedor (SELLER_SIGNUP=0 deja vender a todos)
     sellerSignup: env.SELLER_SIGNUP !== '0',
+    // El personal de soporte/finanzas debe tener verificación en dos pasos (STAFF_2FA=0 lo apaga)
+    staffTwoFactor: env.STAFF_2FA !== '0',
     requireSellerPayouts: env.REQUIRE_SELLER_PAYOUTS ? env.REQUIRE_SELLER_PAYOUTS === '1' : payments.name === 'stripe',
     // Tarjeta guardada obligatoria para pujar (por defecto: sí con Stripe real).
     requireCardToBid: env.REQUIRE_CARD_TO_BID ? env.REQUIRE_CARD_TO_BID === '1' : null,

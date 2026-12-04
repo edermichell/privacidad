@@ -149,6 +149,8 @@ Los administradores se nombran desde el servidor (nunca desde la app): `npm run 
 - **Contraseña temporal obligatoria**: al primer inicio, la persona solo puede crear su propia contraseña (el servidor bloquea todo lo demás con `password_change_required`).
 - **Gestionar** a cada persona: cambiar nombre o rol, **restablecer contraseña** (cierra sus sesiones y pide cambiarla otra vez), suspender o reactivar, y quitar del equipo.
 - La lista muestra el rol, si tiene clave temporal, 2FA, suspensión, último acceso, quién creó la cuenta y su carga de trabajo. Incluye una tabla de **permisos por rol**.
+- **2FA obligatoria para el personal**: soporte y finanzas no ven solicitudes, pedidos ni datos de clientes hasta activar la verificación en dos pasos. La app les muestra cómo hacerlo, y la lista del equipo marca "sin 2FA · sin acceso". El administrador no queda bloqueado. `STAFF_2FA=0` lo apaga.
+- Las cuentas con contraseña temporal no reciben datos por WebSocket hasta cambiarla.
 - Todo pide la verificación en dos pasos del administrador y queda en la bitácora. Las contraseñas filtradas se rechazan. *Administrador* solo se asigna desde el servidor (`npm run admin`).
 
 **Atraer vendedores**
@@ -177,6 +179,15 @@ Los administradores se nombran desde el servidor (nunca desde la app): `npm run 
 ## Notificaciones push
 
 Cada notificación de la app también llega al celular aunque la app esté cerrada (Web Push con claves VAPID que se generan solas en `DATA_DIR/vapid.json`). Se activan en **Cuenta → Notificaciones en este celular**. En iPhone hay que instalar la app primero (Compartir → Agregar a pantalla de inicio). Solo se aceptan servicios de push conocidos (Google, Mozilla, Apple, Microsoft) para que nadie use el servidor para llamar a direcciones internas.
+
+## Pruebas de seguridad
+
+`npm run pentest` levanta una copia temporal y local de la app (nunca la real) y la ataca con 56 pruebas:
+- Fuerza bruta (incluida la distribuida), captcha, 2FA, CSRF, IDOR (pedidos, tickets, mensajes, publicaciones, shows), escalada a admin y asignación masiva.
+- Inyección SQL, XSS en las páginas para compartir, subida de archivos maliciosos, lectura de archivos, carreras (sobreventa, invitaciones de un solo uso) y WebSockets.
+- Lo nuevo: funciones de vendedor sin alta, creación de personal y cambio de contraseñas por usuarios sin permiso, uso con contraseña temporal, personal sin 2FA viendo datos de clientes, el admin restableciendo la contraseña de un cliente y fuerza bruta de códigos de invitación.
+
+Debe terminar con `0 hallazgos`.
 
 ## Arquitectura
 

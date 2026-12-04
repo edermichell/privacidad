@@ -122,3 +122,28 @@ test('API: con contraseña temporal solo se puede cambiarla o salir', async (t) 
   assert.equal((await call('POST', '/api/me/seller', ALTA, ana)).status, 200);
   assert.equal((await call('POST', '/api/listings', { title: 'Carta', category: 'Pokémon', price: 10000 }, ana)).status, 200);
 });
+
+test('personal con 2FA obligatoria: sin verificación en dos pasos no ve datos de clientes', (t) => {
+  const { generateSecret } = require('../src/totp');
+  const db = open(':memory:');
+  const market = createMarket({ db, hub: nullHub(), staffTwoFactor: true });
+  t.after(() => market.stop());
+  const jefa = market.register({ username: 'jefa', password: PW }).user;
+  db.run("UPDATE users SET role = 'admin' WHERE id = ?", jefa.id);
+  const ana = market.register({ username: 'ana', password: PW }).user;
+  const r = market.createStaffAccount(jefa.id, { username: 'sop', role: 'support' });
+  const me = market.me(r.user.id);
+  assert.equal(me.staffNeeds2fa, true);
+  assert.equal(me.staff, null);
+  assert.throws(() => market.staffQueue(r.user.id, {}), { code: 'staff_2fa_required' });
+  // El admin no queda bloqueado (es el dueño) aunque no tenga 2FA
+  assert.ok(market.staffQueue(jefa.id, {}));
+  // Con 2FA activa recupera el acceso
+  const secret = generateSecret();
+  db.run('UPDATE users SET totp_enabled = 1, totp_secret = ? WHERE id = ?', secret, r.user.id);
+  assert.equal(market.me(r.user.id).staffNeeds2fa, false);
+  assert.equal(market.me(r.user.id).staff.role, 'support');
+  assert.ok(market.staffQueue(r.user.id, {}));
+  // Los clientes siguen igual
+  assert.equal(market.me(ana.id).staffNeeds2fa, false);
+});

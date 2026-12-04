@@ -544,7 +544,7 @@
         const [a, b, e] = catStyle(c);
         return `<a class="cat" href="#/c/${encodeURIComponent(c)}" style="background:linear-gradient(135deg,${a},${b})"><span class="e">${e}</span><span>${esc(c)}<br><small>${counts[c] ? `${counts[c]} en vivo` : 'Ver artículos'}</small></span></a>`;
       }).join('')}</div>
-      <div class="section"><a class="sell-banner" href="#/vender"><span class="sb-e">🎙️</span><span class="grow"><b>¿Vendes coleccionables?</b><span class="small block">Haz tus lives aquí: cobro automático y ${(state.config.commissionRate * 100).toLocaleString('es-MX', { maximumFractionDigits: 1 })}% de comisión</span></span>${I.chev}</a></div>`;
+      ${state.me && state.me.isSeller ? '' : `<div class="section"><a class="sell-banner" href="#/vender"><span class="sb-e">🎙️</span><span class="grow"><b>¿Vendes coleccionables?</b><span class="small block">Haz tus lives aquí: cobro automático y ${(state.config.commissionRate * 100).toLocaleString('es-MX', { maximumFractionDigits: 1 })}% de comisión</span></span>${I.chev}</a></div>`}`;
     $('#sf').onsubmit = (e) => { e.preventDefault(); const q = e.target.q.value.trim(); if (q) go(`#/buscar?q=${encodeURIComponent(q)}`); };
     return tickEnds();
   }
@@ -2107,6 +2107,14 @@
   let staffQueueTab = 'mine';
   async function pageStaff({ query } = {}) {
     if (!requireLogin()) return;
+    if (state.me.staffNeeds2fa) {
+      view.innerHTML = `${pageHead('Centro de soporte')}
+        <div class="section center"><div class="done-burst">🛡️</div><h2>Activa la verificación en dos pasos</h2>
+          <p class="muted">Como parte del equipo verás datos de clientes y pedidos. Para protegerlos, el centro de soporte se abre cuando tu cuenta tiene verificación en dos pasos (Google Authenticator, Microsoft Authenticator o Authy).</p>
+          <a class="btn primary block" href="#/cuenta?activar2fa=1">Activarla ahora (2 min)</a></div>`;
+      bindBack();
+      return;
+    }
     if (query && query.get('q')) staffQueueTab = query.get('q');
     const r = await api('GET', `/api/staff/queue?queue=${staffQueueTab}`);
     const Q = [['mine', '📌 Mis casos'], ['unassigned', '🙋 Sin asignar'], ['money', '💰 Dinero'], ['ai', '🤖 Con la IA'], ['all', 'Abiertos'], ['closed', 'Cerrados']];
@@ -2967,8 +2975,8 @@
         await withSecondFactor((code) => api('POST', '/api/me/password', { current: f.current.value, next: f.next.value, code }));
         await refreshMe();
         toast('Contraseña lista 🔐', 'ok');
-        go(state.me && state.me.staff ? '#/equipo' : '#/');
-        router();
+        const to = state.me && (state.me.staff || state.me.staffNeeds2fa) ? '#/equipo' : '#/';
+        if (location.hash === to) router(); else go(to);
       } catch (err) { fail(err); }
     };
     $('#fpo').onclick = async () => { try { await api('POST', '/api/auth/logout'); } catch { /* ya salió */ } state.me = null; updateBadges(); go('#/entrar'); };
@@ -3174,7 +3182,8 @@
     const f = $('#lf');
     const fee = () => {
       const p = toCents(f.price.value);
-      $('#fee').textContent = Number.isFinite(p) && p > 0 ? `Recibes ${money(p - Math.round(p * state.config.commissionRate))} por pieza (comisión ${money(Math.round(p * state.config.commissionRate))}) + el envío que cobres.` : '';
+      const r = state.me && state.me.commissionRate != null ? state.me.commissionRate : state.config.commissionRate; // tarifa especial de fundador si la tiene
+      $('#fee').textContent = Number.isFinite(p) && p > 0 ? `Recibes ${money(p - Math.round(p * r))} por pieza (comisión ${money(Math.round(p * r))}) + el envío que cobres.` : '';
     };
     f.price.oninput = fee;
     fee();
@@ -3494,6 +3503,7 @@
     const me = await refreshMe();
     let av = me.avatar;
     view.innerHTML = `<div class="pagehead"><h1 style="padding-left:6px">Cuenta</h1><a class="btn ghost sm" href="#/u/${esc(me.username)}">Ver perfil</a></div>
+      ${me.staffNeeds2fa ? '<div class="section" style="padding-bottom:0"><a class="item offers-cta" href="#/cuenta?activar2fa=1">🛡️<div class="grow"><b>Activa la verificación en dos pasos</b><div class="small muted">La necesitas para usar el centro de soporte</div></div>' + I.chev + '</a></div>' : ''}
       <form class="section stack" id="pf">
         <button type="button" class="banner-pick" id="bnb" style="${me.banner ? `background-image:url('${esc(me.banner)}')` : ''}">${me.banner ? '' : `${I.photo}<span>Agregar portada de tu tienda</span>`}</button>
         <div class="row"><button type="button" id="avb" style="background:none;border:0;padding:0;cursor:pointer">${avatar({ ...me, avatar: av }, 'lg')}</button>
@@ -3595,6 +3605,7 @@
     if (query && query.get('seguridad')) { history.replaceState(null, '', '#/cuenta'); sessionsSheet(true); }
 
     $('#tfa').onclick = () => (me.twoFactor ? twoFactorManage() : twoFactorSetup());
+    if (query && query.get('activar2fa') && !me.twoFactor) { history.replaceState(null, '', '#/cuenta'); twoFactorSetup(); }
     async function twoFactorSetup() {
       let setup;
       try { setup = await api('POST', '/api/me/2fa/setup'); } catch (err) { return fail(err); }
@@ -3969,7 +3980,7 @@
         <div class="row" style="margin:18px 0 8px"><h2 class="grow" style="margin:0">👥 Personal</h2><button class="btn primary sm" id="newstaff">${I.plus}Nueva cuenta</button></div>
         <div class="list">${d.team.map((u) => `<div class="item staff-row">${avatar(u, 'md')}<div class="grow" style="min-width:0">
             <div class="row" style="flex-wrap:wrap;gap:6px"><b>${esc(u.displayName)}</b><span class="pill ${ROLE[u.role][1]}">${ROLE[u.role][0]}</span>
-              ${u.suspended ? '<span class="pill bad">Suspendido</span>' : ''}${u.mustChangePassword ? '<span class="pill warn">Clave temporal</span>' : ''}${u.twoFactor ? '<span class="pill ok">2FA</span>' : '<span class="pill bad">sin 2FA</span>'}</div>
+              ${u.suspended ? '<span class="pill bad">Suspendido</span>' : ''}${u.mustChangePassword ? '<span class="pill warn">Clave temporal</span>' : ''}${u.twoFactor ? '<span class="pill ok">2FA</span>' : `<span class="pill bad">${state.config.staffTwoFactor && u.role !== 'admin' ? 'sin 2FA · sin acceso' : 'sin 2FA'}</span>`}</div>
             <div class="small muted">@${esc(u.username)} · ${u.lastLoginAt ? `último acceso ${esc(ago(u.lastLoginAt))}` : 'nunca ha entrado'}${u.createdBy ? ` · creado por @${esc(u.createdBy)}` : ''}</div>
             <div class="small muted">${u.open} abiertos · ${u.resolved30d} resueltos en 30 días${u.avgFirstResponseMin != null ? ` · responde en ~${u.avgFirstResponseMin} min` : ''}</div></div>
           ${u.role !== 'admin' && u.id !== state.me.id ? `<button class="btn ghost sm" data-manage="${u.id}">Gestionar</button>` : ''}</div>`).join('')}</div>
@@ -3981,7 +3992,7 @@
           ${[['Atender solicitudes y chat de soporte', 1, 1, 1], ['Ver pedidos y notas internas', 1, 1, 1], ['Reembolsos y liberar pagos retenidos', 0, 1, 1], ['Suspender usuarios y moderar reportes', 0, 0, 1], ['Crear personal, invitaciones y comisiones', 0, 0, 1]]
             .map(([t, a, b, c]) => `<div class="pt-row"><span>${t}</span>${[a, b, c].map((x) => `<span class="${x ? 'ok' : 'no'}">${x ? '✓' : '—'}</span>`).join('')}</div>`).join('')}
         </div>
-        <p class="small muted">Las cuentas nuevas entran con una <b>contraseña temporal</b> y deben cambiarla al primer inicio. Pídeles activar la verificación en dos pasos. <b>Administrador</b> solo se asigna desde el servidor con <span class="mono">npm run admin</span>. Todo queda en la bitácora.</p>`;
+        <p class="small muted">Las cuentas nuevas entran con una <b>contraseña temporal</b> y deben cambiarla al primer inicio. ${state.config.staffTwoFactor ? 'Soporte y finanzas <b>no ven datos de clientes hasta activar la verificación en dos pasos</b>.' : 'Pídeles activar la verificación en dos pasos.'} <b>Administrador</b> solo se asigna desde el servidor con <span class="mono">npm run admin</span>. Todo queda en la bitácora.</p>`;
       const setRole = async (id, role) => { try { await withSecondFactor((code) => api('POST', `/api/admin/users/${id}/role`, { role, code })); toast('Rol actualizado', 'ok'); reload(); } catch (e) { fail(e); } };
       /** Muestra usuario y contraseña una sola vez, con botón para copiar. */
       const credentials = (title, username, password) => {

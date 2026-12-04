@@ -121,7 +121,8 @@ function createMarket({
   ai = null, //                           asistente de soporte (src/ai.js); null = todo lo atiende el equipo
   push = null, //                         notificaciones push (src/push.js) //            null = solo con Stripe real: para pujar hay que tener tarjeta guardada
   newBuyerLimit = 500000, //              tope (centavos) de compras/pujas sin pagar para cuentas sin compras pagadas
-  sellerSignup = false, //               true: las cuentas nacen como comprador y se activan como vendedor con su alta
+  sellerSignup = false,
+  staffTwoFactor = false, //             true: soporte y finanzas necesitan 2FA activa para usar sus permisos //               true: las cuentas nacen como comprador y se activan como vendedor con su alta
   referralZeroFee = true, //               0 % de comisión con compradores referidos por el vendedor // retención para vendedores con menos de 3 ventas depositadas
 }) {
   const timers = new Map();
@@ -372,8 +373,10 @@ function createMarket({
   const admins = () => db.all("SELECT id FROM users WHERE role = 'admin' AND suspended_at IS NULL").map((r) => r.id);
   // Equipo: support (atiende solicitudes), finance (además resuelve temas de dinero), admin (todo).
   const STAFF_ROLES = ['support', 'finance', 'admin'];
-  const isStaff = (u) => !!u && STAFF_ROLES.includes(u.role) && !u.suspended_at;
-  const canMoney = (u) => !!u && ['finance', 'admin'].includes(u.role) && !u.suspended_at;
+  // Con staffTwoFactor, soporte y finanzas no tienen acceso (datos de clientes, dinero) hasta activar la verificación en dos pasos.
+  const staffLocked = (u) => staffTwoFactor && u.role !== 'admin' && !u.totp_enabled;
+  const isStaff = (u) => !!u && STAFF_ROLES.includes(u.role) && !u.suspended_at && !staffLocked(u);
+  const canMoney = (u) => !!u && ['finance', 'admin'].includes(u.role) && !u.suspended_at && !staffLocked(u);
   const staffIds = (money = false) => db.all(
     `SELECT id FROM users WHERE role IN (${money ? "'finance','admin'" : "'support','finance','admin'"}) AND suspended_at IS NULL AND deleted_at IS NULL`,
   ).map((r) => r.id);
@@ -818,8 +821,10 @@ function createMarket({
       twoFactor: !!u.totp_enabled,
       founder: !!u.founder_at,
       isSeller: isSeller(u),
+      commissionRate: sellerRate(u.id),
       sellerSince: u.seller_at || null,
       mustChangePassword: !!u.must_change_password,
+      staffNeeds2fa: ['support', 'finance'].includes(u.role) && !u.suspended_at && staffLocked(u),
       card: cardOf(u),
       taxInfo: parseJson(u.tax_info),
       staff: isStaff(u) ? { role: u.role, canMoney: canMoney(u), myOpen: db.get("SELECT COUNT(*) n FROM tickets WHERE assignee_id = ? AND status != 'closed'", u.id).n } : null,
@@ -2622,7 +2627,7 @@ function createMarket({
     const live = "('paid','shipped','delivered')";
     const u = mustUser(sellerId);
     return {
-      commissionRate,
+      commissionRate: sellerRate(sellerId),
       provider: payments.name,
       stripe: stripeStatus(u),
       gross: sum(`SELECT SUM(price * quantity) n FROM orders WHERE seller_id = ? AND status IN ${live}`),
@@ -2987,6 +2992,7 @@ function createMarket({
 
   function assertStaff(userId) {
     const u = mustUser(userId);
+    if (['support', 'finance'].includes(u.role) && staffLocked(u)) fail(403, 'Activa la verificación en dos pasos para usar el centro de soporte (Cuenta → Seguridad).', 'staff_2fa_required');
     if (!isStaff(u)) fail(403, 'Solo el equipo de soporte');
     return u;
   }
@@ -4087,6 +4093,7 @@ function createMarket({
       aiSupport: !!ai,
       cfdiUses: CFDI_USES,
       sellerSignup,
+      staffTwoFactor,
       sellerExperience: SELLER_EXPERIENCE,
     };
   }
