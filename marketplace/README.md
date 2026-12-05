@@ -183,11 +183,12 @@ Cada notificación de la app también llega al celular aunque la app esté cerra
 
 ## Pruebas de seguridad
 
-`npm run pentest` levanta una copia temporal y local de la app (nunca la real) y la ataca con 63 pruebas:
+`npm run pentest` levanta una copia temporal y local de la app (nunca la real) y la ataca con 70 pruebas:
 - Fuerza bruta (incluida la distribuida), captcha, 2FA, CSRF, IDOR (pedidos, tickets, mensajes, publicaciones, shows), escalada a admin y asignación masiva.
 - Inyección SQL, XSS en las páginas para compartir, subida de archivos maliciosos, lectura de archivos, carreras (sobreventa, invitaciones de un solo uso) y WebSockets.
 - Funciones de vendedor sin alta, creación de personal y cambio de contraseñas por usuarios sin permiso, uso con contraseña temporal, personal sin 2FA viendo datos de clientes, el admin restableciendo la contraseña de un cliente y fuerza bruta de códigos de invitación.
 - Show en vivo bajo ataque: cambiar o saltarse el modo lento, valores maliciosos, inundar de reacciones, datos privados en una puja rechazada, mensajes WebSocket gigantes y señal WebRTC falsa.
+- Relevo TURN: secreto expuesto, credenciales con vigencia alterada o de otro usuario, uso como proxy abierto (hacia la app, la red local, los metadatos de la nube e internet), acaparar asignaciones, HTTP por el puerto TURN y visitantes anónimos compartiendo identidad.
 
 Debe terminar con `0 hallazgos`.
 
@@ -216,6 +217,7 @@ Resultado de referencia con 250 espectadores: pujas p95 ≈ 12 ms, difusión a t
 server.js            HTTP: API REST, archivos estáticos, subida de imágenes, WebSocket /ws
 src/market.js        Lógica de negocio (subastas, pedidos, comisiones, ganancias…)
 src/realtime.js      Salas por transmisión, avisos por usuario, señalización WebRTC
+src/turn.js          Servidor TURN integrado (relevo de video para redes difíciles)
 src/db.js            Esquema SQLite (node:sqlite) y transacciones
 src/money.js         Centavos, incrementos de puja, comisión
 src/payments.js      Proveedor Stripe (Checkout, Connect, transferencias, reembolsos, webhooks) y simulado
@@ -233,6 +235,28 @@ scripts/seed.js      Datos e ilustraciones de demostración
 - Instalar: `powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1 -PublicUrl https://…`
 - Activar pagos: `powershell -ExecutionPolicy Bypass -File scripts\set-stripe-keys.ps1`
 - **Actualizar** a la última versión: `powershell -ExecutionPolicy Bypass -File scripts\update-windows.ps1` (respalda la base, actualiza, reinicia y, si la versión nueva no arranca, regresa sola a la anterior).
+
+### Relevo de video (TURN)
+
+El video va directo del celular del vendedor al de cada espectador. En algunas redes (datos móviles con NAT estricto, Wi-Fi de oficina u hotel) esa conexión directa no pasa y el espectador no ve la cámara. Para esos casos la app trae **su propio servidor TURN**: el video se reenvía por tu PC solo cuando la conexión directa falla (la mayoría sigue yendo directo).
+
+Activarlo (una sola vez, en la PC, desde la carpeta `marketplace`):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\setup-turn.ps1
+```
+
+El script publica `turns:<tu-pc>.ts.net:10000` con Tailscale Funnel (TLS en el puerto 10000 → `127.0.0.1:3478`). **No toca el 443 de Mostrador ni el 8443 de la app**: si el 10000 ya está ocupado, se detiene sin cambiar nada. Después agrega `TURN_URL` al `.env`, reinicia la app y corre el diagnóstico. Para revisarlo cuando quieras: `npm run turn:check`. El uso se ve en **Administración → Sistema**.
+
+Cómo está protegido:
+- **Relevo cerrado:** solo reenvía entre conexiones de la propia app (vendedor ↔ espectador). Nunca envía paquetes a otras direcciones (ni a tu red local ni a internet), así que no sirve como proxy abierto y no hay que abrir puertos ni tocar el firewall de Windows.
+- **Credenciales temporales** (6 h) firmadas con un secreto que se genera solo en `data\turn-secret`; nunca salen del servidor.
+- Máximo 4 conexiones de relevo por persona, 300 en total, 6 Mbps por conexión; los paquetes que no caben se descartan para que un espectador lento no sature la PC.
+- Con `--proxy-protocol=2`, Tailscale le pasa a la app la IP real de cada espectador.
+
+Ancho de banda: cada espectador que use el relevo consume en tu PC lo mismo que el video de ese espectador (≈1 a 2.5 Mbps de subida). El vendedor ve en sus herramientas cuántas personas ven su video y cuántas van por relevo. Para probar forzando el relevo en un navegador: en la consola, `localStorage.setItem('rl-relay','1')` y recarga (`removeItem` para quitarlo).
+
+Variables opcionales: `TURN_LISTEN` (por defecto `127.0.0.1:3478`; `off` para usar un coturn externo con `use-auth-secret` y el mismo `TURN_SECRET`), `TURN_SECRET`, `TURN_MAX_KBPS`, `TURN_RELAY_IP`.
 
 ### Dominio propio (Cloudflare Tunnel)
 
@@ -257,7 +281,7 @@ Cada 10 minutos (y al iniciar sesión en Windows) revisa si hay cambios en la ra
 
 ## Antes de producción
 
-1. **Video a escala.** El video usa WebRTC directo del vendedor a cada espectador: bien para decenas de personas. Para cientos o miles usa un servicio (LiveKit, Mux, Amazon IVS, Cloudflare Stream) y un servidor TURN.
+1. **Video a escala.** El video usa WebRTC directo del vendedor a cada espectador (con relevo TURN integrado para redes difíciles): bien para decenas de personas. Para cientos o miles usa un servicio de video (LiveKit, Mux, Amazon IVS) que reparta la transmisión desde la nube.
 2. **Un solo proceso.** SQLite y los límites de tasa viven en el proceso: para varias instancias migra a PostgreSQL y Redis.
 3. **Stripe en México:** revisa con Stripe que tu plataforma quede aprobada para Connect con cargos y transferencias separados, y considera que su comisión por cobro sale de tu 5 %.
 4. Respaldos de `data/`, guías de paquetería automáticas, términos y aviso de privacidad del marketplace, y verificación de correo/teléfono.

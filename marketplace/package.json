@@ -14,6 +14,7 @@
     "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js",
     "pentest": "node --disable-warning=ExperimentalWarning scripts/pentest.js",
     "simulate": "node --disable-warning=ExperimentalWarning scripts/simulate.js",
+    "turn:check": "node --disable-warning=ExperimentalWarning scripts/turn-check.js",
     "admin": "node --disable-warning=ExperimentalWarning scripts/make-admin.js",
     "stripe:setup": "node scripts/stripe-setup.js"
   },

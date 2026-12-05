@@ -169,6 +169,8 @@
     return data;
   }
 
+  // Credenciales de video (TURN) reutilizables entre shows mientras no venzan ni cambie la cuenta.
+  const iceCache = { cfg: null, exp: 0, uid: null };
   /** "1 venta" / "3 ventas" */
   const pl = (n, one, many) => `${n} ${Number(n) === 1 ? one : many}`;
 
@@ -679,6 +681,7 @@
       ${show.cover ? `<img class="stage-cover" src="${esc(show.cover)}" alt="">` : `<div class="stage-cover">${poster(show.title, show.category)}</div>`}
       <video id="vid" playsinline autoplay muted hidden></video>
       <div class="stage-shade"></div>
+      <div class="vnote" id="vnote" hidden></div>
       <button class="unmute-cta" id="unmute" hidden>${I.mute}<span>Toca para escuchar</span></button>
       <div class="stage-top">
         <button class="icon-btn" data-back aria-label="Salir" style="background:rgba(0,0,0,.4);border-radius:50%">${I.back}</button>
@@ -710,7 +713,7 @@
         <div id="gws" class="stack" style="gap:8px"></div>
         <div id="flash"></div>
         <div id="auc"></div>
-        ${isOwner ? '<div class="host-tools" id="tools"></div>' : ''}
+        ${isOwner ? '<div class="vstats" id="vstats" hidden></div><div class="host-tools" id="tools"></div>' : ''}
         <form class="chatbar" id="chatf"><input name="body" maxlength="300" placeholder="Di algo…" autocomplete="off" enterkeyhint="send"><button class="btn primary" aria-label="Enviar">Enviar</button></form>
       </div>
     </div>`;
@@ -1253,8 +1256,37 @@
     }
 
     // ── Video en vivo (WebRTC, malla anfitrión → espectadores) ──
-    const ICE = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] };
     const peers = new Map();
+    // Servidores ICE: STUN + nuestro TURN con credenciales temporales (se piden al servidor y se
+    // reutilizan hasta poco antes de vencer). Si falla, se sigue con STUN: el video directo funciona igual.
+    async function iceConfig() {
+      const c = iceCache;
+      const uid = state.me ? state.me.id : null;
+      if (!c.cfg || Date.now() > c.exp || c.uid !== uid) {
+        c.uid = uid;
+        try {
+          const r = await api('GET', '/api/rtc/ice');
+          c.cfg = { iceServers: r.iceServers }; c.exp = Date.now() + Math.max(60, (r.ttl || 3600) - 600) * 1000;
+        } catch { c.cfg = { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }] }; c.exp = Date.now() + 60_000; }
+      }
+      let relayOnly = false;
+      try { relayOnly = localStorage.getItem('rl-relay') === '1'; } catch { /* privado */ }
+      return relayOnly ? { ...c.cfg, iceTransportPolicy: 'relay' } : c.cfg; // rl-relay=1: prueba forzando el relevo
+    }
+    /** "relay" si el video va por nuestro TURN, "direct" si va directo entre celulares. */
+    async function routeOf(pc) {
+      try {
+        const st = await pc.getStats();
+        let pair = null;
+        st.forEach((r) => { if (r.type === 'transport' && r.selectedCandidatePairId) pair = st.get(r.selectedCandidatePairId); });
+        if (!pair) st.forEach((r) => { if (r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded') pair = r; });
+        if (!pair) return null;
+        const l = st.get(pair.localCandidateId); const rm = st.get(pair.remoteCandidateId);
+        return (l && l.candidateType === 'relay') || (rm && rm.candidateType === 'relay') ? 'relay' : 'direct';
+      } catch { return null; }
+    }
+    const videoNote = (text) => { const n = $('#vnote'); if (!n) return; n.textContent = text; n.hidden = !text; };
+    let vRetries = 0;
     let localStream = null;
     let hostCid = null;
     const showVideo = (on) => { vid.hidden = !on; $('#b-sound').hidden = !on || isOwner; if (!on) $('#unmute').hidden = true; };
@@ -1312,6 +1344,22 @@
       rtSend({ type: 'rtc', broadcast: true, signal: { kind: 'host-ready' } });
       renderTools();
     }
+    // Para el vendedor: cuántos ven su video y cuántos van por relevo (TURN).
+    let statsBusy = false;
+    async function hostVideoStats() {
+      const el = $('#vstats');
+      if (!el || statsBusy) return;
+      if (!localStream) { el.hidden = true; return; }
+      statsBusy = true;
+      const live = [...peers.values()].filter((pc) => pc.connectionState === 'connected');
+      const routes = await Promise.all(live.map(routeOf));
+      statsBusy = false;
+      const relay = routes.filter((r) => r === 'relay').length;
+      const connecting = [...peers.values()].filter((pc) => ['new', 'connecting'].includes(pc.connectionState)).length;
+      el.hidden = false;
+      el.innerHTML = `🎥 <b>${pl(live.length, 'persona ve', 'personas ven')}</b> tu video${relay ? ` · ${relay} por relevo` : ''}${connecting ? ` · ${connecting} conectando` : ''}`;
+    }
+    timers.push(setInterval(hostVideoStats, 4000));
     function stopCamera() {
       if (!localStream) return;
       localStream.getTracks().forEach((t) => t.stop());
@@ -1326,8 +1374,13 @@
     }
     async function hostOffer(cid) {
       if (peers.has(cid)) peers.get(cid).close();
-      const pc = new RTCPeerConnection(ICE);
+      const pc = new RTCPeerConnection(await iceConfig());
+      if (!localStream) { pc.close(); return; }
       peers.set(cid, pc);
+      pc.onconnectionstatechange = () => {
+        if (['failed', 'closed'].includes(pc.connectionState) && peers.get(cid) === pc) { peers.delete(cid); pc.close(); }
+        hostVideoStats();
+      };
       localStream.getTracks().forEach((t) => pc.addTrack(t, localStream));
       pc.onicecandidate = (e) => { if (e.candidate) rtSend({ type: 'rtc', to: cid, signal: { kind: 'ice', candidate: e.candidate } }); };
       await pc.setLocalDescription(await pc.createOffer());
@@ -1335,7 +1388,7 @@
     }
     async function viewerAnswer(from, sdp) {
       if (peers.has('host')) peers.get('host').close();
-      const pc = new RTCPeerConnection(ICE);
+      const pc = new RTCPeerConnection(await iceConfig());
       peers.set('host', pc);
       hostCid = from;
       pc.ontrack = (e) => {
@@ -1345,7 +1398,32 @@
         playWithSound();
       };
       pc.onicecandidate = (e) => { if (e.candidate) rtSend({ type: 'rtc', to: from, signal: { kind: 'ice', candidate: e.candidate } }); };
-      pc.onconnectionstatechange = () => { if (['failed', 'closed'].includes(pc.connectionState)) showVideo(false); };
+      // Si falla (o se queda "conectando" porque el relevo no responde), se pide otra oferta
+      // con espera creciente; tras 6 intentos se avisa al espectador.
+      const retry = () => {
+        if (peers.get('host') !== pc) return;
+        clearTimeout(pc.watch); clearTimeout(pc.dcTimer);
+        pc.close(); peers.delete('host');
+        if (vRetries < 6 && show.status === 'live') {
+          vRetries++;
+          videoNote('📡 Reconectando el video…');
+          setTimeout(() => { if (!peers.has('host')) rtSend({ type: 'rtc', signal: { kind: 'want' } }); }, Math.min(8000, 1500 * vRetries));
+        } else { showVideo(false); videoNote('📡 No pudimos conectar el video. Revisa tu internet y vuelve a entrar.'); }
+      };
+      pc.watch = setTimeout(() => { if (pc.connectionState !== 'connected') retry(); }, 10000);
+      pc.onconnectionstatechange = () => {
+        const st = pc.connectionState;
+        if (peers.get('host') !== pc) return;
+        clearTimeout(pc.dcTimer);
+        // Un corte breve (cambio de Wi-Fi a datos) se recupera solo; si dura más de 8 s, se reconecta.
+        if (st === 'disconnected') { pc.dcTimer = setTimeout(() => { if (pc.connectionState === 'disconnected') retry(); }, 8000); return; }
+        if (st === 'connected') {
+          clearTimeout(pc.watch);
+          vRetries = 0; videoNote('');
+          routeOf(pc).then((r) => { window.__rlVideoRoute = r; if (r === 'relay') console.info('Video por relevo (TURN)'); });
+        } else if (st === 'failed') retry();
+        else if (st === 'closed') showVideo(false);
+      };
       await pc.setRemoteDescription(sdp);
       await pc.setLocalDescription(await pc.createAnswer());
       rtSend({ type: 'rtc', to: from, signal: { kind: 'answer', sdp: pc.localDescription } });
@@ -4226,6 +4304,13 @@
             <div class="stat ${d.errors5xx ? 'warn' : ''}"><div class="small muted">Errores internos</div><div class="v">${d.errors5xx}</div><div class="small muted">desde que encendió</div></div>
           </div>
           ${d.realtime.rooms.length ? `<h3 class="sys-h">En vivo ahora</h3><div class="list">${d.realtime.rooms.slice(0, 10).map((r) => `<a class="item" href="#/show/${r.showId}"><span class="live-dot"></span><span class="grow">Show #${r.showId}</span><b>${pl(r.viewers, 'espectador', 'espectadores')}</b></a>`).join('')}</div>` : ''}
+          <h3 class="sys-h">Relevo de video (TURN)</h3>
+          ${d.turn ? `<div class="list"><div class="item"><span class="grow">Estado</span><b>${d.turn.builtIn ? '🟢 Activo' : d.turn.external ? '🔗 Servidor externo' : '🔴 No arrancó'}</b></div>
+            <div class="item"><span class="grow">Dirección pública</span><b class="small" style="word-break:break-all">${esc(d.turn.urls.join(', '))}</b></div>
+            ${d.turn.builtIn ? `<div class="item"><span class="grow">Usándolo ahora</span><b>${pl(d.turn.users, 'persona', 'personas')}</b></div>
+            <div class="item"><span class="grow">Video reenviado</span><b>${mb(d.turn.relayedBytes)}</b></div>
+            ${d.turn.authFailures ? `<div class="item"><span class="grow">Credenciales rechazadas</span><b>${d.turn.authFailures}</b></div>` : ''}` : ''}</div>`
+    : '<p class="small muted">Sin configurar: quien tenga una red muy restrictiva puede no ver el video. En la PC ejecuta <b>scripts\\setup-turn.ps1</b>.</p>'}
           <h3 class="sys-h">Base de datos</h3>
           <div class="list"><div class="item"><span class="grow">Tamaño</span><b>${mb(d.db.size)}</b></div>
             <div class="item"><span class="grow">Último respaldo</span><b class="${backupAge == null || backupAge > 26 * 3600000 ? 'bad-t' : ''}">${d.db.backupsEnabled ? (backupAge == null ? 'Ninguno aún' : `hace ${dur(backupAge)}`) : 'Desactivados'}</b></div>

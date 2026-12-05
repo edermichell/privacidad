@@ -6,6 +6,7 @@ const { monitorEventLoopDelay } = require('node:perf_hooks');
 const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const { open } = require('./src/db');
+const { createTurnServer, turnCredentials } = require('./src/turn');
 const { createMarket, AppError } = require('./src/market');
 const { createBreachCheck } = require('./src/breach');
 const { createCaptcha } = require('./src/captcha');
@@ -88,6 +89,8 @@ function createApp({
   requireCardToBid = null,
   ai = null,
   push = undefined, // por defecto: push con claves VAPID en DATA_DIR; null lo desactiva
+  // Video en vivo cuando la conexión directa falla: { urls: ['turns:host:10000?transport=tcp'], listen: '127.0.0.1:3478', secret?, relayIp? }
+  turn = null,
 } = {}) {
   const uploadsDir = path.join(dataDir, 'uploads');
   fs.mkdirSync(uploadsDir, { recursive: true });
@@ -125,6 +128,24 @@ function createApp({
     ...(newSellerHoldMs != null ? { newSellerHoldMs } : {}),
   });
   market.resumeAuctions();
+  // ── TURN: relevo de video para quien no logra conexión directa (NAT estricto, redes de oficina).
+  // El secreto firma credenciales temporales; se genera una vez y queda en DATA_DIR (o TURN_SECRET).
+  let turnSecret = null; let turnServer = null;
+  const turnUrls = turn && Array.isArray(turn.urls) ? turn.urls.filter(Boolean) : [];
+  if (turnUrls.length) {
+    turnSecret = turn.secret;
+    if (!turnSecret) {
+      const f = path.join(dataDir, 'turn-secret');
+      try { turnSecret = fs.readFileSync(f, 'utf8').trim(); } catch { /* aún no existe */ }
+      if (!turnSecret) { turnSecret = crypto.randomBytes(32).toString('base64url'); fs.writeFileSync(f, turnSecret, { mode: 0o600 }); }
+    }
+    if (turn.listen) {
+      const [host, port] = String(turn.listen).includes(':') ? [turn.listen.slice(0, turn.listen.lastIndexOf(':')), Number(turn.listen.slice(turn.listen.lastIndexOf(':') + 1))] : ['127.0.0.1', Number(turn.listen)];
+      turnServer = createTurnServer({ secret: turnSecret, ...(turn.relayIp ? { relayIp: turn.relayIp } : {}), ...(turn.maxKbps ? { maxKbps: turn.maxKbps } : {}) });
+      turnServer.listen(port, host).catch((e) => { console.error(`TURN: no se pudo abrir ${host}:${port}:`, e.message); turnServer = null; });
+    }
+  }
+  const STUN = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
   // ── Salud del servidor (Administración → Sistema): retardo del event loop, peticiones y errores recientes.
   const startedAt = Date.now();
   const loopDelay = monitorEventLoopDelay({ resolution: 20 });
@@ -364,6 +385,15 @@ function createApp({
   route('POST', '/api/messages/:userId', ({ user, params, body }) => market.sendMessage(user.id, params.userId, body.body), { rate: 'dm' });
 
   route('GET', '/api/admin/overview', ({ user }) => market.adminOverview(user.id));
+  // Servidores ICE para el video. Con TURN, cada quien recibe credenciales temporales (6 h) ligadas
+  // a su cuenta o, si no inició sesión, a una huella de su IP: así se aplican los límites por usuario.
+  route('GET', '/api/rtc/ice', ({ user, req }) => {
+    limit('api', `ice:${ipOf(req)}`);
+    if (!turnSecret) return { iceServers: STUN, relay: false };
+    const id = user ? `u${user.id}` : `g${crypto.createHash('sha256').update(`${ipOf(req)}|${turnSecret}`).digest('hex').slice(0, 12)}`;
+    const c = turnCredentials(turnSecret, id);
+    return { iceServers: [...STUN, { urls: turnUrls, username: c.username, credential: c.credential }], ttl: c.ttl, relay: true };
+  }, pub);
   route('GET', '/api/admin/system', ({ user }) => {
     market.assertAdmin(user.id);
     const mem = process.memoryUsage();
@@ -375,7 +405,7 @@ function createApp({
       version: VERSION, node: process.version, startedAt, uptime: Date.now() - startedAt,
       memory: { rss: mem.rss, heapUsed: mem.heapUsed, heapTotal: mem.heapTotal },
       loop, requests: metrics.requests, errors5xx: metrics.errors5xx, recentErrors: metrics.recentErrors,
-      realtime: hub.stats(), db: { size: dbSize, backups: backupsCount, lastBackup: lastBackup || null, backupsEnabled: !!backups },
+      realtime: hub.stats(), turn: turnSecret ? { urls: turnUrls, builtIn: !!turnServer, external: !turn.listen, ...(turnServer ? turnServer.stats() : {}) } : null, db: { size: dbSize, backups: backupsCount, lastBackup: lastBackup || null, backupsEnabled: !!backups },
       health: loop.p99 > 200 ? 'bad' : loop.p99 > 60 ? 'warn' : 'ok',
     };
   });
@@ -667,6 +697,7 @@ function createApp({
   });
 
   server.on('close', () => {
+    if (turnServer) turnServer.close();
     market.stop();
     hub.close();
     clearInterval(sweepTimer);
@@ -674,7 +705,7 @@ function createApp({
     db.close();
   });
 
-  return { server, market, db, hub };
+  return { server, market, db, hub, turn: turnServer };
 }
 
 /** Lee y valida la configuración del entorno. Falla al arrancar si algo inseguro queda mal configurado. */
@@ -748,6 +779,18 @@ function configFromEnv(env = process.env) {
       ? require('./src/ai').createAiSupport({ apiKey: env.ANTHROPIC_API_KEY, model: env.AI_SUPPORT_MODEL || undefined })
       : null,
     payments,
+    // TURN para el video: TURN_URL=turns:mi-pc.ts.net:10000?transport=tcp (ver scripts/setup-turn.ps1).
+    // TURN_LISTEN=off usa un TURN externo (coturn con use-auth-secret y el mismo TURN_SECRET).
+    turn: env.TURN_URL ? {
+      urls: String(env.TURN_URL).split(',').map((x) => x.trim()).filter(Boolean).map((u) => {
+        if (!/^turns?:[^\s]+$/.test(u)) throw new Error(`TURN_URL: "${u}" debe empezar con turn: o turns:`);
+        return u;
+      }),
+      secret: env.TURN_SECRET || undefined,
+      listen: env.TURN_LISTEN === 'off' ? null : env.TURN_LISTEN || '127.0.0.1:3478',
+      relayIp: env.TURN_RELAY_IP || undefined,
+      maxKbps: env.TURN_MAX_KBPS ? Number(env.TURN_MAX_KBPS) : undefined,
+    } : null,
   };
 }
 
