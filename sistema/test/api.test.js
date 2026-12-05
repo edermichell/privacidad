@@ -626,6 +626,27 @@ test('rentabilidad por juego con horas registradas', async () => {
   assert.equal((await req('GET', '/api/rentabilidad?desde=2026-10&hasta=2026-09')).status, 400);
 });
 
+test('flujo de caja proyectado', async () => {
+  const hoyISO = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const en = (n) => { const d = new Date(hoyISO + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+  assert.equal((await req('PUT', '/api/flujo/saldo', { saldo: 'mucho' })).status, 400);
+  await req('PUT', '/api/flujo/saldo', { saldo: 1000000 });
+  const base = (await req('GET', '/api/flujo?estimados=0')).data;
+  assert.equal(base.saldoHoy, 1000000);
+  const cli = (await req('POST', '/api/r/terceros', { nombre: 'Publisher Flujo', tipo: 'Cliente' })).data;
+  await req('POST', '/api/r/facturas', { fecha: hoyISO, vencimiento: en(10), tercero_id: cli.id, concepto: 'Hito 2', subtotal: 5000000, iva_pct: '0' });
+  await req('POST', '/api/r/cuentas_pagar', { tercero_id: cli.id, concepto: 'Servidor grande', categoria: '5196 Diversos', fecha: hoyISO, vencimiento: en(3), subtotal: 9000000 });
+  const d = (await req('GET', '/api/flujo?estimados=0')).data;
+  const todos = d.semanas.flatMap((w) => w.items);
+  assert.ok(todos.some((i) => i.tipo === 'entrada' && i.valor === 5000000 && i.fecha === en(10)));
+  assert.ok(todos.some((i) => i.tipo === 'salida' && i.valor === 9000000));
+  assert.ok(todos.some((i) => /^Nómina/.test(i.concepto)), 'incluye la nómina');
+  assert.ok(d.primeraNegativa, 'detecta que la caja queda en negativo');
+  // Un movimiento real después del saldo informado lo ajusta
+  await req('POST', '/api/r/movimientos', { fecha: hoyISO, tipo: 'Gasto', categoria: '5196 Diversos', descripcion: 'x', valor: 100 });
+  assert.equal((await req('GET', '/api/flujo?estimados=0')).data.saldoHoy, 1000000, 'el mismo día del saldo no se descuenta dos veces');
+});
+
 test('cambio de contraseña y bloqueo por intentos', async () => {
   assert.equal((await req('POST', '/api/cambiar-clave', { actual: 'mala', nueva: 'OtraClave999' })).status, 400);
   assert.equal((await req('POST', '/api/cambiar-clave', { actual: 'Clave12345x', nueva: 'OtraClave999' })).status, 200);

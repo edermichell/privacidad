@@ -588,6 +588,7 @@
     const ti = puede('juegos') ? await api('GET', '/api/ventas/tienda?dias=8').catch(() => null) : null;
     const st = puede('contabilidad') ? await api('GET', '/api/ventas/stripe?dias=8').catch(() => null) : null;
     const rt1 = ti && ti.ventas.length ? resumenTienda(ti, 1) : null, rt7 = ti && ti.ventas.length ? resumenTienda(ti, 7) : null;
+    const fl = puede('contabilidad') ? await api('GET', '/api/flujo?semanas=13').catch(() => null) : null;
     const C = {};
     for (const n of ['movimientos', 'empleados', 'facturas', 'contratos', 'campanas', 'juegos', 'documentos', 'tareas']) C[n] = vis.includes(n) ? S.cache[n] : [];
     const mes = mesActual(), anio = mes.slice(0, 4);
@@ -613,6 +614,8 @@
 
     el.innerHTML = `
       <h1>Hola, ${esc(S.yo.nombre.split(' ')[0])} 👋</h1><p class="muted">Resumen de ${esc(S.config.razon_social)} · ${esc(fperiodo(mes))}</p>
+      ${fl && fl.fechaSaldo && fl.primeraNegativa ? `<div class="alerta bad">💧 La caja proyectada quedaría en negativo la semana del <b>${esc(fdate(fl.primeraNegativa))}</b>. <a href="#/contabilidad/flujo">Ver flujo de caja</a></div>` : ''}
+      ${fl && fl.fechaSaldo ? `<div class="kpis">${kpi('Caja hoy', money(fl.saldoHoy), 'Bancos + movimientos')}${kpi('Caja en 4 semanas', money(fl.semanas[3].final), '<a href="#/contabilidad/flujo">proyección</a>', fl.semanas[3].final >= 0 ? 'ok' : 'bad')}</div>` : ''}
       ${ur ? `<div class="kpis">
         ${kpi('Unity Ads hoy', usd(ur.hoy.usd), `≈ ${money(ur.hoy.usd * uni.trm)} · ${NUM.format(ur.hoy.vistas)} vistas`, 'ok')}
         ${kpi('Unity Ads ayer', usd(ur.ayer.usd), `eCPM ${ecpm(ur.ayer)}`)}
@@ -662,13 +665,14 @@
 
   // ───────────────────────── Contabilidad ─────────────────────────
   VISTAS.contabilidad = async (el, [sub = 'movimientos']) => {
-    el.innerHTML = tabs(el, 'contabilidad', [['movimientos', 'Libro'], ['pagar', '📥 Cuentas por pagar'], ['banco', '🏦 Banco'], ['stripe', '💳 Stripe'], ['presupuesto', '🎯 Presupuesto'], ['resultados', 'Estado de resultados'], ['impuestos', 'IVA y retenciones']], sub) + '<div id="cv"></div>';
+    el.innerHTML = tabs(el, 'contabilidad', [['movimientos', 'Libro'], ['pagar', '📥 Cuentas por pagar'], ['flujo', '💧 Flujo de caja'], ['banco', '🏦 Banco'], ['stripe', '💳 Stripe'], ['presupuesto', '🎯 Presupuesto'], ['resultados', 'Estado de resultados'], ['impuestos', 'IVA y retenciones']], sub) + '<div id="cv"></div>';
     const cv = $('#cv', el);
     if (sub === 'resultados') return estadoResultados(cv);
     if (sub === 'impuestos') return impuestos(cv);
     if (sub === 'pagar') return cuentasPagar(cv);
     if (sub === 'banco') return importarBanco(cv);
     if (sub === 'stripe') return vistaStripe(cv);
+    if (sub === 'flujo') return vistaFlujo(cv);
     if (sub === 'presupuesto') return presupuesto(cv);
     const ini = mesActual();
     await vistaRecurso(cv, 'movimientos', {
@@ -733,6 +737,36 @@
     }
     csv(`libro-diario-${etiqueta || 'todo'}.csv`, ['Fecha', 'Comprobante', 'Cuenta', 'Nombre de la cuenta', 'NIT tercero', 'Tercero', 'Descripción', 'Débito', 'Crédito'], out);
     toast(`Exportadas ${out.length} líneas (débitos = créditos). Revíselas con su contador.`);
+  }
+
+  async function vistaFlujo(el) {
+    const ed = puede('contabilidad', 'editar');
+    el.innerHTML = `<div class="toolbar">
+      ${ed ? '<form id="fs" class="toolbar" style="margin:0"><label class="check">Saldo hoy en bancos <input name="saldo" type="number" step="1" style="width:170px" required></label><button class="primary" type="submit">Actualizar</button></form>' : ''}
+      <span class="grow"></span><label class="check small"><input type="checkbox" id="est" checked> Incluir estimados (promedios)</label>
+      <label class="check small">Horizonte <select id="sem"><option value="5">5 semanas</option><option value="13" selected>13 semanas</option><option value="26">26 semanas</option></select></label></div><div id="fv"></div>`;
+    const pintar = async () => {
+      let d;
+      try { d = await api('GET', `/api/flujo?semanas=${$('#sem', el).value}&estimados=${$('#est', el).checked ? 1 : 0}`); } catch (e) { return fallo(e); }
+      if ($('#fs', el) && !$('#fs', el).saldo.value) $('#fs', el).saldo.placeholder = String(d.saldoInformado || '');
+      const w = d.semanas;
+      $('#fv', el).innerHTML = `${!d.fechaSaldo ? `<div class="alerta warn">Escriba arriba cuánto dinero hay hoy en las cuentas bancarias de la empresa. A partir de ahí el sistema suma y resta lo que ya registró y lo que viene.</div>` : ''}
+        ${d.primeraNegativa ? `<div class="alerta bad">⚠️ Con lo previsto, la caja quedaría <b>en negativo la semana del ${esc(fdate(d.primeraNegativa))}</b> (mínimo ${money(d.minimo)}). Cobre lo pendiente, aplace pagos o prepare un respaldo.</div>` : d.fechaSaldo ? '<div class="alerta info">✅ Con lo previsto, la caja se mantiene positiva en todo el periodo.</div>' : ''}
+        ${d.vencidos.length ? `<div class="alerta warn small">${d.vencidos.length} pago(s) o cobro(s) ya vencidos se cuentan en la primera semana.</div>` : ''}
+        <div class="kpis">${kpi('Saldo hoy', money(d.saldoHoy), d.fechaSaldo ? `Informado el ${esc(fdate(d.fechaSaldo))} + movimientos del Libro` : 'Sin informar')}${kpi('En 4 semanas', money(w[Math.min(3, w.length - 1)].final), '', w[Math.min(3, w.length - 1)].final >= 0 ? 'ok' : 'bad')}${kpi(`Al final (${w.length} sem.)`, money(w[w.length - 1].final), '', w[w.length - 1].final >= 0 ? 'ok' : 'bad')}${kpi('Punto más bajo', money(d.minimo), '', d.minimo >= 0 ? '' : 'bad')}</div>
+        <div class="card"><h2>Entradas y salidas por semana</h2>${graficoBarras(w.map((x) => x.desde), [{ nombre: 'Entradas', clase: 's1', valores: w.map((x) => x.entradas) }, { nombre: 'Salidas', clase: 's2', valores: w.map((x) => x.salidas) }], { titulo: 'Entradas y salidas de caja por semana', etiqueta: (x) => `${Number(x.slice(8))}/${Number(x.slice(5, 7))}`, periodo: (x) => `Semana del ${fdate(x)}`, cadaN: w.length > 13 ? 2 : 0 })}</div>
+        <div class="tabla-wrap"><table><thead><tr><th>Semana</th><th class="num">Saldo inicial</th><th class="num">Entradas</th><th class="num">Salidas</th><th class="num">Saldo final</th><th></th></tr></thead><tbody>
+        ${w.map((x, i) => `<tr><td>${esc(fdate(x.desde))} – ${esc(fdate(x.hasta))}</td><td class="num">${money(x.inicial)}</td><td class="num" style="color:var(--ok)">${money(x.entradas)}</td><td class="num" style="color:var(--bad)">${money(x.salidas)}</td><td class="num"><b style="color:var(--${x.final >= 0 ? 'text' : 'bad'})">${money(x.final)}</b></td><td>${x.items.length ? `<button class="sm" data-sem="${i}">Detalle (${x.items.length})</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
+        <p class="small muted">Seguro: cobros y cuentas por pagar registrados, prima y cesantías pendientes, nómina (según la última liquidada) y PILA. Estimado: promedio de los últimos 3 meses de ingresos de plataformas y de gastos habituales. Es una guía para decidir, no una garantía.</p>`;
+      $$('[data-sem]', el).forEach((b) => b.addEventListener('click', () => {
+        const x = w[Number(b.dataset.sem)];
+        modal(`Semana del ${fdate(x.desde)}`, `<div class="tabla-wrap"><table><thead><tr><th>Fecha</th><th>Concepto</th><th class="num">Valor</th></tr></thead><tbody>${x.items.map((i) => `<tr><td>${esc(fdate(i.fecha))}${i.vencido ? ' <span class="badge bad">vencido</span>' : ''}</td><td>${esc(i.concepto)} ${i.clase === 'estimado' ? '<span class="badge">estimado</span>' : ''}</td><td class="num" style="color:var(--${i.tipo === 'entrada' ? 'ok' : 'bad'})">${i.tipo === 'entrada' ? '+' : '−'} ${money(i.valor)}</td></tr>`).join('')}</tbody></table></div>`);
+      }));
+    };
+    await pintar();
+    $('#est', el).addEventListener('change', pintar);
+    $('#sem', el).addEventListener('change', pintar);
+    $('#fs', el)?.addEventListener('submit', async (e) => { e.preventDefault(); try { await api('PUT', '/api/flujo/saldo', { saldo: e.target.saldo.value }); e.target.saldo.value = ''; toast('Saldo actualizado'); pintar(); } catch (err) { fallo(err); } });
   }
 
   async function vistaStripe(el) {
