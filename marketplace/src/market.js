@@ -670,6 +670,10 @@ function createMarket({
     return { ok: true };
   }
 
+  function hasActiveShow(userId) {
+    return !!db.get("SELECT 1 FROM shows WHERE seller_id = ? AND status IN ('live','scheduled') LIMIT 1", userId);
+  }
+
   function userByToken(token) {
     if (!token || typeof token !== 'string' || token.length > 100) return null;
     const h = sha256(token);
@@ -1220,8 +1224,33 @@ function createMarket({
     const rows = new Map(db.all(`SELECT * FROM listings WHERE seller_id = ? AND id IN (${ids.map(() => '?').join(',')})`, s.seller_id, ...ids).map((l) => [l.id, l]));
     return ids.map((id) => rows.get(id)).filter((l) => l && (l.status === 'available' || l.status === 'in_auction') && l.quantity > 0).map(listingOut);
   }
+  const interestOf = (ids) => {
+    if (!ids.length) return new Map();
+    return new Map(db.all(`SELECT listing_id id, COUNT(*) n FROM favorites WHERE listing_id IN (${ids.map(() => '?').join(',')}) GROUP BY listing_id`, ...ids).map((r) => [r.id, r.n]));
+  };
   function getQueue(sellerId, showId) {
-    return { queue: queueOut(ownShow(sellerId, showId)) };
+    const queue = queueOut(ownShow(sellerId, showId));
+    const fav = interestOf(queue.map((l) => l.id));
+    return { queue: queue.map((l) => ({ ...l, interested: fav.get(l.id) || 0 })) };
+  }
+  /**
+   * "Próximos en este show" para los espectadores: lo que el vendedor tiene en cola (sin lo que se
+   * está subastando), con cuántas personas lo marcaron "Me interesa".
+   */
+  function upcomingItems(showId, viewerId) {
+    const s = mustShow(showId);
+    if (s.status === 'ended') return { items: [] };
+    const list = queueOut(s).filter((l) => l.status === 'available').slice(0, 12);
+    const ids = list.map((l) => l.id);
+    const fav = interestOf(ids);
+    const mine = viewerId && ids.length
+      ? new Set(db.all(`SELECT listing_id id FROM favorites WHERE user_id = ? AND listing_id IN (${ids.map(() => '?').join(',')})`, viewerId, ...ids).map((r) => r.id)) : new Set();
+    return {
+      items: list.map((l) => ({
+        id: l.id, title: l.title, image: l.image, category: l.category, condition: l.condition,
+        startBid: l.startBid ?? l.price, quantity: l.quantity, interested: fav.get(l.id) || 0, mine: mine.has(l.id),
+      })),
+    };
   }
   function setQueue(sellerId, showId, { listingIds } = {}) {
     const s = ownShow(sellerId, showId);
@@ -1321,8 +1350,19 @@ function createMarket({
     schedule(out);
     const payload = auctionOut(out);
     hub.toShow(s.id, { type: 'auction', auction: payload });
+    // A quien marcó "Me interesa" (favoritos) le avisamos que ya se está subastando: una vez por show.
+    const key = `${s.id}:${out.listing_id}`;
+    if (!liveFavNotified.has(key)) {
+      liveFavNotified.add(key);
+      if (liveFavNotified.size > 5000) liveFavNotified.clear();
+      const seller = userById(sellerId);
+      for (const f of db.all('SELECT user_id FROM favorites WHERE listing_id = ? AND user_id != ? LIMIT 500', out.listing_id, sellerId)) {
+        notify(f.user_id, `🔨 ¡Ya se subasta "${payload.title}"! Entra al live de @${seller.username}: ${out.duration} s, desde ${money(out.start_bid)}.`, `#/show/${s.id}`);
+      }
+    }
     return payload;
   }
+  const liveFavNotified = new Set();
 
   // ───────────────────────── Puja automática (proxy) ─────────────────────────
   /** Registra una puja y aplica el anti-francotirador. Debe llamarse dentro de db.tx. */
@@ -4248,7 +4288,7 @@ function createMarket({
     deleteShow, createSellerInvite, listSellerInvites, revokeSellerInvite, sellerInviteInfo, redeemSellerInvite,
     requestInvoice, markInvoiceIssued, sellerStatement, showLeaderboard, badgesOf,
     makeOffer, respondOffer, buyerOfferAction, listOffers, saveSearch, listSavedSearches, deleteSavedSearch, matchSavedSearches,
-    cardSetup, cardConfirm, cardRemove, autoCharge, retryCharge, secondChanceOptions, offerSecondChance, setShowNotes, setSlowMode, assertAdmin, getQueue, setQueue, hostStats,
+    cardSetup, cardConfirm, cardRemove, autoCharge, retryCharge, secondChanceOptions, offerSecondChance, setShowNotes, setSlowMode, assertAdmin, getQueue, setQueue, hostStats, upcomingItems, hasActiveShow,
     banUser, listBans, report, adminOverview, adminReports, resolveReport, suspendUser, adminAudit,
     listNotifications, readNotifications, conversations, thread, sendMessage, search, stop,
     showSeller: (id) => { const s = db.get('SELECT seller_id FROM shows WHERE id = ?', Number(id)); return s ? s.seller_id : null; },

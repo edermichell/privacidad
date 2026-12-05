@@ -146,10 +146,11 @@ const errorAttr = (code) => { const reason = Buffer.from(ERR_TEXT[code] || 'Erro
  * @param {string} o.secret          secreto compartido para las credenciales temporales
  * @param {string} [o.relayIp]       IP que se anuncia como dirección de relevo (solo informativa: el relevo es interno)
  * @param {number} [o.maxAllocations] asignaciones simultáneas en total
- * @param {number} [o.perUser]       asignaciones simultáneas por usuario (un vendedor con varias pestañas, etc.)
+ * @param {number} [o.perUser]       asignaciones simultáneas por usuario (un comprador con varias pestañas, etc.)
+ * @param {number} [o.perHost]       asignaciones simultáneas para quien transmite (credencial "h…"): una por espectador
  * @param {number} [o.maxKbps]       ancho de banda máximo por asignación (kbit/s)
  */
-function createTurnServer({ secret, relayIp = lanIPv4(), maxAllocations = 300, perUser = 4, maxKbps = 6000, maxConnections = 600, maxPerIp = 30, now = () => Date.now() } = {}) {
+function createTurnServer({ secret, relayIp = lanIPv4(), maxAllocations = 300, perUser = 4, perHost = 40, maxKbps = 6000, maxConnections = 600, maxPerIp = 30, now = () => Date.now() } = {}) {
   if (!secret) throw new Error('TURN: falta el secreto');
   const allocations = new Map(); // puerto de relevo -> asignación
   const conns = new Set();
@@ -248,7 +249,9 @@ function createTurnServer({ secret, relayIp = lanIPv4(), maxAllocations = 300, p
       const fam = m.get(A.REQUESTED_ADDRESS_FAMILY);
       if (fam && fam[0] !== 0x01) return error(440, [], key);
       if (allocations.size >= maxAllocations) return error(508, [], key);
-      if (userCount(username) >= perUser) return error(486, [], key);
+      // Quien transmite abre una conexión por espectador: su credencial (firmada, "h<id>") tiene más cupo.
+      const cap = username.slice(username.indexOf(':') + 1).startsWith('h') ? perHost : perUser;
+      if (userCount(username) >= cap) return error(486, [], key);
       const port = freePort();
       if (!port) return error(508, [], key);
       const lt = m.get(A.LIFETIME);

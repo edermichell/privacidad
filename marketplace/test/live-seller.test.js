@@ -73,3 +73,33 @@ test('panel del show: vendido, compradores, pujas y audiencia (solo el vendedor)
   assert.equal(st.newFollowers, 1);
   assert.throws(() => s.market.hostStats(s.ana.id, s.show.id), (e) => e.status === 403 || e.status === 404);
 });
+
+test('próximos en el show: públicos, sin lo que se subasta y con "Me interesa" que avisa al salir', (t) => {
+  const s = setup();
+  t.after(() => s.market.stop());
+  const [a, b] = [s.item('Charizard'), s.item('Pikachu')];
+  s.market.setQueue(s.seller.id, s.show.id, { listingIds: [a.id, b.id] });
+  s.market.setFavorite(s.ana.id, b.id, true);
+  s.market.setFavorite(s.beto.id, b.id, true);
+  let up = s.market.upcomingItems(s.show.id, s.ana.id).items;
+  assert.deepEqual(up.map((x) => x.title), ['Charizard', 'Pikachu']);
+  assert.equal(up[1].interested, 2);
+  assert.equal(up[1].mine, true);
+  assert.equal(up[0].mine, false);
+  // Sin datos privados: ni descripción ni vendedor ni estado interno.
+  assert.deepEqual(Object.keys(up[0]).sort(), ['category', 'condition', 'id', 'image', 'interested', 'mine', 'quantity', 'startBid', 'title']);
+  assert.equal(s.market.upcomingItems(s.show.id, null).items[1].mine, false);
+  // El vendedor ve cuántos interesados tiene cada artículo de su cola.
+  assert.equal(s.market.getQueue(s.seller.id, s.show.id).queue[1].interested, 2);
+  // Al subastarse sale de "próximos" y a quienes les interesa les llega el aviso (una vez por show).
+  const before = s.market.listNotifications(s.ana.id).length;
+  const au = s.market.startAuction(s.seller.id, s.show.id, { listingId: b.id, duration: 30 });
+  up = s.market.upcomingItems(s.show.id, s.ana.id).items;
+  assert.deepEqual(up.map((x) => x.title), ['Charizard']);
+  const notes = s.market.listNotifications(s.ana.id);
+  assert.equal(notes.length, before + 1);
+  assert.match(notes[0].body, /Ya se subasta "Pikachu"/);
+  s.market.finishAuction(au.id, { force: true });
+  s.market.startAuction(s.seller.id, s.show.id, { listingId: b.id, duration: 30 });
+  assert.equal(s.market.listNotifications(s.ana.id).length, before + 1);
+});

@@ -142,7 +142,7 @@ test('TURN: relevo entre dos asignaciones (indicaciones y canales)', async (t) =
 });
 
 test('TURN: relevo cerrado (no reenvía a internet ni a la red local) y límites', async (t) => {
-  const { turn, port } = await setup(t, { perUser: 2, maxKbps: 8 }); // 1 KB/s por asignación
+  const { turn, port } = await setup(t, { perUser: 2, perHost: 3, maxKbps: 8 }); // 1 KB/s por asignación
   const a = client(port); t.after(() => a.close());
   const cred = turnCredentials(SECRET, 'u5');
   await a.auth(cred.username, cred.credential);
@@ -160,6 +160,15 @@ test('TURN: relevo cerrado (no reenvía a internet ni a la red local) y límites
   await b.auth(cred.username, cred.credential); await c.auth(cred.username, cred.credential);
   assert.equal((await b.allocate()).cls, 2);
   assert.equal(errCode(await c.allocate()), 486);
+  // Quien transmite (credencial "h…", firmada por el servidor) tiene más cupo: una por espectador.
+  const hc = turnCredentials(SECRET, 'h5'); const hs = [];
+  for (let i = 0; i < 4; i++) { const h = client(port); hs.push(h); t.after(() => h.close()); await h.auth(hc.username, hc.credential); }
+  assert.deepEqual((await Promise.all(hs.slice(0, 3).map((h) => h.allocate()))).map((m) => m.cls), [2, 2, 2]);
+  assert.equal(errCode(await hs[3].allocate()), 486);
+  // Cambiar "u" por "h" en una credencial propia no sirve: la firma ya no coincide.
+  const fake = client(port); t.after(() => fake.close());
+  await fake.auth(cred.username.replace(':u', ':h'), cred.credential);
+  assert.equal(errCode(await fake.allocate()), 401);
   // Ancho de banda: de 10 paquetes de 400 B a 1 KB/s, la mayoría se descarta.
   const r = client(port); t.after(() => r.close());
   const rc = turnCredentials(SECRET, 'u6');
@@ -213,6 +222,13 @@ test('API: /api/rtc/ice entrega credenciales temporales válidas y la configurac
   const c = client(a1.turn.server.address().port); t.after(() => c.close());
   await c.auth(tcfg.username, tcfg.credential);
   assert.equal((await c.allocate()).cls, 2);
+  // Cupo de anfitrión solo para quien tiene un show en vivo o programado
+  const reg = await fetch(`http://127.0.0.1:${a1.server.address().port}/api/auth/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'host_turn', password: 'Clave-Fuerte-2026!' }) });
+  const cookie = reg.headers.get('set-cookie').split(';')[0];
+  const idFor = async () => (await (await fetch(`http://127.0.0.1:${a1.server.address().port}/api/rtc/ice?role=host`, { headers: { cookie } })).json()).iceServers.find((x) => x.username).username.split(':')[1];
+  assert.match(await idFor(), /^u\d+$/);
+  a1.db.run("INSERT INTO shows (seller_id, title, category, status, scheduled_at, created_at) SELECT id, 'Show', 'Pokémon', 'scheduled', 0, 0 FROM users WHERE username = 'host_turn'");
+  assert.match(await idFor(), /^h\d+$/);
   // Validación de TURN_URL
   assert.throws(() => configFromEnv({ TURN_URL: 'https://pc.ts.net:10000' }), /turn: o turns:/);
   const cfg = configFromEnv({ TURN_URL: 'turns:pc.ts.net:10000?transport=tcp', TURN_LISTEN: 'off' });

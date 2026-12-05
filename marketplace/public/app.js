@@ -728,7 +728,9 @@
         <button class="side-btn" id="b-top"><span class="c top-c">🏆</span>Top</button>
         ${show.status === 'live' ? `<div class="react-wrap"><div class="react-picker" id="rpick" hidden>${(data.reactions || []).map((r) => `<button data-r="${r}">${r}</button>`).join('')}</div>
           <button class="side-btn" id="b-react"><span class="c react-c">❤️</span>Reaccionar</button></div>` : ''}
+        ${isOwner ? '' : `<button class="side-btn" id="b-next" hidden><span class="c">📋<i class="side-count" id="b-next-n"></i></span>Próximos</button>`}
         <button class="side-btn" id="b-share"><span class="c">${I.share}</span>Compartir</button>
+        ${isOwner ? '' : '<button class="side-btn" id="b-pip" hidden><span class="c">⧉</span>Flotante</button>'}
         ${isOwner ? '' : `<button class="side-btn" id="b-report"><span class="c">${I.flag}</span>Reportar</button>`}
         <button class="side-btn" id="b-sound" hidden><span class="c">${I.mute}</span>Sonido</button>
       </div></div>
@@ -847,6 +849,44 @@
       $('.hype-l', h).textContent = ['', 'Se calienta', '¡Está prendido!', '¡EN LLAMAS!'][lvl];
     };
     timers.push(setInterval(paintHype, 1000));
+    // Próximos artículos del show (lo que el vendedor tiene en cola) con "Me interesa".
+    let upcoming = [];
+    async function loadUpcoming() {
+      if (isOwner || show.status === 'ended') return;
+      try { upcoming = (await api('GET', `/api/shows/${showId}/upcoming`)).items; } catch { return; }
+      const b = $('#b-next');
+      if (!b) return;
+      b.hidden = !upcoming.length;
+      $('#b-next-n').textContent = upcoming.length ? String(upcoming.length) : '';
+    }
+    let upTimer = null;
+    const upcomingSoon = () => { clearTimeout(upTimer); upTimer = setTimeout(loadUpcoming, 1500); };
+    function upcomingSheet() {
+      const s = sheet(`<h3>📋 Próximos en este show</h3><p class="small muted" style="margin-top:0">Marca <b>Me interesa</b> y te avisamos cuando salga a subasta, aunque no estés viendo.</p><div class="list" id="up-list"></div>`);
+      const paint = () => {
+        $('#up-list', s.el).innerHTML = upcoming.map((l, i) => `<div class="item up-item"><span class="q-pos">${i + 1}</span><div class="thumb">${thumb(l.image, l.category)}</div>
+          <div class="grow" style="min-width:0"><div class="t ellipsis">${esc(l.title)}</div><div class="small muted">Desde ${money(l.startBid)} · ${esc(l.condition || '')}${l.interested ? ` · ❤️ ${l.interested}` : ''}</div></div>
+          <button class="btn sm ${l.mine ? 'ghost on-int' : 'primary'}" data-int="${l.id}">${l.mine ? '✓ Te avisamos' : 'Me interesa'}</button></div>`).join('') || empty('El vendedor aún no anuncia qué sigue');
+      };
+      $('#up-list', s.el).onclick = async (e) => {
+        const b = e.target.closest('[data-int]');
+        if (!b || !requireLogin()) return;
+        const l = upcoming.find((x) => x.id === Number(b.dataset.int));
+        if (!l) return;
+        b.disabled = true;
+        try {
+          const r = await api('POST', `/api/listings/${l.id}/favorite`, { on: !l.mine });
+          l.mine = r.favorited; l.interested = r.favorites;
+          if (l.mine) toast('🔔 Te avisamos cuando salga a subasta', 'ok');
+        } catch (err) { fail(err); }
+        paint();
+      };
+      paint();
+    }
+    const bn = $('#b-next');
+    if (bn) bn.onclick = async () => { await loadUpcoming(); upcomingSheet(); };
+    loadUpcoming();
+
     $('#b-sold').onclick = async () => {
       const d = await api('GET', `/api/shows/${showId}`);
       sheet(`<h3>Vendidos en este show</h3>${d.sold.length ? `<div class="list">${d.sold.map((o) => `<div class="item"><div class="grow"><div class="t">${esc(o.title)}</div><div class="small muted">@${esc(o.username)} · ${SOURCE[o.source]}</div></div><b>${o.source === 'giveaway' ? 'Gratis' : money(o.price)}</b></div>`).join('')}</div>` : empty('Aún no hay ventas')}`);
@@ -1263,7 +1303,7 @@
       } catch (e) { return fail(e); }
       const { d, sd } = aucPrefs();
       const s = sheet(`<h3>📋 Cola de subastas</h3>
-        <p class="small muted" style="margin-top:0">Ordena lo que vas a subastar. En vivo, <b>Siguiente</b> arranca el próximo con un toque (${d} s${sd ? ' · muerte súbita' : ''}, desde su puja inicial). Si nadie puja, pasa al final.</p>
+        <p class="small muted" style="margin-top:0">Ordena lo que vas a subastar. En vivo, <b>Siguiente</b> arranca el próximo con un toque (${d} s${sd ? ' · muerte súbita' : ''}, desde su puja inicial). Si nadie puja, pasa al final. Tus compradores ven la cola en <b>Próximos</b> y ❤️ indica cuántos marcaron "Me interesa" (les avisamos al salir).</p>
         <div class="seg" id="q-dur">${[15, 30, 60, 90].map((x) => `<button type="button" data-d="${x}" class="${x === d ? 'on' : ''}">${x}s</button>`).join('')}</div>
         <label class="switch" style="margin-top:8px"><span><b>Muerte súbita</b><br><span class="small muted">Las pujas al final no extienden el tiempo</span></span><input type="checkbox" id="q-sd" ${sd ? 'checked' : ''}></label>
         <div class="q-h"><b id="q-n"></b></div><div class="list q-list" id="q-list"></div>
@@ -1273,7 +1313,7 @@
         const inQ = new Set(queue.map((l) => l.id));
         $('#q-n', s.el).textContent = queue.length ? `En la cola (${queue.length})` : 'La cola está vacía';
         $('#q-list', s.el).innerHTML = queue.map((l, i) => `<div class="item q-item ${l.status === 'in_auction' ? 'now' : ''}"><span class="q-pos">${i + 1}</span><div class="thumb">${thumb(l.image, l.category)}</div>
-          <div class="grow" style="min-width:0"><div class="t ellipsis">${esc(l.title)}</div><div class="small muted">${l.status === 'in_auction' ? '🔨 Subastando ahora' : `Desde ${money(l.startBid ?? l.price)}`}${l.quantity > 1 ? ` · ${l.quantity} pzas` : ''}</div></div>
+          <div class="grow" style="min-width:0"><div class="t ellipsis">${esc(l.title)}</div><div class="small muted">${l.status === 'in_auction' ? '🔨 Subastando ahora' : `Desde ${money(l.startBid ?? l.price)}`}${l.quantity > 1 ? ` · ${l.quantity} pzas` : ''}${l.interested ? ` · <span class="int-n">❤️ ${l.interested}</span>` : ''}</div></div>
           <button class="icon-btn sm" data-up="${i}" aria-label="Subir" ${i ? '' : 'disabled'}>↑</button><button class="icon-btn sm" data-down="${i}" aria-label="Bajar" ${i < queue.length - 1 ? '' : 'disabled'}>↓</button><button class="icon-btn sm danger" data-rm="${l.id}" aria-label="Quitar">${I.close}</button></div>`).join('')
           || `<div class="small muted" style="padding:8px 2px">Agrega artículos abajo para tenerlos listos.</div>`;
         const rest = inv.filter((l) => !inQ.has(l.id));
@@ -1527,11 +1567,11 @@
     // reutilizan hasta poco antes de vencer). Si falla, se sigue con STUN: el video directo funciona igual.
     async function iceConfig() {
       const c = iceCache;
-      const uid = state.me ? state.me.id : null;
+      const uid = state.me ? `${state.me.id}${isOwner ? 'h' : ''}` : null;
       if (!c.cfg || Date.now() > c.exp || c.uid !== uid) {
         c.uid = uid;
         try {
-          const r = await api('GET', '/api/rtc/ice');
+          const r = await api('GET', isOwner ? '/api/rtc/ice?role=host' : '/api/rtc/ice');
           c.cfg = { iceServers: r.iceServers }; c.exp = Date.now() + Math.max(60, (r.ttl || 3600) - 600) * 1000;
         } catch { c.cfg = { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }] }; c.exp = Date.now() + 60_000; }
       }
@@ -1555,7 +1595,12 @@
     let vRetries = 0;
     let localStream = null;
     let hostCid = null;
-    const showVideo = (on) => { vid.hidden = !on; $('#b-sound').hidden = !on || isOwner; if (!on) $('#unmute').hidden = true; };
+    const showVideo = (on) => {
+      vid.hidden = !on; $('#b-sound').hidden = !on || isOwner; if (!on) $('#unmute').hidden = true;
+      const pip = $('#b-pip');
+      if (pip) pip.hidden = !on || !document.pictureInPictureEnabled || vid.disablePictureInPicture;
+      if (!on && document.pictureInPictureElement === vid) document.exitPictureInPicture().catch(() => {});
+    };
     let meterStop = null;
     function setMuted(m) {
       vid.muted = m;
@@ -1623,9 +1668,65 @@
       const relay = routes.filter((r) => r === 'relay').length;
       const connecting = [...peers.values()].filter((pc) => ['new', 'connecting'].includes(pc.connectionState)).length;
       el.hidden = false;
-      el.innerHTML = `🎥 <b>${pl(live.length, 'persona ve', 'personas ven')}</b> tu video${relay ? ` · ${relay} por relevo` : ''}${connecting ? ` · ${connecting} conectando` : ''}`;
+      el.innerHTML = `🎥 <b>${pl(live.length, 'persona ve', 'personas ven')}</b> tu video${relay ? ` · ${relay} por relevo` : ''}${connecting ? ` · ${connecting} conectando` : ''}${live.length ? qualityLabel() : ''}`;
     }
-    timers.push(setInterval(hostVideoStats, 4000));
+    timers.push(setInterval(() => { hostVideoStats(); adaptVideo(); }, 4000));
+
+    // Calidad adaptativa: el celular del vendedor manda una copia del video a cada espectador, así que
+    // se reparte un presupuesto de subida entre todos. Si el navegador avisa que la red o el procesador
+    // no dan, se baja; si va holgado un rato, se sube. Con muchos espectadores baja la resolución.
+    const vq = { budget: 2500, calm: 0, per: 0, scale: 1 };
+    let adapting = false;
+    async function adaptVideo() {
+      if (!localStream || adapting) return;
+      const pcs = [...peers.values()].filter((pc) => pc.connectionState === 'connected');
+      if (!pcs.length) return;
+      adapting = true;
+      try {
+        // Señal de la red: la estimación de subida que el navegador calcula para cada espectador
+        // (availableOutgoingBitrate). No se usa qualityLimitationReason porque también se activa con
+        // nuestro propio tope y bajaría la calidad sin motivo.
+        let short = false; let roomy = true; let cpu = false;
+        const now = Date.now();
+        const per0 = vq.per || vq.budget / pcs.length;
+        await Promise.all(pcs.map(async (pc) => {
+          // Los primeros segundos de cada conexión el navegador apenas está midiendo la red: se ignoran.
+          if (now - (pc.connectedAt || now) < 12000) return;
+          try {
+            const st = await pc.getStats();
+            let pair = null;
+            st.forEach((r) => {
+              if (r.type === 'transport' && r.selectedCandidatePairId) pair = st.get(r.selectedCandidatePairId);
+              if (r.type === 'outbound-rtp' && r.kind === 'video' && r.qualityLimitationReason === 'cpu') cpu = true;
+            });
+            const avail = pair && pair.availableOutgoingBitrate;
+            if (!avail) return;
+            if (avail < per0 * 1000 * 0.8) short = true;
+            if (avail < per0 * 1000 * 1.5) roomy = false;
+          } catch { /* sin estadísticas */ }
+        }));
+        const bw = short;
+        // Se baja si la red se queda corta dos revisiones seguidas (8 s); se sube tras 12 s con holgura.
+        vq.strikes = short ? (vq.strikes || 0) + 1 : 0;
+        if (vq.strikes >= 2) { vq.budget = Math.max(900, vq.budget * 0.75); vq.calm = 0; vq.strikes = 0; } else if (!short && roomy && ++vq.calm >= 3) { vq.budget = Math.min(8000, vq.budget * 1.2); vq.calm = 0; }
+        const per = Math.round(Math.max(150, Math.min(1500, vq.budget / pcs.length)));
+        const scale = per < 280 || pcs.length > 12 ? 2 : per < 600 || cpu || pcs.length > 6 ? 1.5 : 1;
+        vq.per = per; vq.scale = scale;
+        await Promise.all(pcs.map(async (pc) => {
+          const snd = pc.getSenders().find((x) => x.track && x.track.kind === 'video');
+          if (!snd || !snd.getParameters) return;
+          const prm = snd.getParameters();
+          if (!prm.encodings || !prm.encodings.length) return;
+          const e = prm.encodings[0];
+          const fps = per < 300 ? 15 : 24;
+          if (e.maxBitrate === per * 1000 && (e.scaleResolutionDownBy || 1) === scale && e.maxFramerate === fps) return;
+          e.maxBitrate = per * 1000; e.scaleResolutionDownBy = scale; e.maxFramerate = fps;
+          try { await snd.setParameters(prm); } catch { /* el navegador no lo permite */ }
+        }));
+        window.__rlVq = { budget: Math.round(vq.budget), per, scale, viewers: pcs.length, bw, cpu };
+      } finally { adapting = false; }
+    }
+    const qualityLabel = () => (!vq.per ? '' : vq.per >= 900 && vq.scale === 1 ? ' · calidad HD' : vq.per >= 400 ? ' · calidad media' : ' · calidad baja (internet lento o muchos espectadores)');
     function stopCamera() {
       if (!localStream) return;
       localStream.getTracks().forEach((t) => t.stop());
@@ -1647,6 +1748,7 @@
       peers.set(cid, pc);
       pc.onconnectionstatechange = () => {
         if (['failed', 'closed'].includes(pc.connectionState) && peers.get(cid) === pc) { peers.delete(cid); pc.close(); }
+        if (pc.connectionState === 'connected') { pc.connectedAt = Date.now(); vq.calm = 0; adaptVideo(); }
         hostVideoStats();
       };
       localStream.getTracks().forEach((t) => pc.addTrack(t, localStream));
@@ -1704,7 +1806,9 @@
           else if (s.kind === 'answer' && peers.has(msg.from)) await peers.get(msg.from).setRemoteDescription(s.sdp);
           else if (s.kind === 'ice' && peers.has(msg.from)) await peers.get(msg.from).addIceCandidate(s.candidate);
         } else if (msg.fromHost) {
-          if (s.kind === 'host-ready') rtSend({ type: 'rtc', signal: { kind: 'want' } });
+          if (s.kind === 'host-ready') { videoNote(''); rtSend({ type: 'rtc', signal: { kind: 'want' } }); }
+          else if (s.kind === 'host-away') videoNote('⏳ El vendedor volverá en un momento…');
+          else if (s.kind === 'host-back') videoNote('');
           else if (s.kind === 'offer') await viewerAnswer(msg.from, s.sdp);
           else if (s.kind === 'ice' && peers.has('host')) await peers.get('host').addIceCandidate(s.candidate);
           else if (s.kind === 'host-stop') { if (peers.has('host')) peers.get('host').close(); peers.delete('host'); vid.srcObject = null; showVideo(false); }
@@ -1712,6 +1816,13 @@
       } catch (e) { console.warn('WebRTC', e); }
     }
     $('#b-sound').onclick = () => { setMuted(!vid.muted); vid.play().catch(() => {}); };
+    const pipBtn = $('#b-pip');
+    if (pipBtn) pipBtn.onclick = async () => {
+      try {
+        if (document.pictureInPictureElement) await document.exitPictureInPicture();
+        else { await vid.requestPictureInPicture(); toast('⧉ Sigue viendo el show mientras usas otras apps', 'ok'); }
+      } catch { toast('Tu navegador no permite la ventana flotante', 'err'); }
+    };
     $('#unmute').onclick = () => { setMuted(false); vid.play().catch(() => {}); };
 
     // Eventos en tiempo real
@@ -1734,6 +1845,7 @@
           renderAuction(changedLeader);
           if (wasRunning && auction.status === 'sold') soldOverlay(auction);
           if (isOwner && wasRunning && auction.status !== 'running') { hudSoon(); setTimeout(loadQueue, 300); }
+          if (!isOwner && (!wasRunning || auction.status !== 'running')) upcomingSoon();
           if (isOwner && auction.status === 'running') renderTools();
           if (auction.status === 'sold' && state.me && auction.leader.id === state.me.id) {
             const t = document.createElement('div');
@@ -1768,7 +1880,7 @@
           break;
         }
         case 'flash': flashSale = msg.flash; flashOffset = msg.flash.serverNow - Date.now(); renderFlash(true); if (isOwner) hudSoon(); break;
-        case 'show': show = { ...show, ...msg.show }; afterStatus(); renderNotes(); chatbarHint(); break;
+        case 'show': show = { ...show, ...msg.show }; afterStatus(); renderNotes(); chatbarHint(); syncWake(); break;
         case 'notes':
           if (msg.showId === showId) {
             const fresh = msg.notes && msg.notes !== show.notes;
@@ -1781,7 +1893,7 @@
         case 'rtc': onRtc(msg); break;
         case 'rtc-peer-left':
           if (isOwner && peers.has(msg.cid)) { peers.get(msg.cid).close(); peers.delete(msg.cid); }
-          if (!isOwner && msg.cid === hostCid) { showVideo(false); }
+          if (!isOwner && msg.cid === hostCid) { showVideo(false); if (show.status === 'live') videoNote('📡 El vendedor se desconectó. En cuanto vuelva, el video regresa solo.'); }
           break;
         default:
       }
@@ -1850,6 +1962,33 @@
         try { await api('POST', `/api/shows/${showId}/react`, { emoji: b.dataset.r }); } catch (e) { if (e.status !== 429) fail(e); }
       }; });
     }
+
+    // Mantener la pantalla encendida durante el show (si no, el celular se apaga y el vendedor deja de transmitir).
+    let wake = null;
+    async function syncWake() {
+      const want = show.status === 'live' && document.visibilityState === 'visible';
+      try {
+        if (want && !wake && navigator.wakeLock) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); }
+        else if (!want && wake) { const w = wake; wake = null; await w.release(); }
+      } catch { wake = null; }
+    }
+    // El vendedor cambia de app: los espectadores ven un aviso; al volver, si el sistema cerró la cámara, se reabre sola.
+    let awayAt = 0;
+    async function onVisibility() {
+      syncWake();
+      if (!isOwner || show.status !== 'live') return;
+      if (document.visibilityState === 'hidden') {
+        if (localStream) { awayAt = Date.now(); rtSend({ type: 'rtc', broadcast: true, signal: { kind: 'host-away' } }); }
+        return;
+      }
+      if (!awayAt) return;
+      awayAt = 0;
+      const dead = localStream && localStream.getTracks().some((t) => t.readyState === 'ended');
+      if (dead) { stopCamera(); toast('📷 Reabriendo tu cámara…'); await startCamera(); } else if (localStream) rtSend({ type: 'rtc', broadcast: true, signal: { kind: 'host-back' } });
+    }
+    document.addEventListener('visibilitychange', onVisibility);
+    offs.push(() => { document.removeEventListener('visibilitychange', onVisibility); if (wake) wake.release().catch(() => {}); wake = null; clearTimeout(upTimer); });
+    syncWake();
 
     return () => {
       timers.forEach(clearInterval);

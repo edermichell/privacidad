@@ -1397,3 +1397,12 @@ html.standalone a, html.standalone button, html.standalone img, html.fs a, html.
 .camctl { top: calc(max(12px, env(safe-area-inset-top)) + 72px); left: 140px; grid-auto-flow: column; gap: 6px; }
 .camctl .cam-ctl { width: 38px; height: 38px; font-size: 17px; }
 .camctl .cam-ctl .mic-meter { bottom: 5px; width: 18px; }
+
+/* ── Próximos del show (espectadores) y ventana flotante ── */
+.side-btn .c { position: relative; }
+.side-count { position: absolute; top: -3px; right: -3px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: #fff; font: 800 10.5px/18px system-ui; font-style: normal; text-align: center; }
+.side-count:empty { display: none; }
+.up-item .btn.sm { flex-shrink: 0; }
+.up-item .on-int { color: var(--ok); box-shadow: inset 0 0 0 1.5px var(--ok); }
+.int-n { color: #ff8fa3; font-weight: 700; }
+#b-pip .c { font-size: 20px; }

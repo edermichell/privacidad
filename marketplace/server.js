@@ -281,6 +281,7 @@ function createApp({
   route('GET', '/api/shows/:id/queue', ({ user, params }) => market.getQueue(user.id, params.id));
   route('PUT', '/api/shows/:id/queue', ({ user, params, body }) => market.setQueue(user.id, params.id, body));
   route('GET', '/api/shows/:id/host-stats', ({ user, params }) => market.hostStats(user.id, params.id));
+  route('GET', '/api/shows/:id/upcoming', ({ user, params }) => market.upcomingItems(params.id, user && user.id), pub);
   route('DELETE', '/api/shows/:id', ({ user, params }) => market.deleteShow(user.id, params.id));
   route('GET', '/api/seller-invites/:code', ({ params }) => market.sellerInviteInfo(params.code), pub);
   route('POST', '/api/seller-invites/redeem', ({ user, body }) => market.redeemSellerInvite(user.id, body && body.code), { rate: 'sensitive' });
@@ -390,10 +391,12 @@ function createApp({
   route('GET', '/api/admin/overview', ({ user }) => market.adminOverview(user.id));
   // Servidores ICE para el video. Con TURN, cada quien recibe credenciales temporales (6 h) ligadas
   // a su cuenta o, si no inició sesión, a una huella de su IP: así se aplican los límites por usuario.
-  route('GET', '/api/rtc/ice', ({ user, req }) => {
+  route('GET', '/api/rtc/ice', ({ user, req, query }) => {
     limit('api', `ice:${ipOf(req)}`);
     if (!turnSecret) return { iceServers: STUN, relay: false };
-    const id = user ? `u${user.id}` : `g${crypto.createHash('sha256').update(`${ipOf(req)}|${turnSecret}`).digest('hex').slice(0, 12)}`;
+    // Credencial de anfitrión (más asignaciones) solo para quien tiene un show en vivo o programado.
+    const host = user && query.get('role') === 'host' && market.hasActiveShow(user.id);
+    const id = user ? `${host ? 'h' : 'u'}${user.id}` : `g${crypto.createHash('sha256').update(`${ipOf(req)}|${turnSecret}`).digest('hex').slice(0, 12)}`;
     const c = turnCredentials(turnSecret, id);
     return { iceServers: [...STUN, { urls: turnUrls, username: c.username, credential: c.credential }], ttl: c.ttl, relay: true };
   }, pub);

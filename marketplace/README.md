@@ -141,6 +141,13 @@ Los administradores se nombran desde el servidor (nunca desde la app): `npm run 
 - **Panel del show**: barra con lo vendido (sube con animación en cada venta), pedidos, pujas, espectadores pico y seguidores nuevos; al tocarla, el detalle con el neto después de comisión, compradores, subastas vendidas y sin pujas. Al terminar el show aparece el resumen.
 - **Mensajes rápidos (⚡)** junto al chat: frases listas ("¡Último llamado!", "Gracias por su compra"…) que se envían con un toque; se editan en *Más → Mensajes rápidos* (hasta 8, guardadas en el dispositivo).
 - Fila de herramientas más limpia: Cámara · Siguiente/Subastar · Oferta · Sorteo · **Más** (cola, panel, mensajes rápidos, modo lento, promocionar y terminar).
+- **Video adaptativo**: cada 4 s el celular del vendedor mide la subida disponible y reparte la calidad entre los espectadores (menos resolución y cuadros por segundo cuando son muchos o la red baja; sube de nuevo cuando hay margen). El vendedor ve "calidad alta/media/ahorro" junto a cuántas personas ven su video.
+- **Pantalla siempre encendida** mientras se está en un show (vendedor y comprador); se libera al salir.
+- **Aviso de ausencia**: si el vendedor cambia de app, los compradores ven "El vendedor volverá en un momento…"; al volver, si el sistema cerró la cámara, se reabre sola y el video sigue.
+
+**Para el comprador en el live**
+- **📋 Próximos**: lo que viene en la cola del vendedor (foto, precio inicial, estado). Con **Me interesa** se guarda en favoritos y llega un aviso "🔨 ¡Ya se subasta…!" cuando ese artículo sale a subasta (una vez por show). El vendedor ve cuántos ❤️ tiene cada artículo de su cola para ordenarla.
+- **⧉ Flotante**: el video sigue en una ventana pequeña mientras se usa otra app o pestaña (en navegadores que lo permiten).
 
 **Catálogo**
 - Galería de hasta 6 fotos por artículo (carrusel, vista ampliada con zoom), favoritos y portada de tienda en el perfil.
@@ -201,12 +208,12 @@ Cada notificación de la app también llega al celular aunque la app esté cerra
 
 ## Pruebas de seguridad
 
-`npm run pentest` levanta una copia temporal y local de la app (nunca la real) y la ataca con 75 pruebas:
+`npm run pentest` levanta una copia temporal y local de la app (nunca la real) y la ataca con 77 pruebas:
 - Fuerza bruta (incluida la distribuida), captcha, 2FA, CSRF, IDOR (pedidos, tickets, mensajes, publicaciones, shows), escalada a admin y asignación masiva.
 - Inyección SQL, XSS en las páginas para compartir, subida de archivos maliciosos, lectura de archivos, carreras (sobreventa, invitaciones de un solo uso) y WebSockets.
 - Funciones de vendedor sin alta, creación de personal y cambio de contraseñas por usuarios sin permiso, uso con contraseña temporal, personal sin 2FA viendo datos de clientes, el admin restableciendo la contraseña de un cliente y fuerza bruta de códigos de invitación.
 - Show en vivo bajo ataque: cambiar o saltarse el modo lento, valores maliciosos, inundar de reacciones, datos privados en una puja rechazada, mensajes WebSocket gigantes y señal WebRTC falsa. Herramientas del vendedor: ver o cambiar la cola o el panel de ventas de otro, meter artículos ajenos o valores maliciosos en la cola, y miniaturas con HTML/SVG o gigantes.
-- Relevo TURN: secreto expuesto, credenciales con vigencia alterada o de otro usuario, uso como proxy abierto (hacia la app, la red local, los metadatos de la nube e internet), acaparar asignaciones, HTTP por el puerto TURN y visitantes anónimos compartiendo identidad.
+- Relevo TURN: secreto expuesto, credenciales con vigencia alterada o de otro usuario, uso como proxy abierto (hacia la app, la red local, los metadatos de la nube e internet), acaparar asignaciones, pedir o falsificar el cupo de anfitrión, HTTP por el puerto TURN y visitantes anónimos compartiendo identidad.
 
 Debe terminar con `0 hallazgos`.
 
@@ -269,7 +276,7 @@ El script publica `turns:<tu-pc>.ts.net:10000` con Tailscale Funnel (TLS en el p
 Cómo está protegido:
 - **Relevo cerrado:** solo reenvía entre conexiones de la propia app (vendedor ↔ espectador). Nunca envía paquetes a otras direcciones (ni a tu red local ni a internet), así que no sirve como proxy abierto y no hay que abrir puertos ni tocar el firewall de Windows.
 - **Credenciales temporales** (6 h) firmadas con un secreto que se genera solo en `data\turn-secret`; nunca salen del servidor.
-- Máximo 4 conexiones de relevo por persona, 300 en total, 6 Mbps por conexión; los paquetes que no caben se descartan para que un espectador lento no sature la PC.
+- Máximo 4 conexiones de relevo por persona, 300 en total, 6 Mbps por conexión; los paquetes que no caben se descartan para que un espectador lento no sature la PC. **El vendedor que transmite** (con un show en vivo o programado) recibe una credencial de anfitrión con hasta **40** conexiones, porque abre una por espectador; el servidor la firma, así que nadie puede convertir la suya en una de anfitrión.
 - Con `--proxy-protocol=2`, Tailscale le pasa a la app la IP real de cada espectador.
 
 Ancho de banda: cada espectador que use el relevo consume en tu PC lo mismo que el video de ese espectador (≈1 a 2.5 Mbps de subida). El vendedor ve en sus herramientas cuántas personas ven su video y cuántas van por relevo. Para probar forzando el relevo en un navegador: en la consola, `localStorage.setItem('rl-relay','1')` y recarga (`removeItem` para quitarlo).
