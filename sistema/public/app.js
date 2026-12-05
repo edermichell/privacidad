@@ -240,6 +240,7 @@
     const editable = puede(MOD[n], 'editar');
     const acciones = (opts.acciones || []).filter((a) => editable || !a.edita);
     const st = { q: '', f: {} };
+    if (S.buscarEn && S.buscarEn.n === n) { st.q = S.buscarEn.q; S.buscarEn = null; }
     const filtrables = d.fields.filter((f) => f.filter);
     const cols = d.fields.filter((f) => f.list);
     const recargar = () => vistaRecurso(el, n, opts);
@@ -287,6 +288,8 @@
     };
     pintar();
 
+    $('#q', el).value = st.q;
+    if (st.q) pintar();
     $('#q', el).addEventListener('input', (e) => { st.q = e.target.value.trim(); pintar(); });
     $$('[data-filtro]', el).forEach((s) => s.addEventListener('change', () => { st.f[s.dataset.filtro] = s.value; pintar(); }));
     $$('[data-refiltrar]', el).forEach((s) => s.addEventListener('change', pintar));
@@ -488,10 +491,16 @@
         <div class="topbar"><button class="menu-btn" id="menu-btn" aria-label="Abrir menú">☰</button>
           <div class="titulo" id="titulo"></div>
           <span class="small muted quien" title="${esc(flarga(hoy()))}">👤 <b>${esc(S.yo.nombre)}</b> · ${esc(S.yo.rol)}</span>
+          <button id="btn-buscar" title="Buscar en todo (Ctrl+K)">🔍 <span class="quien">Buscar</span></button>
           <button id="btn-salir">Cerrar sesión</button></div>
         <div class="content" id="contenido"></div>
       </div></div>`;
     $('#btn-salir').addEventListener('click', () => salir('Sesión cerrada correctamente.'));
+    $('#btn-buscar').addEventListener('click', buscarTodo);
+    if (!S.atajo) {
+      S.atajo = true;
+      document.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && $('#btn-buscar')) { e.preventDefault(); buscarTodo(); } });
+    }
     $('#menu-btn').addEventListener('click', () => $('#side').classList.toggle('abierta'));
     if (!entrado) { window.addEventListener('hashchange', router); entrado = true; }
     vigilarInactividad();
@@ -499,6 +508,35 @@
   }
 
   let refresco = null;
+  // Búsqueda global
+  function buscarTodo() {
+    const m = modal('Buscar en todo el sistema', `<input type="search" id="bq" placeholder="Nombre, cédula, NIT, número de cobro, contrato…" autocomplete="off"><div id="br" style="margin-top:12px"><p class="small muted">Escriba al menos 2 letras. Solo aparecen los módulos a los que tiene acceso.</p></div>`);
+    const inp = $('#bq', m.el), out = $('#br', m.el);
+    let t, ultimo = '';
+    inp.addEventListener('input', () => {
+      clearTimeout(t);
+      t = setTimeout(async () => {
+        const q = inp.value.trim();
+        if (q.length < 2 || q === ultimo) return;
+        ultimo = q;
+        try {
+          const r = await api('GET', `/api/buscar?q=${encodeURIComponent(q)}`);
+          if (inp.value.trim() !== r.q) return;
+          if (!r.resultados.length) { out.innerHTML = '<p class="muted">Sin resultados.</p>'; return; }
+          const grupos = {};
+          for (const x of r.resultados) (grupos[x.modulo] ||= []).push(x);
+          out.innerHTML = Object.entries(grupos).map(([g, xs]) => `<h3 style="margin:10px 0 4px">${esc(xs[0].icono)} ${esc(g)}</h3><ul class="lista">${xs.map((x) => `<li><a href="${esc(x.ruta)}" data-rec="${esc(x.recurso)}" data-q="${esc(q)}"><b>${esc(x.titulo)}</b></a><span class="small muted">${esc(x.detalle)}</span></li>`).join('')}</ul>`).join('');
+        } catch (e) { out.innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
+      }, 250);
+    });
+    out.addEventListener('click', (e) => {
+      const a = e.target.closest('a[data-rec]'); if (!a) return;
+      S.buscarEn = { n: a.dataset.rec, q: a.dataset.q };
+      m.cerrar();
+      if (location.hash === a.getAttribute('href')) { e.preventDefault(); router(); }
+    });
+  }
+
   async function router() {
     const cont = $('#contenido');
     if (!cont) return;

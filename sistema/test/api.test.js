@@ -738,6 +738,25 @@ test('estadísticas de otras tiendas (Microsoft Store, Steam)', async () => {
   assert.ok(d.paises.some((x) => x.pais === 'MX'));
 });
 
+test('búsqueda global respeta los permisos', async () => {
+  const admin = cookie;
+  const r = (await req('GET', '/api/buscar?q=Rita')).data;
+  assert.ok(r.resultados.some((x) => x.recurso === 'empleados'), JSON.stringify(r).slice(0, 300));
+  assert.ok((await req('GET', '/api/buscar?q=900111')).data.resultados.some((x) => x.recurso === 'terceros'), 'busca por NIT');
+  assert.equal((await req('GET', '/api/buscar?q=a')).status, 400);
+  assert.equal((await req('GET', '/api/buscar?q=%25%25')).data.resultados.length, 0, 'el % se busca literal');
+  // Un usuario de Marketing no ve empleados ni contabilidad en la búsqueda
+  ctx.db.prepare('DELETE FROM intentos').run();
+  await req('POST', '/api/usuarios', { nombre: 'Busca Marketing', usuario: 'buscamk', rol: 'Marketing', clave: 'Temporal123x' });
+  cookie = '';
+  await req('POST', '/api/login', { numero: '901234567-8', usuario: 'buscamk', clave: 'Temporal123x' });
+  await req('POST', '/api/cambiar-clave', { actual: 'Temporal123x', nueva: 'BuscaClave2026' });
+  const m = (await req('GET', '/api/buscar?q=Rita')).data;
+  assert.ok(!m.resultados.some((x) => ['empleados', 'movimientos', 'horas', 'prestaciones'].includes(x.recurso)));
+  cookie = admin;
+  ctx.db.prepare('DELETE FROM intentos').run();
+});
+
 test('cambio de contraseña y bloqueo por intentos', async () => {
   assert.equal((await req('POST', '/api/cambiar-clave', { actual: 'mala', nueva: 'OtraClave999' })).status, 400);
   assert.equal((await req('POST', '/api/cambiar-clave', { actual: 'Clave12345x', nueva: 'OtraClave999' })).status, 200);

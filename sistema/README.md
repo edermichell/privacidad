@@ -97,6 +97,19 @@ En **Configuración → 🔌 Integraciones → Ventas en línea**:
 - **Tienda del servidor** (moneda virtual, skins, pases): su servidor publica una dirección que responde `{ "moneda_virtual": "...", "ventas": [...], "consumos": [...] }` (en la misma pantalla hay un ejemplo completo). Se consulta cada 15 minutos y **Juegos → 🛒 Tienda** muestra ingresos por día, productos más vendidos, compradores, ARPPU, ticket promedio, reembolsos, ventas por plataforma y la economía de la moneda virtual (vendida, gastada y saldo sin gastar, que es un ingreso diferido). El identificador del jugador se guarda cifrado.
 - La tienda es para analizar; el dinero que entra a Contabilidad se toma de Stripe y de Google Play, para no contarlo dos veces.
 
+## Novedades 2.2
+
+- **Rentabilidad por juego** (Juegos → 💰 Rentabilidad): ingresos de anuncios, Google Play, tienda y otros, frente al costo del personal (la nómina repartida según las **horas** que cada persona registra en su portal), marketing y otros costos. Muestra resultado, margen y costo por hora, sin contar dos veces lo que ya entra por otras vías.
+- **Flujo de caja proyectado** (Contabilidad → 💧 Flujo de caja): escriba el saldo de hoy en bancos y verá, semana a semana, cobros, pagos, nómina, PILA, prima y cesantías, más estimados por promedio. Avisa si la caja quedaría en negativo.
+- **Calendario de obligaciones** (Tareas → 📅 Calendario): vista mensual y generador del año con la **PILA** en el día hábil que corresponde a su NIT (Decreto 1990 de 2016, sin festivos), renovación de la matrícula mercantil (31 de marzo), cesantías, intereses, primas y dotación. Las tareas pueden **repetirse** (mensual, bimestral… anual): al marcarlas hechas se crea la siguiente. Las fechas de la DIAN se ingresan desde el calendario tributario oficial.
+- **Verificación en dos pasos** (Mi cuenta y seguridad): código de Google o Microsoft Authenticator además de la contraseña, con códigos de respaldo de un solo uso. Puede hacerse obligatoria para administradores. Si alguien pierde el celular, un administrador se la quita (📵); el administrador principal la quita con `npm run restablecer-clave`. Los respaldos no guardan estas semillas: tras restaurar hay que volver a activarla.
+- **Otras tiendas** (Juegos → 🏪 Otras tiendas): importe el CSV de Microsoft Store (Partner Center), Steam u otras; el sistema reconoce las columnas y compara con Google Play.
+- **Búsqueda global**: botón 🔍 o **Ctrl + K** para encontrar empleados, NIT, cobros, contratos o documentos en los módulos que cada persona puede ver.
+
+## Componentes de terceros
+
+- `public/vendor/qrcode.js`: QR Code Generator for JavaScript 1.4.4, © Kazuhiko Arase, licencia MIT.
+
 ## Alertas al celular y al correo
 
 En **Configuración → 🔔 Alertas**:
