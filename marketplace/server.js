@@ -48,7 +48,7 @@ const MIME = {
 };
 const IMAGE_EXT = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp', 'image/gif': '.gif' };
 const JSON_LIMIT = 64 * 1024;
-const UPLOAD_LIMIT = 6 * 1024 * 1024;
+const UPLOAD_LIMIT = 7 * 1024 * 1024; // imagen de 4 MB + miniatura, en base64
 const WEBHOOK_LIMIT = 1024 * 1024;
 
 /** Quita los segmentos APP1 (EXIF/XMP, incluida la ubicación GPS) de un JPEG. */
@@ -258,7 +258,7 @@ function createApp({
   route('POST', '/api/push/subscribe', ({ user, body, req }) => market.pushSubscribe(user.id, { subscription: body.subscription, userAgent: req.headers['user-agent'] }));
   route('POST', '/api/push/unsubscribe', ({ user, body }) => market.pushUnsubscribe(user.id, body));
   route('POST', '/api/push/test', ({ user }) => market.pushTest(user.id), { rate: 'dm' });
-  route('POST', '/api/uploads', ({ body }) => ({ url: saveImage(body && body.dataUrl) }), { rate: 'upload' });
+  route('POST', '/api/uploads', ({ body }) => ({ url: saveImage(body && body.dataUrl, body && body.thumb) }), { rate: 'upload' });
 
   route('GET', '/api/search', ({ query }) => market.search(query.get('q')), pub);
   route('GET', '/api/users/:username', ({ user, params }) => market.profile(params.username, user && user.id), pub);
@@ -278,6 +278,9 @@ function createApp({
   route('PATCH', '/api/shows/:id', ({ user, params, body }) => market.updateShow(user.id, params.id, body));
   route('PUT', '/api/shows/:id/notes', ({ user, params, body }) => market.setShowNotes(user.id, params.id, body));
   route('PUT', '/api/shows/:id/slow-mode', ({ user, params, body }) => market.setSlowMode(user.id, params.id, body));
+  route('GET', '/api/shows/:id/queue', ({ user, params }) => market.getQueue(user.id, params.id));
+  route('PUT', '/api/shows/:id/queue', ({ user, params, body }) => market.setQueue(user.id, params.id, body));
+  route('GET', '/api/shows/:id/host-stats', ({ user, params }) => market.hostStats(user.id, params.id));
   route('DELETE', '/api/shows/:id', ({ user, params }) => market.deleteShow(user.id, params.id));
   route('GET', '/api/seller-invites/:code', ({ params }) => market.sellerInviteInfo(params.code), pub);
   route('POST', '/api/seller-invites/redeem', ({ user, body }) => market.redeemSellerInvite(user.id, body && body.code), { rate: 'sensitive' });
@@ -458,16 +461,31 @@ function createApp({
     return { user };
   }
 
-  function saveImage(dataUrl) {
+  function decodeImage(dataUrl, maxBytes) {
     const m = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl || ''));
     if (!m) throw new AppError(400, 'Imagen inválida (usa PNG, JPG, WEBP o GIF)');
     let buf = Buffer.from(m[2], 'base64');
-    if (buf.length > 4 * 1024 * 1024) throw new AppError(413, 'La imagen supera 4 MB');
+    if (buf.length > maxBytes) throw new AppError(413, `La imagen supera ${Math.round(maxBytes / 1048576) || 1} MB`);
     const real = sniffImage(buf); // el tipo declarado no se usa: se verifica el contenido
     if (!real) throw new AppError(400, 'El archivo no es una imagen válida');
     if (real === 'image/jpeg') buf = stripJpegMetadata(buf);
-    const name = crypto.randomBytes(12).toString('hex') + IMAGE_EXT[real];
+    return { buf, real };
+  }
+  /**
+   * Guarda la imagen. Si el navegador manda también una miniatura (≈480 px), se guarda junto como
+   * <nombre>.t.<ext>: las tarjetas y listas la usan y bajan ~10 veces menos datos.
+   */
+  function saveImage(dataUrl, thumbUrl) {
+    const { buf, real } = decodeImage(dataUrl, 4 * 1024 * 1024);
+    let thumb = null;
+    if (thumbUrl !== undefined && thumbUrl !== null) {
+      thumb = decodeImage(thumbUrl, 512 * 1024);
+      if (thumb.real !== real) throw new AppError(400, 'La miniatura debe ser del mismo formato que la imagen');
+    }
+    const id = crypto.randomBytes(12).toString('hex');
+    const name = id + IMAGE_EXT[real];
     fs.writeFileSync(path.join(uploadsDir, name), buf, { flag: 'wx' });
+    if (thumb) fs.writeFileSync(path.join(uploadsDir, `${id}.t${IMAGE_EXT[real]}`), thumb.buf, { flag: 'wx' });
     return `/uploads/${name}`;
   }
 
@@ -662,9 +680,13 @@ function createApp({
       if (pitch) return sharePage(req, res, 'v', pitch[1] || '', url.searchParams);
       if (url.pathname.startsWith('/uploads/')) {
         const name = path.basename(url.pathname);
-        if (!/^[a-f0-9]{24}\.(png|jpg|webp|gif)$/.test(name)) { res.writeHead(404); res.end(); return; }
+        const um = /^([a-f0-9]{24})(\.t)?\.(png|jpg|webp|gif)$/.exec(name);
+        if (!um) { res.writeHead(404); res.end(); return; }
         res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; sandbox");
-        return serveFile(res, path.join(uploadsDir, name), 'public, max-age=31536000, immutable');
+        // Miniatura: si la imagen es de antes (sin miniatura) se entrega la original.
+        const file = path.join(uploadsDir, name);
+        if (um[2] && !fs.existsSync(file)) return serveFile(res, path.join(uploadsDir, `${um[1]}.${um[3]}`), 'public, max-age=86400');
+        return serveFile(res, file, 'public, max-age=31536000, immutable');
       }
       let rel;
       try { rel = path.normalize(decodeURIComponent(url.pathname)).replace(/^([/\\])+/, ''); } catch { res.writeHead(400); res.end(); return; }

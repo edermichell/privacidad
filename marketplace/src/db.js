@@ -508,6 +508,10 @@ const MIGRATIONS = [
   -- Modo lento del chat (segundos entre mensajes de cada espectador; 0 = apagado).
   ALTER TABLE shows ADD COLUMN slow_mode INTEGER NOT NULL DEFAULT 0;
   `,
+  `
+  -- Cola de subastas del show (ids de publicaciones en orden, JSON): botón "Siguiente" del vendedor.
+  ALTER TABLE shows ADD COLUMN queue TEXT NOT NULL DEFAULT '[]';
+  `,
 ];
 
 function migrate(raw) {

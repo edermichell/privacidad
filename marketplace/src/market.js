@@ -1209,6 +1209,70 @@ function createMarket({
     if (q.timer.unref) q.timer.unref();
   }
 
+  // ───────────────────────── Cola de subastas del show ─────────────────────────
+  const QUEUE_MAX = 200;
+  const readQueue = (s) => { try { const q = JSON.parse(s.queue || '[]'); return Array.isArray(q) ? q.filter((x) => Number.isInteger(x) && x > 0) : []; } catch { return []; } };
+  const writeQueue = (showId, q) => db.run('UPDATE shows SET queue = ? WHERE id = ?', JSON.stringify(q.slice(0, QUEUE_MAX)), Number(showId));
+  /** Cola con los datos de cada artículo (solo los que siguen disponibles o en subasta). */
+  function queueOut(s) {
+    const ids = readQueue(s);
+    if (!ids.length) return [];
+    const rows = new Map(db.all(`SELECT * FROM listings WHERE seller_id = ? AND id IN (${ids.map(() => '?').join(',')})`, s.seller_id, ...ids).map((l) => [l.id, l]));
+    return ids.map((id) => rows.get(id)).filter((l) => l && (l.status === 'available' || l.status === 'in_auction') && l.quantity > 0).map(listingOut);
+  }
+  function getQueue(sellerId, showId) {
+    return { queue: queueOut(ownShow(sellerId, showId)) };
+  }
+  function setQueue(sellerId, showId, { listingIds } = {}) {
+    const s = ownShow(sellerId, showId);
+    if (s.status === 'ended') fail(400, 'La transmisión ya terminó');
+    if (!Array.isArray(listingIds) || listingIds.length > QUEUE_MAX) fail(400, `La cola admite hasta ${QUEUE_MAX} artículos`);
+    const ids = [];
+    for (const v of listingIds) {
+      if (!Number.isInteger(v) || v <= 0) fail(400, 'Artículo inválido en la cola');
+      if (!ids.includes(v)) ids.push(v);
+    }
+    if (ids.length) {
+      const mine = db.all(`SELECT id FROM listings WHERE seller_id = ? AND id IN (${ids.map(() => '?').join(',')})`, sellerId, ...ids);
+      if (mine.length !== ids.length) fail(404, 'Publicación no encontrada');
+    }
+    writeQueue(s.id, ids);
+    return getQueue(sellerId, showId);
+  }
+  /** Al cerrar una subasta: si se agotó sale de la cola; si nadie pujó, pasa al final para otro intento. */
+  function settleQueue(showId, listingId, outcome) {
+    const s = db.get('SELECT * FROM shows WHERE id = ?', Number(showId));
+    if (!s) return;
+    const q = readQueue(s);
+    const i = q.indexOf(listingId);
+    if (i < 0) return;
+    const l = db.get('SELECT status, quantity FROM listings WHERE id = ?', listingId);
+    q.splice(i, 1);
+    if (l && l.status === 'available' && l.quantity > 0) {
+      if (outcome === 'sold') q.splice(i, 0, listingId); // quedan piezas: sigue en su lugar
+      else q.push(listingId);
+    }
+    writeQueue(s.id, q);
+  }
+
+  /** Panel del vendedor durante el show: lo vendido, compradores, pujas y audiencia. */
+  function hostStats(sellerId, showId) {
+    const s = ownShow(sellerId, showId);
+    const o = db.get(`SELECT COUNT(*) n, COALESCE(SUM(price * quantity), 0) total, COUNT(DISTINCT buyer_id) buyers
+      FROM orders WHERE show_id = ? AND status != 'cancelled'`, s.id);
+    const b = db.get(`SELECT COUNT(*) n, COUNT(DISTINCT user_id) bidders FROM bids WHERE auction_id IN (SELECT id FROM auctions WHERE show_id = ?)`, s.id);
+    const a = db.get(`SELECT COUNT(*) n, SUM(status = 'sold') sold, SUM(status = 'unsold') unsold FROM auctions WHERE show_id = ? AND status != 'running'`, s.id);
+    const since = s.started_at || s.created_at;
+    const follows = db.get('SELECT COUNT(*) n FROM follows WHERE seller_id = ? AND created_at >= ?', s.seller_id, since);
+    const fee = db.get(`SELECT COALESCE(SUM(price * quantity - commission), 0) net FROM orders WHERE show_id = ? AND status != 'cancelled'`, s.id);
+    return {
+      revenue: o.total, orders: o.n, buyers: o.buyers, net: fee.net,
+      bids: b.n, bidders: b.bidders, auctions: a.n || 0, sold: a.sold || 0, unsold: a.unsold || 0,
+      viewers: hub.viewers(s.id), peakViewers: Math.max(s.peak_viewers || 0, hub.viewers(s.id)), newFollowers: follows.n,
+      startedAt: s.started_at, queue: readQueue(s).length,
+    };
+  }
+
   const SLOW_MODES = [0, 5, 10, 30, 60];
   /** Modo lento: el vendedor (o soporte) limita cada cuánto puede escribir cada espectador. */
   function setSlowMode(userId, showId, { seconds } = {}) {
@@ -1525,6 +1589,7 @@ function createMarket({
       return { a: db.get('SELECT * FROM auctions WHERE id = ?', a.id), orderId: null, l };
     });
     if (!done) return null;
+    try { settleQueue(done.a.show_id, done.a.listing_id, done.orderId ? 'sold' : 'unsold'); } catch (e) { console.error('Cola del show', e); }
     db.run('DELETE FROM auto_bids WHERE auction_id = ?', done.a.id);
     clearTimeout(timers.get(done.a.id));
     timers.delete(done.a.id);
@@ -4183,7 +4248,7 @@ function createMarket({
     deleteShow, createSellerInvite, listSellerInvites, revokeSellerInvite, sellerInviteInfo, redeemSellerInvite,
     requestInvoice, markInvoiceIssued, sellerStatement, showLeaderboard, badgesOf,
     makeOffer, respondOffer, buyerOfferAction, listOffers, saveSearch, listSavedSearches, deleteSavedSearch, matchSavedSearches,
-    cardSetup, cardConfirm, cardRemove, autoCharge, retryCharge, secondChanceOptions, offerSecondChance, setShowNotes, setSlowMode, assertAdmin,
+    cardSetup, cardConfirm, cardRemove, autoCharge, retryCharge, secondChanceOptions, offerSecondChance, setShowNotes, setSlowMode, assertAdmin, getQueue, setQueue, hostStats,
     banUser, listBans, report, adminOverview, adminReports, resolveReport, suspendUser, adminAudit,
     listNotifications, readNotifications, conversations, thread, sendMessage, search, stop,
     showSeller: (id) => { const s = db.get('SELECT seller_id FROM shows WHERE id = ?', Number(id)); return s ? s.seller_id : null; },

@@ -1331,3 +1331,69 @@ html.standalone, html.fs { overscroll-behavior-y: none; }
 html.standalone body, html.fs body { overscroll-behavior-y: none; -webkit-tap-highlight-color: transparent; }
 html.standalone a, html.standalone button, html.standalone img, html.fs a, html.fs button, html.fs img { -webkit-touch-callout: none; }
 #toasts { top: max(14px, env(safe-area-inset-top)); }
+
+/* ── Vendedor en vivo: controles de cámara, Siguiente, panel y mensajes rápidos ── */
+.camctl { position: absolute; left: 12px; top: calc(max(12px, env(safe-area-inset-top)) + 118px); z-index: 6; display: grid; gap: 8px; }
+.camctl[hidden] { display: none; }
+.cam-ctl { width: 42px; height: 42px; border-radius: 50%; border: 0; display: grid; place-items: center; font-size: 19px; color: #fff; background: rgba(0, 0, 0, .45); backdrop-filter: blur(8px); cursor: pointer; position: relative; transition: transform .15s, background .2s; }
+.cam-ctl:active { transform: scale(.92); }
+.cam-ctl.on { background: rgba(255, 197, 61, .85); }
+.cam-ctl[disabled] { opacity: .5; }
+.cam-ctl.mic-btn { display: grid !important; gap: 0; padding-top: 2px; }
+.cam-ctl.mic-btn.off { background: rgba(255, 59, 78, .75); }
+.cam-ctl .mic-meter { position: absolute; bottom: 6px; left: 50%; width: 22px; height: 3px; transform: translateX(-50%); }
+#vid.mirror { transform: scaleX(-1); }
+.hud { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 12px; border: 0; border-radius: 14px; background: rgba(0, 0, 0, .5); backdrop-filter: blur(10px); color: rgba(255, 255, 255, .9); font: 600 12.5px/1 system-ui; cursor: pointer; white-space: nowrap; overflow: hidden; text-align: left; }
+.hud[hidden] { display: none; }
+.hud b { color: #fff; font-size: 14px; }
+.hud .h-rev b { color: #7cf0b5; }
+.hud .h-more { margin-left: auto; font-size: 18px; opacity: .7; }
+.hud.bump { animation: hud-bump .7s ease; }
+@keyframes hud-bump { 30% { box-shadow: 0 0 0 2px rgba(47, 209, 139, .8), 0 0 24px rgba(47, 209, 139, .45); transform: scale(1.02); } }
+.host-tools .nx { font-size: 17px; line-height: 18px; }
+.host-tools .next-btn { background: linear-gradient(135deg, var(--accent), #c04dff); box-shadow: 0 4px 18px rgba(139, 108, 255, .45); }
+.host-tools .next-btn:not([disabled]) .nx { animation: nx-nudge 1.6s ease-in-out infinite; }
+@keyframes nx-nudge { 50% { transform: translateX(3px); } }
+.host-tools .more-btn { position: relative; flex: 0 0 52px !important; overflow: visible !important; }
+.more-badge { position: absolute; top: -6px; right: -4px; padding: 2px 5px; border-radius: 8px; background: var(--gold); color: #1a1300; font: 800 9px/1 system-ui; font-style: normal; }
+.host-tools.sched { grid-template-columns: 1fr 1fr; }
+.chatbar { position: relative; }
+.qr-btn { flex: 0 0 44px; height: 44px; border-radius: 50%; border: 0; background: rgba(255, 197, 61, .2); color: var(--gold); font-size: 20px; cursor: pointer; }
+.qr-btn[aria-expanded="true"] { background: var(--gold); color: #1a1300; }
+.quick-pop { position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 8; display: grid; gap: 6px; width: min(92vw, 380px); max-height: 46dvh; overflow-y: auto; padding: 8px; border-radius: 18px; background: rgba(20, 18, 32, .96); border: 1px solid rgba(255, 255, 255, .1); box-shadow: 0 14px 40px rgba(0, 0, 0, .55); animation: rise .18s ease both; }
+.quick-pop[hidden] { display: none; }
+.quick-pop button { text-align: left; padding: 10px 12px; border-radius: 12px; border: 0; background: rgba(255, 255, 255, .07); color: #fff; font-size: 14px; cursor: pointer; }
+.quick-pop button:active { background: var(--accent); }
+.quick-pop .qe { background: none; color: var(--muted); font-size: 13px; }
+.q-h { display: flex; align-items: center; justify-content: space-between; margin: 14px 2px 6px; }
+.q-item .q-pos { width: 22px; flex-shrink: 0; text-align: center; font-weight: 800; color: var(--accent); }
+.q-item.now { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.q-item .icon-btn.sm { width: 32px; font-size: 16px; }
+.q-item .icon-btn[disabled] { opacity: .25; }
+.panel-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.pg { display: grid; gap: 2px; padding: 12px; border-radius: 14px; background: var(--card); }
+.pg span { font-size: 12px; color: var(--muted); }
+.pg b { font-size: 22px; font-variant-numeric: tabular-nums; }
+.pg small { font-size: 11.5px; color: var(--muted); }
+.pg.big { grid-column: 1 / -1; background: linear-gradient(135deg, rgba(47, 209, 139, .18), rgba(47, 209, 139, .05)); border: 1px solid rgba(47, 209, 139, .3); }
+.pg.big b { font-size: 32px; color: #7cf0b5; }
+
+/* ── Transición suave al cambiar de pantalla ── */
+#view.page-in > :not(.stage):not(.composer):not(.spinner) { animation: page-in .26s cubic-bezier(.2, .7, .3, 1) both; }
+#view.page-in > :nth-child(2) { animation-delay: .03s; }
+#view.page-in > :nth-child(3) { animation-delay: .06s; }
+#view.page-in > :nth-child(n+4) { animation-delay: .09s; }
+@keyframes page-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+.stage.stage-in { animation: stage-in .3s ease both; }
+@keyframes stage-in { from { opacity: 0; transform: scale(1.03); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { #view.page-in > *, .stage.stage-in, .hud.bump, .host-tools .next-btn .nx { animation: none !important; } }
+/* Vendedor: la columna lateral solo con íconos (deja espacio a sus herramientas y no tapa el encabezado). */
+.stage.is-host .stage-side { gap: 6px; }
+.stage.is-host .side-btn { font-size: 0; gap: 0; }
+.stage.is-host .side-btn .c { width: 40px; height: 40px; }
+.stage.is-host .hud { padding: 6px 12px; }
+.stage.is-host .chat { max-height: 34dvh; }
+/* Controles de cámara en fila, junto a la barra de emoción (no tapan el chat). */
+.camctl { top: calc(max(12px, env(safe-area-inset-top)) + 72px); left: 140px; grid-auto-flow: column; gap: 6px; }
+.camctl .cam-ctl { width: 38px; height: 38px; font-size: 17px; }
+.camctl .cam-ctl .mic-meter { bottom: 5px; width: 18px; }

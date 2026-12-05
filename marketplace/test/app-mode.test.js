@@ -49,3 +49,42 @@ test('modo app: manifiesto instalable, íconos PNG y metas de iPhone', async (t)
   const sw = await (await fetch(`${base}/sw.js`)).text();
   assert.match(sw, /badge-96\.png/);
 });
+
+test('miniaturas: se guardan junto a la imagen, las antiguas caen a la original y se validan', async (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'remate-'));
+  const { server } = createApp({ dataDir, rateLimits: false, backups: false });
+  await new Promise((r) => server.listen(0, r));
+  t.after(() => { server.close(); fs.rmSync(dataDir, { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  let cookie = '';
+  const call = async (method, url, body) => {
+    const res = await fetch(base + url, { method, headers: { Origin: base, 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    const set = res.headers.get('set-cookie'); if (set) cookie = set.split(';')[0];
+    return { status: res.status, data: await res.json().catch(() => null) };
+  };
+  await call('POST', '/api/auth/register', { username: 'fotos', password: 'clave-segura-1' });
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const jpg = `data:image/jpeg;base64,${Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0xff, 0xd9]).toString('base64')}`;
+  // Con miniatura: se sirve aparte.
+  const up = await call('POST', '/api/uploads', { dataUrl: png, thumb: png });
+  assert.equal(up.status, 200);
+  const thumbUrl = up.data.url.replace(/\.png$/, '.t.png');
+  const r1 = await fetch(base + thumbUrl);
+  assert.equal(r1.status, 200);
+  assert.match(r1.headers.get('cache-control'), /immutable/);
+  // Imagen sin miniatura (antigua): la miniatura entrega la original.
+  const old = await call('POST', '/api/uploads', { dataUrl: png });
+  const r2 = await fetch(base + old.data.url.replace(/\.png$/, '.t.png'));
+  assert.equal(r2.status, 200);
+  assert.equal(r2.headers.get('content-type'), 'image/png');
+  // Validaciones: mismo formato, tamaño y contenido real.
+  assert.equal((await call('POST', '/api/uploads', { dataUrl: png, thumb: jpg })).status, 400);
+  assert.equal((await call('POST', '/api/uploads', { dataUrl: png, thumb: 'data:image/png;base64,PGgxPg==' })).status, 400);
+  assert.equal((await call('POST', '/api/uploads', { dataUrl: png, thumb: 42 })).status, 400);
+  const big = `data:image/png;base64,${Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.alloc(600 * 1024)]).toString('base64')}`;
+  assert.equal((await call('POST', '/api/uploads', { dataUrl: png, thumb: big })).status, 413);
+  // Nombres que no son de subidas: nada fuera de la carpeta.
+  for (const bad of ['/uploads/abc.t.png', `/uploads/${'a'.repeat(24)}.t.t.png`, `/uploads/${'a'.repeat(24)}.t.svg`]) {
+    assert.equal((await fetch(base + bad)).status, 404, bad);
+  }
+});

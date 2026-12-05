@@ -217,15 +217,17 @@
 
   const avatar = (u, size = '') => {
     if (!u) return '';
-    const inner = u.avatar ? `<img src="${esc(u.avatar)}" alt="">` : esc((u.displayName || u.username || '?')[0]);
+    const inner = u.avatar ? `<img src="${esc(size === 'lg' ? u.avatar : small(u.avatar))}" alt="" decoding="async">` : esc((u.displayName || u.username || '?')[0]);
     return `<span class="av ${size}" style="background:${esc(u.avatarColor || '#7c5cff')}">${inner}</span>`;
   };
   const poster = (title, category) => {
     const [a, b, e] = catStyle(category);
     return `<div class="poster" style="background:linear-gradient(160deg,${a},${b})"><div style="font-size:38px;margin-bottom:8px">${e}</div>${esc(title)}</div>`;
   };
+  /** Miniatura (≈480 px) de una imagen subida; el servidor entrega la original si es una imagen antigua. */
+  const small = (url) => (typeof url === 'string' && /^\/uploads\/[a-f0-9]{24}\.(png|jpg|webp|gif)$/.test(url) ? url.replace(/\.(\w+)$/, '.t.$1') : url);
   const thumb = (img, cat) => {
-    if (img) return `<img src="${esc(img)}" alt="" loading="lazy">`;
+    if (img) return `<img src="${esc(small(img))}" alt="" loading="lazy" decoding="async">`;
     if (!cat) return I.photo;
     const [a, b, e] = catStyle(cat);
     return `<span class="ph-art" style="--a:${a};--b:${b}"><span>${e}</span></span>`;
@@ -243,13 +245,19 @@
         try {
           const dataUrl = await new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = ko; r.readAsDataURL(file); });
           const img = await new Promise((ok, ko) => { const i = new Image(); i.onload = () => ok(i); i.onerror = ko; i.src = dataUrl; });
-          const scale = Math.min(1, max / Math.max(img.width, img.height));
-          const c = document.createElement('canvas');
-          c.width = Math.round(img.width * scale);
-          c.height = Math.round(img.height * scale);
-          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+          const draw = (limit, q) => {
+            const k = Math.min(1, limit / Math.max(img.width, img.height));
+            const c = document.createElement('canvas');
+            c.width = Math.round(img.width * k);
+            c.height = Math.round(img.height * k);
+            const g = c.getContext('2d');
+            g.imageSmoothingQuality = 'high';
+            g.drawImage(img, 0, 0, c.width, c.height);
+            return c.toDataURL('image/jpeg', q);
+          };
           const t = toast('Subiendo imagen…');
-          const { url } = await api('POST', '/api/uploads', { dataUrl: c.toDataURL('image/jpeg', 0.86) });
+          // Además de la imagen se sube una miniatura: tarjetas y listas cargan mucho más rápido con datos móviles.
+          const { url } = await api('POST', '/api/uploads', { dataUrl: draw(max, 0.86), thumb: max > 520 ? draw(480, 0.8) : undefined });
           t.remove();
           resolve(url);
         } catch (e) { fail(e); resolve(null); }
@@ -409,7 +417,7 @@
       ? `<div class="giveaway-strip">${I.trophy}<span>Sorteo: ${esc(s.giveaway.title)}${s.giveaway.more > 0 ? ` +${s.giveaway.more} más` : ''}</span></div>` : '';
     return `<a class="show-card" href="#/show/${s.id}">
       <div class="seller-line">${avatar(s.seller)}<span>${esc(s.seller.username)}</span></div>
-      <div class="cover ${live ? 'live' : ''}">${s.cover ? `<img src="${esc(s.cover)}" alt="" loading="lazy">` : poster(s.title, s.category)}${badge}${g}</div>
+      <div class="cover ${live ? 'live' : ''}">${s.cover ? `<img src="${esc(small(s.cover))}" alt="" loading="lazy" decoding="async">` : poster(s.title, s.category)}${badge}${g}</div>
       <div class="show-title">${esc(s.title)}</div>
       <div class="meta">${I.box}<span>${esc(s.shippingNote || 'Envío nacional')} · ${money(s.shippingCost)}</span></div>
       ${s.pickupLocation ? `<div class="meta">${I.home}<span>Pickup en ${esc(s.pickupLocation)}</span></div>` : ''}
@@ -485,6 +493,15 @@
     $$('[data-back]', root).forEach((b) => { b.onclick = () => (history.length > 1 ? history.back() : go('#/')); });
   }
 
+  // Peticiones que se adelantan al arrancar (se usan una sola vez, en los primeros segundos).
+  const early = new Map();
+  const apiEarly = (url) => {
+    const p = early.get(url);
+    early.delete(url);
+    return p ? p.catch(() => api('GET', url)) : api('GET', url);
+  };
+  setTimeout(() => early.clear(), 8000);
+
   // ───────────────────────── Páginas ─────────────────────────
   let homeTab = 'live';
   async function pageHome() {
@@ -522,7 +539,7 @@
         } else {
           const cat = homeTab.startsWith('cat:') ? homeTab.slice(4) : '';
           const qs = cat ? `&category=${encodeURIComponent(cat)}` : '';
-          const [live, soon] = await Promise.all([api('GET', `/api/shows?status=live${qs}`), api('GET', `/api/shows?status=scheduled${qs}`)]);
+          const [live, soon] = await Promise.all([apiEarly(`/api/shows?status=live${qs}`), api('GET', `/api/shows?status=scheduled${qs}`)]);
           html = (homeTab === 'live' && live.length ? heroBanner(live.slice(0, 3)) : '') + (live.length ? `<div class="grid">${live.map(showCard).join('')}</div>`
             : `<div class="section">${empty('No hay nadie en vivo ahora mismo', I.live)}<a class="btn primary block" href="#/tienda/evento">🔴 Transmite tú</a></div>`);
           if (soon.length) html += `<div class="section"><h2>Próximamente <a href="#" data-k="scheduled">Ver todo</a></h2></div><div class="hscroll">${soon.slice(0, 10).map(showCard).join('')}</div>`;
@@ -596,7 +613,7 @@
   }
 
   // ─────────── Transmisión en vivo ───────────
-  async function pageShow({ params }) {
+  async function pageShow({ params, query }) {
     const showId = Number(params[0]);
     let data = await api('GET', `/api/shows/${showId}`);
     document.body.classList.add('immersive');
@@ -681,7 +698,7 @@
     const timers = [];
     const offs = [];
 
-    view.innerHTML = `<div class="stage">
+    view.innerHTML = `<div class="stage ${isOwner ? 'is-host' : ''}">
       ${show.cover ? `<img class="stage-cover" src="${esc(show.cover)}" alt="">` : `<div class="stage-cover">${poster(show.title, show.category)}</div>`}
       <video id="vid" playsinline autoplay muted hidden></video>
       <div class="stage-shade"></div>
@@ -701,6 +718,7 @@
       </div>
       <div class="stage-title">${esc(show.title)}</div>
       ${show.status === 'live' ? '<div class="hype" id="hype" title="Emoción del show"><span class="hype-ic">🔥</span><div class="hype-bar"><i></i></div><span class="hype-l"></span></div>' : ''}
+      ${isOwner ? '<div class="camctl" id="camctl"></div>' : ''}
       <div id="sched"></div>
       <div class="stage-bottom">
         <div class="chat-row"><div class="chat" id="chat" role="log" aria-live="polite" aria-label="Chat del show"></div><button class="chat-new" id="chat-new" hidden>↓ <span>0</span></button>
@@ -718,8 +736,8 @@
         <div id="gws" class="stack" style="gap:8px"></div>
         <div id="flash"></div>
         <div id="auc"></div>
-        ${isOwner ? '<div class="vstats" id="vstats" hidden></div><div class="host-tools" id="tools"></div>' : ''}
-        <form class="chatbar" id="chatf"><input name="body" maxlength="300" placeholder="Di algo…" autocomplete="off" enterkeyhint="send"><button class="btn primary" aria-label="Enviar">Enviar</button></form>
+        ${isOwner ? '<button class="hud" id="hud" hidden aria-label="Panel del show"></button><div class="vstats" id="vstats" hidden></div><div class="host-tools" id="tools"></div>' : ''}
+        <form class="chatbar" id="chatf">${isOwner ? '<button type="button" class="qr-btn" id="qr" aria-label="Mensajes rápidos" aria-expanded="false">⚡</button><div class="quick-pop" id="qpop" hidden></div>' : ''}<input name="body" maxlength="300" placeholder="Di algo…" autocomplete="off" enterkeyhint="send"><button class="btn primary" aria-label="Enviar">Enviar</button></form>
       </div>
     </div>`;
     bindBack();
@@ -865,6 +883,7 @@
 
     function afterStatus() {
       $('.stage').classList.toggle('idle', show.status !== 'live');
+      if (isOwner && show.status !== 'scheduled') hudSoon();
       setViewers(show.viewers || 0);
       renderSched();
       renderTools();
@@ -1111,49 +1130,283 @@
 
     // Herramientas del vendedor
     function renderTools() {
+      renderCamCtl();
       const el = $('#tools');
       if (!el) return;
       el.classList.toggle('sched', show.status === 'scheduled');
       if (show.status === 'scheduled') {
-        el.innerHTML = `<button class="btn light" id="t-promo">📣 Promocionar</button><a class="btn ghost" href="#/tienda/evento/${showId}">${I.edit || ''}Editar</a><button class="btn ghost danger-t" id="t-del">${I.trash}Borrar</button>`;
+        el.innerHTML = `<button class="btn light" id="t-promo">📣 Promocionar</button><button class="btn ghost" id="t-queue">📋 Cola${queue.length ? ` (${queue.length})` : ''}</button><a class="btn ghost" href="#/tienda/evento/${showId}">${I.edit || ''}Editar</a><button class="btn ghost danger-t" id="t-del">${I.trash}Borrar</button>`;
         $('#t-promo').onclick = () => promoKit(show, show.seller);
+        $('#t-queue').onclick = queueSheet;
         $('#t-del').onclick = async () => { if (await cancelShow(show)) go('#/tienda'); };
         return;
       }
-      if (show.status === 'ended') { el.innerHTML = '<a class="btn ghost" href="#/tienda/ventas">Ver ventas</a>'; return; }
+      if (show.status === 'ended') { el.innerHTML = '<a class="btn ghost" href="#/tienda/ventas">Ver ventas</a><button class="btn ghost" id="t-panel">📊 Resumen</button>'; $('#t-panel').onclick = panelSheet; return; }
+      const next = nextItem();
+      const busy = auction && auction.status === 'running';
       el.innerHTML = `
         <button class="btn ${localStream ? 'live' : 'light'}" id="t-cam">${I.cam}${localStream ? 'Detener' : 'Cámara'}</button>
-        ${localStream && localStream.getAudioTracks().length ? `<button class="btn ghost mic-btn ${localStream.getAudioTracks()[0].enabled ? '' : 'off'}" id="t-mic" aria-label="Micrófono">${localStream.getAudioTracks()[0].enabled ? '🎤' : '🔇'}<span class="mic-meter"><i id="mic-lvl"></i></span></button>` : ''}
-        <button class="btn primary" id="t-auc">${I.gavel}Subastar</button>
+        ${next ? `<button class="btn primary next-btn" id="t-next" ${busy ? 'disabled' : ''} title="Siguiente: ${esc(next.title)}"><span class="nx">▶</span>Siguiente</button>` : `<button class="btn primary" id="t-auc">${I.gavel}Subastar</button>`}
         <button class="btn flash-btn" id="t-flash">${I.bolt}Oferta</button>
         <button class="btn gold" id="t-gw">${I.gift}Sorteo</button>
-        <button class="btn ghost ${show.slowMode ? 'on-slow' : ''}" id="t-slow" aria-label="Modo lento del chat">🐢${show.slowMode ? ` ${show.slowMode}s` : ''}</button>
-        <button class="btn ghost" id="t-end">Fin</button>`;
+        <button class="btn ghost more-btn" id="t-more" aria-label="Más herramientas"><span class="nx">⋯</span>Más${show.slowMode ? `<i class="more-badge">🐢${show.slowMode}s</i>` : ''}</button>`;
       $('#t-cam').onclick = () => (localStream ? stopCamera() : startCamera());
+      const tn = $('#t-next'); if (tn) tn.onclick = startNext;
+      const ta = $('#t-auc'); if (ta) ta.onclick = auctionSheet;
+      $('#t-gw').onclick = giveawaySheet;
+      $('#t-flash').onclick = flashSheet;
+      $('#t-more').onclick = moreSheet;
+    }
+
+    // Controles sobre el video (vendedor): micrófono, voltear cámara y linterna.
+    let facing = 'environment';
+    let canFlip = false;
+    let flipping = false;
+    let torchOn = false;
+    const vTrack = () => (localStream ? localStream.getVideoTracks()[0] : null);
+    const torchOk = () => { const t = vTrack(); try { return !!(t && t.getCapabilities && t.getCapabilities().torch); } catch { return false; } };
+    async function detectFlip() {
+      try { canFlip = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput').length > 1; } catch { canFlip = false; }
+      renderCamCtl();
+    }
+    function renderCamCtl() {
+      const el = $('#camctl');
+      if (!el) return;
+      const at = localStream && localStream.getAudioTracks()[0];
+      el.hidden = !localStream || show.status !== 'live';
+      if (el.hidden) { el.innerHTML = ''; return; }
+      el.innerHTML = `${at ? `<button class="cam-ctl mic-btn ${at.enabled ? '' : 'off'}" id="t-mic" aria-label="${at.enabled ? 'Silenciar micrófono' : 'Encender micrófono'}">${at.enabled ? '🎤' : '🔇'}<span class="mic-meter"><i id="mic-lvl"></i></span></button>` : ''}
+        ${canFlip ? `<button class="cam-ctl" id="t-flip" aria-label="Voltear cámara" ${flipping ? 'disabled' : ''}>🔄</button>` : ''}
+        ${torchOk() ? `<button class="cam-ctl ${torchOn ? 'on' : ''}" id="t-torch" aria-label="${torchOn ? 'Apagar linterna' : 'Encender linterna'}">🔦</button>` : ''}`;
       const mb = $('#t-mic');
       if (mb) mb.onclick = () => {
         const t = localStream.getAudioTracks()[0];
         t.enabled = !t.enabled;
         toast(t.enabled ? '🎤 Micrófono encendido' : '🔇 Micrófono silenciado: no te escuchan', t.enabled ? 'ok' : 'err');
-        renderTools();
+        renderCamCtl();
       };
-      $('#t-auc').onclick = auctionSheet;
-      $('#t-gw').onclick = giveawaySheet;
-      $('#t-flash').onclick = flashSheet;
-      $('#t-slow').onclick = () => {
-        const opts = [[0, 'Apagado', 'Todos escriben libremente'], [5, '5 s', 'Chat rápido pero sin spam'], [10, '10 s', 'Ideal con más de 50 personas'], [30, '30 s', 'Para lives muy llenos'], [60, '1 min', 'Solo mensajes importantes']];
-        const sh = sheet(`<h3>🐢 Modo lento del chat</h3><p class="small muted" style="margin-top:0">Limita cada cuánto puede escribir cada espectador. Tú y el personal escriben sin límite.</p>
-          <div class="slow-opts">${opts.map(([v, l, d]) => `<button class="slow-opt ${v === (show.slowMode || 0) ? 'on' : ''}" data-v="${v}"><b>${l}</b><span>${d}</span></button>`).join('')}</div>`);
-        $$('[data-v]', sh.el).forEach((b) => { b.onclick = async () => {
-          try { const r = await api('PUT', `/api/shows/${showId}/slow-mode`, { seconds: Number(b.dataset.v) }); show.slowMode = r.slowMode; sh.close(); renderTools(); toast(r.slowMode ? `🐢 Modo lento: ${r.slowMode} s` : '💬 Chat libre', 'ok'); } catch (e) { fail(e); }
-        }; });
+      const fb = $('#t-flip'); if (fb) fb.onclick = flipCamera;
+      const tb = $('#t-torch'); if (tb) tb.onclick = toggleTorch;
+    }
+    const camConstraints = (f, exact) => ({ facingMode: exact ? { exact: f } : f, width: { ideal: 720 }, height: { ideal: 1280 } });
+    async function flipCamera() {
+      if (!localStream || flipping) return;
+      flipping = true; renderCamCtl();
+      const want = facing === 'environment' ? 'user' : 'environment';
+      const old = vTrack();
+      const open = async (f) => {
+        try { return await navigator.mediaDevices.getUserMedia({ video: camConstraints(f, true) }); } catch { return navigator.mediaDevices.getUserMedia({ video: camConstraints(f, false) }); }
       };
-      $('#t-end').onclick = async () => {
-        if (!(await confirmSheet('¿Terminar transmisión?', 'Se cerrará la subasta en curso y los sorteos abiertos se cancelarán.', 'Terminar', 'live'))) return;
-        try { show = await api('POST', `/api/shows/${showId}/end`); afterStatus(); } catch (e) { fail(e); }
-      };
+      // Muchos Android no abren dos cámaras a la vez: se suelta la actual antes de abrir la otra.
+      if (old) old.stop();
+      let fresh = null; let got = want;
+      try { fresh = await open(want); } catch {
+        try { fresh = await open(facing); got = facing; toast('No se pudo cambiar de cámara', 'err'); } catch (e) { toast(`Se perdió la cámara: ${e.message}`, 'err'); }
+      }
+      if (fresh && localStream) {
+        const nt = fresh.getVideoTracks()[0];
+        if (old) localStream.removeTrack(old);
+        localStream.addTrack(nt);
+        // Los espectadores siguen conectados: solo se cambia la pista de video que reciben.
+        await Promise.all([...peers.values()].map((pc) => {
+          const snd = pc.getSenders().find((x) => x.track === old || (x.track && x.track.kind === 'video'));
+          return snd ? snd.replaceTrack(nt).catch(() => {}) : null;
+        }));
+        facing = got; torchOn = false;
+        vid.classList.toggle('mirror', facing === 'user');
+      } else if (fresh) fresh.getTracks().forEach((t) => t.stop());
+      flipping = false;
+      renderCamCtl();
+    }
+    async function toggleTorch() {
+      const t = vTrack();
+      if (!t) return;
+      try { await t.applyConstraints({ advanced: [{ torch: !torchOn }] }); torchOn = !torchOn; } catch { toast('Tu cámara no permite encender la linterna', 'err'); }
+      renderCamCtl();
     }
 
+    // Cola de subastas: el vendedor la arma antes (o durante) el show y arranca cada artículo con "Siguiente".
+    let queue = [];
+    const nextItem = () => queue.find((l) => l.status === 'available' && l.quantity > 0) || null;
+    const aucPrefs = () => {
+      let d = 30; let sd = false;
+      try { d = Number(localStorage.getItem('rl-auc-dur')) || 30; sd = localStorage.getItem('rl-auc-sd') === '1'; } catch { /* privado */ }
+      return { d: [15, 30, 60, 90].includes(d) ? d : 30, sd };
+    };
+    const saveAucPrefs = (d, sd) => { try { localStorage.setItem('rl-auc-dur', String(d)); localStorage.setItem('rl-auc-sd', sd ? '1' : '0'); } catch { /* privado */ } };
+    async function loadQueue() {
+      if (!isOwner || show.status === 'ended') return;
+      try { queue = (await api('GET', `/api/shows/${showId}/queue`)).queue; } catch { queue = []; }
+      renderTools();
+    }
+    let starting = false;
+    async function startNext() {
+      if (starting) return;
+      if (auction && auction.status === 'running') return toast('Espera a que termine la subasta en curso', 'err');
+      const l = nextItem();
+      if (!l) return queueSheet();
+      starting = true;
+      const btn = $('#t-next'); if (btn) btn.disabled = true;
+      const { d, sd } = aucPrefs();
+      try {
+        const a = await api('POST', `/api/shows/${showId}/auctions`, { listingId: l.id, duration: d, suddenDeath: sd });
+        auction = a; offset = a.serverNow - Date.now(); shownPrice = a.currentBid ?? a.startBid;
+        renderAuction(true);
+        l.status = 'in_auction';
+      } catch (e) { fail(e); loadQueue(); } finally { starting = false; renderTools(); }
+    }
+    async function queueSheet() {
+      let inv = [];
+      try {
+        const [d] = await Promise.all([api('GET', `/api/shows/${showId}`), loadQueue()]);
+        inv = d.listings.filter((l) => l.status === 'available' && l.quantity > 0);
+      } catch (e) { return fail(e); }
+      const { d, sd } = aucPrefs();
+      const s = sheet(`<h3>📋 Cola de subastas</h3>
+        <p class="small muted" style="margin-top:0">Ordena lo que vas a subastar. En vivo, <b>Siguiente</b> arranca el próximo con un toque (${d} s${sd ? ' · muerte súbita' : ''}, desde su puja inicial). Si nadie puja, pasa al final.</p>
+        <div class="seg" id="q-dur">${[15, 30, 60, 90].map((x) => `<button type="button" data-d="${x}" class="${x === d ? 'on' : ''}">${x}s</button>`).join('')}</div>
+        <label class="switch" style="margin-top:8px"><span><b>Muerte súbita</b><br><span class="small muted">Las pujas al final no extienden el tiempo</span></span><input type="checkbox" id="q-sd" ${sd ? 'checked' : ''}></label>
+        <div class="q-h"><b id="q-n"></b></div><div class="list q-list" id="q-list"></div>
+        <div class="q-h"><b>Agregar de tu inventario</b><button class="btn ghost sm" id="q-all">Agregar todo</button></div>
+        <div class="list q-list" id="q-inv" style="max-height:32dvh;overflow:auto"></div>`);
+      const paint = () => {
+        const inQ = new Set(queue.map((l) => l.id));
+        $('#q-n', s.el).textContent = queue.length ? `En la cola (${queue.length})` : 'La cola está vacía';
+        $('#q-list', s.el).innerHTML = queue.map((l, i) => `<div class="item q-item ${l.status === 'in_auction' ? 'now' : ''}"><span class="q-pos">${i + 1}</span><div class="thumb">${thumb(l.image, l.category)}</div>
+          <div class="grow" style="min-width:0"><div class="t ellipsis">${esc(l.title)}</div><div class="small muted">${l.status === 'in_auction' ? '🔨 Subastando ahora' : `Desde ${money(l.startBid ?? l.price)}`}${l.quantity > 1 ? ` · ${l.quantity} pzas` : ''}</div></div>
+          <button class="icon-btn sm" data-up="${i}" aria-label="Subir" ${i ? '' : 'disabled'}>↑</button><button class="icon-btn sm" data-down="${i}" aria-label="Bajar" ${i < queue.length - 1 ? '' : 'disabled'}>↓</button><button class="icon-btn sm danger" data-rm="${l.id}" aria-label="Quitar">${I.close}</button></div>`).join('')
+          || `<div class="small muted" style="padding:8px 2px">Agrega artículos abajo para tenerlos listos.</div>`;
+        const rest = inv.filter((l) => !inQ.has(l.id));
+        $('#q-all', s.el).hidden = !rest.length;
+        $('#q-inv', s.el).innerHTML = rest.map((l) => `<div class="item"><div class="thumb">${thumb(l.image, l.category)}</div><div class="grow" style="min-width:0"><div class="t ellipsis">${esc(l.title)}</div><div class="small muted">Desde ${money(l.startBid ?? l.price)}${l.quantity > 1 ? ` · ${l.quantity} pzas` : ''}</div></div><button class="btn ghost sm" data-add="${l.id}">+ Agregar</button></div>`).join('')
+          || `<div class="small muted" style="padding:8px 2px">${inv.length ? 'Todo tu inventario está en la cola ✅' : 'No tienes artículos disponibles. <a href="#/tienda/publicar">Publica uno</a>.'}</div>`;
+      };
+      const save = async (ids) => {
+        try { queue = (await api('PUT', `/api/shows/${showId}/queue`, { listingIds: ids })).queue; paint(); renderTools(); } catch (e) { fail(e); }
+      };
+      s.el.addEventListener('click', (e) => {
+        const b = e.target.closest('button');
+        if (!b) return;
+        const ids = queue.map((l) => l.id);
+        if (b.dataset.up) { const i = Number(b.dataset.up); [ids[i - 1], ids[i]] = [ids[i], ids[i - 1]]; save(ids); }
+        else if (b.dataset.down) { const i = Number(b.dataset.down); [ids[i + 1], ids[i]] = [ids[i], ids[i + 1]]; save(ids); }
+        else if (b.dataset.rm) save(ids.filter((x) => x !== Number(b.dataset.rm)));
+        else if (b.dataset.add) save([...ids, Number(b.dataset.add)]);
+        else if (b.id === 'q-all') save([...ids, ...inv.filter((l) => !ids.includes(l.id)).map((l) => l.id)]);
+        else if (b.dataset.d) { $$('#q-dur button', s.el).forEach((x) => x.classList.toggle('on', x === b)); saveAucPrefs(Number(b.dataset.d), $('#q-sd', s.el).checked); }
+      });
+      $('#q-sd', s.el).onchange = (e) => saveAucPrefs(aucPrefs().d, e.target.checked);
+      paint();
+    }
+
+    // Panel del show (solo el vendedor): lo vendido y la audiencia, en vivo.
+    let hud = null;
+    let hudTimer = null;
+    async function refreshHud() {
+      const el = $('#hud');
+      if (!el || !isOwner || show.status === 'scheduled') return;
+      try { hud = await api('GET', `/api/shows/${showId}/host-stats`); } catch { return; }
+      const prev = el.dataset.rev ? Number(el.dataset.rev) : 0;
+      el.hidden = false;
+      el.innerHTML = `<span class="h-rev">💰 <b id="hud-rev">${money(prev)}</b></span><span>🛒 ${hud.orders}</span><span>🔨 ${hud.bids}</span><span>👀 ${hud.peakViewers}</span>${hud.newFollowers ? `<span>➕ ${hud.newFollowers}</span>` : ''}<span class="h-more">›</span>`;
+      if (hud.revenue !== prev) { rollMoney($('#hud-rev'), prev, hud.revenue); if (prev) { el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump'); } }
+      el.dataset.rev = String(hud.revenue);
+    }
+    const hudSoon = () => { clearTimeout(hudTimer); hudTimer = setTimeout(refreshHud, 900); };
+    async function panelSheet() {
+      await refreshHud();
+      const h = hud;
+      if (!h) return;
+      const mins = h.startedAt ? Math.max(1, Math.round((Date.now() - h.startedAt) / 60000)) : 0;
+      const s = sheet(`<h3>📊 Panel del show</h3>
+        <div class="panel-grid">
+          <div class="pg big"><span>Vendido</span><b id="pg-rev">$0</b><small>${money(h.net)} para ti después de comisión</small></div>
+          <div class="pg"><span>Pedidos</span><b>${h.orders}</b><small>${pl(h.buyers, 'comprador', 'compradores')}</small></div>
+          <div class="pg"><span>Pujas</span><b>${h.bids}</b><small>${pl(h.bidders, 'persona', 'personas')}</small></div>
+          <div class="pg"><span>Subastas</span><b>${h.sold}/${h.auctions}</b><small>${h.unsold ? `${h.unsold} sin pujas` : 'vendidas'}</small></div>
+          <div class="pg"><span>Viendo</span><b>${h.viewers}</b><small>pico ${h.peakViewers}</small></div>
+          <div class="pg"><span>Seguidores nuevos</span><b>${h.newFollowers}</b><small>${mins ? `en ${mins} min` : 'en este show'}</small></div>
+          <div class="pg"><span>En la cola</span><b>${h.queue}</b><small>por subastar</small></div>
+        </div>
+        ${h.unsold && show.status === 'live' ? '<p class="small muted">Tip: lo que quedó sin pujas pasa al final de la cola. Prueba bajar la puja inicial o mostrarlo más tiempo en cámara.</p>' : ''}`);
+      rollMoney($('#pg-rev', s.el), 0, h.revenue);
+    }
+
+    // Más herramientas
+    function moreSheet() {
+      const slow = show.slowMode ? `${show.slowMode} s` : 'Apagado';
+      const s = sheet(`<h3>Herramientas del show</h3><div class="list">
+        <button class="item btn-item" data-a="queue">📋<span class="grow"><b>Cola de subastas</b><span class="small muted block">${queue.length ? `${pl(queue.length, 'artículo listo', 'artículos listos')} · botón Siguiente` : 'Ten tus artículos en orden y subasta con un toque'}</span></span>${I.chev}</button>
+        ${nextItem() ? `<button class="item btn-item" data-a="auc">${I.gavel}<span class="grow"><b>Subastar otro artículo</b><span class="small muted block">Fuera de la cola o una subasta rápida</span></span>${I.chev}</button>` : ''}
+        <button class="item btn-item" data-a="panel">📊<span class="grow"><b>Panel del show</b><span class="small muted block">Vendido, pujas, audiencia y seguidores nuevos</span></span>${I.chev}</button>
+        <button class="item btn-item" data-a="quick">⚡<span class="grow"><b>Mensajes rápidos</b><span class="small muted block">Frases para el chat con un toque (botón ⚡)</span></span>${I.chev}</button>
+        <button class="item btn-item" data-a="slow">🐢<span class="grow"><b>Modo lento del chat</b><span class="small muted block">${slow}</span></span>${I.chev}</button>
+        <button class="item btn-item" data-a="promo">📣<span class="grow"><b>Promocionar</b><span class="small muted block">Comparte el live en WhatsApp y Facebook</span></span>${I.chev}</button>
+        <button class="item btn-item danger" data-a="end">⏹<span class="grow"><b>Terminar transmisión</b></span></button></div>`);
+      s.el.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-a]');
+        if (!b) return;
+        s.close();
+        ({ queue: queueSheet, auc: auctionSheet, panel: panelSheet, quick: quickEdit, slow: slowSheet, promo: () => promoKit(show, show.seller), end: endShowAsk })[b.dataset.a]();
+      });
+    }
+    function slowSheet() {
+      const opts = [[0, 'Apagado', 'Todos escriben libremente'], [5, '5 s', 'Chat rápido pero sin spam'], [10, '10 s', 'Ideal con más de 50 personas'], [30, '30 s', 'Para lives muy llenos'], [60, '1 min', 'Solo mensajes importantes']];
+      const sh = sheet(`<h3>🐢 Modo lento del chat</h3><p class="small muted" style="margin-top:0">Limita cada cuánto puede escribir cada espectador. Tú y el personal escriben sin límite.</p>
+        <div class="slow-opts">${opts.map(([v, l, d]) => `<button class="slow-opt ${v === (show.slowMode || 0) ? 'on' : ''}" data-v="${v}"><b>${l}</b><span>${d}</span></button>`).join('')}</div>`);
+      $$('[data-v]', sh.el).forEach((b) => { b.onclick = async () => {
+        try { const r = await api('PUT', `/api/shows/${showId}/slow-mode`, { seconds: Number(b.dataset.v) }); show.slowMode = r.slowMode; sh.close(); renderTools(); toast(r.slowMode ? `🐢 Modo lento: ${r.slowMode} s` : '💬 Chat libre', 'ok'); } catch (e) { fail(e); }
+      }; });
+    }
+    async function endShowAsk() {
+      if (!(await confirmSheet('¿Terminar transmisión?', 'Se cerrará la subasta en curso y los sorteos abiertos se cancelarán.', 'Terminar', 'live'))) return;
+      try { show = await api('POST', `/api/shows/${showId}/end`); afterStatus(); panelSheet(); } catch (e) { fail(e); }
+    }
+
+    // Mensajes rápidos del vendedor (se guardan en este dispositivo).
+    const QUICK_DEFAULT = ['¡Bienvenidos! 👋 Síganme para no perderse el próximo live', '💳 Pago seguro con tarjeta: solo se cobra si ganas', '⏰ ¡Último llamado!', '🙏 ¡Gracias por su compra!', '📦 Envíos a todo México'];
+    const quickList = () => {
+      try { const v = JSON.parse(localStorage.getItem('rl-quick') || 'null'); if (Array.isArray(v)) return v.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.slice(0, 300)).slice(0, 8); } catch { /* sin guardar */ }
+      return QUICK_DEFAULT;
+    };
+    function quickEdit() {
+      const s = sheet(`<h3>⚡ Mensajes rápidos</h3><p class="small muted" style="margin-top:0">Uno por línea (máximo 8). Aparecen al tocar ⚡ junto al chat.</p>
+        <form class="stack" id="qef"><textarea class="in" name="t" rows="7" maxlength="2400">${esc(quickList().join('\n'))}</textarea>
+        <div class="btns"><button type="button" class="btn ghost" id="qe-reset">Restaurar</button><button class="btn primary">Guardar</button></div></form>`);
+      $('#qe-reset', s.el).onclick = () => { $('#qef', s.el).t.value = QUICK_DEFAULT.join('\n'); };
+      $('#qef', s.el).onsubmit = (e) => {
+        e.preventDefault();
+        const list = e.target.t.value.split('\n').map((x) => x.trim()).filter(Boolean).slice(0, 8);
+        try { localStorage.setItem('rl-quick', JSON.stringify(list)); } catch { /* privado */ }
+        s.close(); toast('⚡ Mensajes guardados', 'ok');
+      };
+    }
+    function toggleQuick(open) {
+      const pop = $('#qpop'); const b = $('#qr');
+      if (!pop) return;
+      const show_ = open ?? pop.hidden;
+      if (show_) {
+        pop.innerHTML = quickList().map((t, i) => `<button type="button" data-q="${i}">${esc(t)}</button>`).join('') + '<button type="button" class="qe" data-q="edit">✏️ Editar mensajes</button>';
+      }
+      pop.hidden = !show_;
+      b.setAttribute('aria-expanded', String(show_));
+    }
+    const qr = $('#qr');
+    if (qr) {
+      qr.onclick = () => toggleQuick();
+      $('#qpop').onclick = async (e) => {
+        const b = e.target.closest('[data-q]');
+        if (!b) return;
+        toggleQuick(false);
+        if (b.dataset.q === 'edit') return quickEdit();
+        const text = quickList()[Number(b.dataset.q)];
+        if (!text) return;
+        try { await api('POST', `/api/shows/${showId}/chat`, { body: text }); } catch (err) { fail(err); }
+      };
+      const away = (e) => { if (!e.target.closest('#qpop, #qr')) toggleQuick(false); };
+      document.addEventListener('pointerdown', away, true);
+      offs.push(() => document.removeEventListener('pointerdown', away, true));
+    }
     async function auctionSheet() {
       if (auction && auction.status === 'running') return toast('Ya hay una subasta en curso', 'err');
       const d = await api('GET', `/api/shows/${showId}`);
@@ -1187,7 +1440,8 @@
       $$('#dur button', s.el).forEach((b) => { b.onclick = () => setDur(Number(b.dataset.d)); });
       $$('input[name=lid]', s.el).forEach((r) => { r.onchange = syncStart; });
       setMode(mode);
-      setDur(30);
+      setDur(aucPrefs().d);
+      s.el.querySelector('[name=sd]').checked = aucPrefs().sd;
       $('#af', s.el).onsubmit = async (e) => {
         e.preventDefault();
         const f = e.target;
@@ -1203,6 +1457,7 @@
             listingId = Number(r.value);
           }
           const a = await api('POST', `/api/shows/${showId}/auctions`, { listingId, startBid, duration: dur, suddenDeath: f.sd.checked });
+          saveAucPrefs(dur, f.sd.checked);
           auction = a; offset = a.serverNow - Date.now(); renderAuction(true);
           s.close();
         } catch (err) { fail(err); }
@@ -1379,6 +1634,8 @@
       peers.forEach((pc) => pc.close());
       peers.clear();
       vid.srcObject = null;
+      vid.classList.remove('mirror');
+      facing = 'environment'; torchOn = false;
       showVideo(false);
       rtSend({ type: 'rtc', broadcast: true, signal: { kind: 'host-stop' } });
       renderTools();
@@ -1464,7 +1721,7 @@
           if (!isOwner && show.status === 'live') rtSend({ type: 'rtc', signal: { kind: 'want' } });
           if (isOwner && localStream) rtSend({ type: 'rtc', broadcast: true, signal: { kind: 'host-ready' } });
           break;
-        case 'viewers': if (msg.showId === showId) { show.viewers = msg.count; setViewers(msg.count); } break;
+        case 'viewers': if (msg.showId === showId) { show.viewers = msg.count; setViewers(msg.count); if (isOwner && hud && msg.count > hud.peakViewers) hudSoon(); } break;
         case 'chat': addChat(msg.message); bump(msg.message && msg.message.kind === 'system' ? 6 : 2); break;
         case 'chats': { const stick = nearBottom(); (msg.messages || []).forEach((m) => addChat(m, stick)); bump(Math.min(12, 2 * (msg.messages || []).length)); break; }
         case 'auction': {
@@ -1476,6 +1733,8 @@
           offset = auction.serverNow - Date.now();
           renderAuction(changedLeader);
           if (wasRunning && auction.status === 'sold') soldOverlay(auction);
+          if (isOwner && wasRunning && auction.status !== 'running') { hudSoon(); setTimeout(loadQueue, 300); }
+          if (isOwner && auction.status === 'running') renderTools();
           if (auction.status === 'sold' && state.me && auction.leader.id === state.me.id) {
             const t = document.createElement('div');
             t.className = 'toast-bid';
@@ -1508,7 +1767,7 @@
           bump(Math.min(6, list.length * 1.5));
           break;
         }
-        case 'flash': flashSale = msg.flash; flashOffset = msg.flash.serverNow - Date.now(); renderFlash(true); break;
+        case 'flash': flashSale = msg.flash; flashOffset = msg.flash.serverNow - Date.now(); renderFlash(true); if (isOwner) hudSoon(); break;
         case 'show': show = { ...show, ...msg.show }; afterStatus(); renderNotes(); chatbarHint(); break;
         case 'notes':
           if (msg.showId === showId) {
@@ -1572,6 +1831,14 @@
     renderGiveaways();
     renderFlash();
     timers.push(setInterval(updateFlashTimer, 250));
+    if (isOwner) {
+      $('#hud').onclick = panelSheet;
+      loadQueue();
+      refreshHud();
+      if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) detectFlip();
+      timers.push(setInterval(() => { if (show.status === 'live') refreshHud(); }, 20000));
+      if (query && query.get('cola')) { history.replaceState(null, '', `#/show/${showId}`); setTimeout(queueSheet, 300); }
+    }
     afterStatus();
 
     // Reacciones flotantes
@@ -2890,7 +3157,7 @@
       <div class="section" style="padding-top:0"><h2>Próximamente <a href="#/tienda/evento">+ Programar</a></h2>
         ${d.upcoming.length ? `<div class="list">${d.upcoming.map((s) => `<div class="item"><div class="thumb">${s.cover ? `<img src="${esc(s.cover)}" alt="">` : catStyle(s.category)[2]}</div>
           <a class="grow" href="#/show/${s.id}" style="min-width:0;color:inherit;text-decoration:none"><div class="t ellipsis">${esc(s.title)}</div><div class="small muted">${s.status === 'live' ? '<span class="pill live">EN VIVO</span>' : esc(fmtDate(s.scheduledAt))}</div></a>
-          ${s.status === 'live' ? `<a class="btn live sm" href="#/show/${s.id}">Entrar</a>` : `<button class="icon-btn sm" data-promo="${s.id}" aria-label="Promocionar" title="Promocionar">📣</button><a class="btn ghost sm" href="#/tienda/evento/${s.id}">Editar</a><button class="icon-btn sm danger" data-del="${s.id}" aria-label="Borrar evento" title="Borrar evento">${I.trash}</button>`}</div>`).join('')}</div>`
+          ${s.status === 'live' ? `<a class="btn live sm" href="#/show/${s.id}">Entrar</a>` : `<a class="icon-btn sm" href="#/show/${s.id}?cola=1" aria-label="Preparar la cola de subastas" title="Cola de subastas">📋</a><button class="icon-btn sm" data-promo="${s.id}" aria-label="Promocionar" title="Promocionar">📣</button><a class="btn ghost sm" href="#/tienda/evento/${s.id}">Editar</a><button class="icon-btn sm danger" data-del="${s.id}" aria-label="Borrar evento" title="Borrar evento">${I.trash}</button>`}</div>`).join('')}</div>`
           : `<div class="empty">${I.cal}<div>No tienes eventos próximos</div></div>`}
       </div>
       ${!d.canSell || (!d.stripe.transfersActive && d.provider === 'stripe') ? `<div class="section" style="padding-top:0"><a class="item" href="#/tienda/ganancias" style="border:1px solid #6b5a2a">${I.wallet}<div class="grow"><b>${d.stripe.connected ? 'Termina tu verificación en Stripe' : 'Configura tus depósitos'}</b><div class="small muted">${d.canSell ? 'Para recibir el dinero de tus ventas.' : 'Necesitas Stripe para transmitir y vender.'}</div></div>${I.chev}</a></div>` : ''}
@@ -4474,6 +4741,8 @@
       const params = m.slice(1).map((x) => (x === undefined ? undefined : decodeURIComponent(x)));
       const c = await page({ params, query: new URLSearchParams(qs || '') });
       if (id !== navId) { if (typeof c === 'function') c(); return; }
+      view.classList.remove('page-in'); void view.offsetWidth; view.classList.add('page-in');
+      const st = $('.stage', view); if (st) st.classList.add('stage-in');
       cleanup = typeof c === 'function' ? c : null;
     } catch (e) {
       if (id !== navId) return;
@@ -4783,8 +5052,10 @@
   async function boot() {
     installEffects();
     registerServiceWorker();
-    try { state.config = await api('GET', '/api/config'); } catch { /* usa valores por defecto */ }
-    await refreshMe();
+    // Todo en paralelo: configuración, sesión y (en el inicio) las transmisiones en vivo.
+    if (['', '#', '#/'].includes(location.hash)) { const p = api('GET', '/api/shows?status=live'); p.catch(() => {}); early.set('/api/shows?status=live', p); }
+    const cfg = api('GET', '/api/config').then((c) => { state.config = c; }).catch(() => { /* usa valores por defecto */ });
+    await Promise.all([cfg, refreshMe()]);
     rtConnect();
     window.addEventListener('hashchange', router);
     await router();

@@ -109,7 +109,8 @@ Los administradores se nombran desde el servidor (nunca desde la app): `npm run 
 - **Carga instantánea**: el service worker sirve los archivos versionados desde la copia local y borra las versiones viejas.
 - **Guía de bienvenida** de 3 pasos para quien entra por primera vez.
 - **Antifraude en chat y mensajes**: se ocultan teléfonos, correos, enlaces y cuentas (CLABE/tarjetas) para que nadie saque la venta de la plataforma y el comprador no pierda la compra protegida. En mensajes directos se permiten una vez que hay una compra pagada entre ambos (para coordinar la entrega). Límite de 20 mensajes por minuto.
-- **Rendimiento**: respuestas JSON grandes comprimidas con gzip e índices nuevos para reportes, ventas y subastas.
+- **Rendimiento**: respuestas JSON grandes comprimidas con gzip e índices nuevos para reportes, ventas y subastas. Cada foto se sube con una **miniatura de 480 px** que usan tarjetas, listas y avatares (≈10 veces menos datos en el inicio; las fotos antiguas sin miniatura se sirven completas). Al abrir la app, configuración, sesión y transmisiones en vivo se piden en paralelo (en un celular lento el inicio está listo en ~1.4 s en vez de ~1.8 s).
+- **Transiciones** suaves al cambiar de pantalla (respetan "reducir movimiento" del sistema).
 - **Efectos en subastas**: el precio rueda al subir, cuenta regresiva gigante en los últimos 3 segundos y sonidos opcionales (puja, te superaron, ganaste, tic final), generados en el navegador y apagados por defecto.
 - **Estadísticas del vendedor** (Mi tienda → Estadísticas): ventas, neto, pedidos, ticket promedio, compradores que repiten, nuevos seguidores y vistas, en 7/30/90 días contra el periodo anterior; ventas por día, de dónde vienen (subasta, compra directa, ofertas), artículos estrella y cada transmisión con su pico de espectadores.
 - **Importar inventario desde CSV** (Listados → Importar): plantilla descargable, vista previa con errores por fila y alta de hasta 300 artículos a la vez (acepta coma o punto y coma, acentos y comillas). **Duplicar** cualquier publicación con un toque.
@@ -133,6 +134,13 @@ Los administradores se nombran desde el servidor (nunca desde la app): `npm run 
 - Reacciones flotantes (❤️🔥😮👏💰😂) visibles para toda la sala, anillo de cuenta regresiva, precio que salta con cada puja y pantalla de "¡VENDIDO!" con confeti.
 - **Ofertas relámpago:** el vendedor lanza un precio especial con cuenta regresiva y unidades limitadas; se cierra sola al agotarse o al terminar el tiempo.
 - Banner rotativo "Destacado ahora" en el inicio con las transmisiones más vistas.
+
+**Herramientas del vendedor en vivo**
+- **Cola de subastas + botón Siguiente**: el vendedor ordena sus artículos (antes del show desde Mi tienda → 📋, o en vivo desde *Más → Cola*) y con **Siguiente** arranca la subasta del próximo con un toque, con su puja inicial y la duración elegida (15/30/60/90 s, muerte súbita opcional). Si nadie puja, el artículo pasa al final; si se vendió y quedan piezas, sigue primero; si se agotó, sale de la cola. Se guarda en el servidor (sirve desde cualquier dispositivo).
+- **Voltear cámara y linterna** sobre el video: cambia entre la cámara trasera y la frontal sin cortar a los espectadores (solo se reemplaza la pista de video) y enciende la linterna del celular para mostrar cartas (si la cámara lo permite). La vista propia con la frontal se ve en espejo, como en cualquier app.
+- **Panel del show**: barra con lo vendido (sube con animación en cada venta), pedidos, pujas, espectadores pico y seguidores nuevos; al tocarla, el detalle con el neto después de comisión, compradores, subastas vendidas y sin pujas. Al terminar el show aparece el resumen.
+- **Mensajes rápidos (⚡)** junto al chat: frases listas ("¡Último llamado!", "Gracias por su compra"…) que se envían con un toque; se editan en *Más → Mensajes rápidos* (hasta 8, guardadas en el dispositivo).
+- Fila de herramientas más limpia: Cámara · Siguiente/Subastar · Oferta · Sorteo · **Más** (cola, panel, mensajes rápidos, modo lento, promocionar y terminar).
 
 **Catálogo**
 - Galería de hasta 6 fotos por artículo (carrusel, vista ampliada con zoom), favoritos y portada de tienda en el perfil.
@@ -193,11 +201,11 @@ Cada notificación de la app también llega al celular aunque la app esté cerra
 
 ## Pruebas de seguridad
 
-`npm run pentest` levanta una copia temporal y local de la app (nunca la real) y la ataca con 70 pruebas:
+`npm run pentest` levanta una copia temporal y local de la app (nunca la real) y la ataca con 75 pruebas:
 - Fuerza bruta (incluida la distribuida), captcha, 2FA, CSRF, IDOR (pedidos, tickets, mensajes, publicaciones, shows), escalada a admin y asignación masiva.
 - Inyección SQL, XSS en las páginas para compartir, subida de archivos maliciosos, lectura de archivos, carreras (sobreventa, invitaciones de un solo uso) y WebSockets.
 - Funciones de vendedor sin alta, creación de personal y cambio de contraseñas por usuarios sin permiso, uso con contraseña temporal, personal sin 2FA viendo datos de clientes, el admin restableciendo la contraseña de un cliente y fuerza bruta de códigos de invitación.
-- Show en vivo bajo ataque: cambiar o saltarse el modo lento, valores maliciosos, inundar de reacciones, datos privados en una puja rechazada, mensajes WebSocket gigantes y señal WebRTC falsa.
+- Show en vivo bajo ataque: cambiar o saltarse el modo lento, valores maliciosos, inundar de reacciones, datos privados en una puja rechazada, mensajes WebSocket gigantes y señal WebRTC falsa. Herramientas del vendedor: ver o cambiar la cola o el panel de ventas de otro, meter artículos ajenos o valores maliciosos en la cola, y miniaturas con HTML/SVG o gigantes.
 - Relevo TURN: secreto expuesto, credenciales con vigencia alterada o de otro usuario, uso como proxy abierto (hacia la app, la red local, los metadatos de la nube e internet), acaparar asignaciones, HTTP por el puerto TURN y visitantes anónimos compartiendo identidad.
 
 Debe terminar con `0 hallazgos`.
