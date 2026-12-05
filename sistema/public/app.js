@@ -360,6 +360,7 @@
         <label>Usuario<input name="usuario" autocomplete="username" placeholder="Vacío = administrador principal" autocapitalize="none" spellcheck="false"></label>
         <label>Contraseña<input name="clave" type="password" required autocomplete="current-password"></label>
         <label class="check"><input type="checkbox" id="ver"> Mostrar contraseña</label>
+        <label id="paso2" hidden>Código de verificación<input name="codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="11" placeholder="6 dígitos de su app (o un código de respaldo)"></label>
         <button class="primary full" type="submit">Ingresar</button>
       </form>
       <div class="note">🔒 Tras 5 intentos fallidos el acceso se bloquea 15 minutos. Todos los accesos quedan registrados en la bitácora de seguridad.</div>
@@ -369,7 +370,16 @@
     f.addEventListener('submit', async (e) => {
       e.preventDefault();
       const btn = $('button', f); btn.disabled = true;
-      try { await api('POST', '/api/login', { numero: f.numero.value, usuario: f.usuario.value, clave: f.clave.value }); await entrar(); } catch (err) { fallo(err); btn.disabled = false; f.clave.select(); }
+      try {
+        const r = await api('POST', '/api/login', { numero: f.numero.value, usuario: f.usuario.value, clave: f.clave.value, codigo: f.codigo.value || undefined });
+        if (r.requiere_2fa) {
+          $('#paso2').hidden = false; btn.disabled = false; btn.textContent = 'Verificar';
+          for (const x of [f.numero, f.usuario, f.clave]) x.readOnly = true;
+          f.codigo.focus();
+          return;
+        }
+        await entrar();
+      } catch (err) { fallo(err); btn.disabled = false; if ($('#paso2').hidden) f.clave.select(); else { f.codigo.value = ''; f.codigo.focus(); } }
     });
     setTimeout(() => f.numero.focus(), 30);
   }
@@ -393,6 +403,44 @@
       if (f.nueva.value !== f.nueva2.value) return toast('Las contraseñas no coinciden', true);
       try { await api('POST', '/api/cambiar-clave', { actual: f.actual.value, nueva: f.nueva.value }); toast('Contraseña actualizada'); await entrar(); } catch (err) { fallo(err); }
     });
+  }
+
+  // Asistente para activar la verificación en dos pasos (se usa en un modal o a pantalla completa)
+  async function asistente2fa(el, alTerminar) {
+    let d;
+    try { d = await api('POST', '/api/2fa/iniciar', {}); } catch (e) { el.innerHTML = `<div class="alerta bad">${esc(e.message)}</div>`; return; }
+    let qr = '';
+    try { const q = window.qrcode(0, 'M'); q.addData(d.uri); q.make(); qr = q.createSvgTag({ cellSize: 5, margin: 3, scalable: true }); } catch { /* sin QR: se usa la clave manual */ }
+    el.innerHTML = `<ol class="small" style="padding-left:18px">
+        <li>Instale en su celular <b>Google Authenticator</b> o <b>Microsoft Authenticator</b> (gratis).</li>
+        <li>En la app pulse <b>＋</b> → <b>Escanear código QR</b> y apunte a este código:</li></ol>
+      <div style="max-width:220px;margin:8px auto;background:#fff;padding:6px;border-radius:8px">${qr}</div>
+      <p class="small" style="text-align:center">¿No puede escanear? Elija «Ingresar clave de configuración» y escriba:<br><code style="user-select:all;font-size:14px">${esc(d.secreto.replace(/(.{4})/g, '$1 ').trim())}</code></p>
+      <form id="f2a" class="grid"><label>3. Escriba el código de 6 dígitos que muestra la app<input name="codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required style="font-size:22px;letter-spacing:6px;text-align:center"></label>
+        <button class="primary full" type="submit">Activar</button></form>`;
+    $('#f2a', el).addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        const r = await api('POST', '/api/2fa/activar', { codigo: e.target.codigo.value });
+        mostrarRespaldo(el, r.codigos, alTerminar);
+      } catch (err) { fallo(err); e.target.codigo.select(); }
+    });
+  }
+  function mostrarRespaldo(el, codigos, alTerminar) {
+    el.innerHTML = `<div class="alerta info">✅ Verificación en dos pasos activada.</div>
+      <p><b>Guarde estos códigos de respaldo</b> en un lugar seguro (impresos o en un gestor de contraseñas). Cada uno sirve <b>una sola vez</b> para entrar si pierde el celular.</p>
+      <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:6px;font-family:monospace;font-size:16px;text-align:center">${codigos.map((c) => `<code>${esc(c)}</code>`).join('')}</div>
+      <div class="toolbar" style="margin-top:14px"><button id="r-cop">📋 Copiar</button><button id="r-imp">🖨️ Imprimir</button><span class="grow"></span><button class="primary" id="r-ok">Ya los guardé</button></div>`;
+    $('#r-cop', el).addEventListener('click', async () => { try { await navigator.clipboard.writeText(`Códigos de respaldo — ${S.config.razon_social || ''}\n${codigos.join('\n')}`); toast('Copiados'); } catch { toast('No se pudo copiar', true); } });
+    $('#r-imp', el).addEventListener('click', () => imprimir(`<h1>Códigos de respaldo</h1><p>${esc(S.config.razon_social || '')} · usuario ${esc(S.yo.usuario)} · ${esc(flarga(hoy()))}</p><p>Cada código sirve una sola vez.</p><ul style="font-size:18px;font-family:monospace">${codigos.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>`));
+    $('#r-ok', el).addEventListener('click', () => alTerminar && alTerminar());
+  }
+  function pantalla2faObligatoria() {
+    $('#app').innerHTML = `<div class="auth"><div class="auth-card">${cabeceraAuth('Verificación en dos pasos')}
+      <div class="alerta info">La empresa exige que los administradores entren con contraseña <b>y</b> un código del celular. Configúrelo una sola vez (2 minutos).</div>
+      <div id="as2fa"><div class="cargando">…</div></div><button type="button" class="link" id="s2-salir">Cancelar y salir</button></div></div>`;
+    $('#s2-salir').addEventListener('click', () => salir());
+    asistente2fa($('#as2fa'), () => entrar());
   }
 
   async function salir(motivo) {
@@ -427,6 +475,7 @@
     try {
       S.yo = await api('GET', '/api/yo');
       if (S.yo.debe_cambiar) return pantallaCambioObligatorio();
+      if (S.yo.debe_2fa) return pantalla2faObligatoria();
       [S.schema, S.config] = await Promise.all([api('GET', '/api/esquema'), api('GET', '/api/config')]);
     } catch (e) { return fallo(e); }
     $('#app').innerHTML = `<div class="layout">
@@ -2197,6 +2246,7 @@ app.get('/estado', (req, res) => {
         <div class="card"><h2>💻 ${s.admin ? 'Sesiones abiertas' : 'Mis sesiones'}</h2>
           <ul class="lista">${s.sesiones.map((x) => `<li><span>${x.actual ? '<b>Esta sesión</b>' : 'Otra sesión'}${s.admin ? ` · 👤 ${esc(x.usuario)}` : ''} · ${esc(x.ip)}<br><span class="small muted">${esc(x.agente.slice(0, 70))}</span></span><span class="small muted">${esc(fts(x.ultimo))}</span></li>`).join('')}</ul>
           ${s.sesiones.length > 1 ? `<button class="danger" id="cerrar-otras">${s.admin ? 'Cerrar todas las demás sesiones' : 'Cerrar mis demás sesiones'}</button>` : ''}
+          <div id="c2fa" style="margin-top:18px"></div>
           <h3 style="margin-top:18px">Medidas de seguridad activas</h3>
           <ul class="small">
             <li>Contraseñas cifradas con scrypt y sal aleatoria (no reversibles).</li>
@@ -2210,6 +2260,7 @@ app.get('/estado', (req, res) => {
         <div class="toolbar"><input type="search" id="qb" placeholder="Filtrar por usuario, evento o detalle…"></div>
         <div class="tabla-wrap"><table><thead><tr><th>Fecha</th><th>Usuario</th><th>Evento</th><th>Detalle</th><th>IP</th></tr></thead>
         <tbody id="tb-bit">${s.bitacora.map((b) => `<tr><td class="small">${esc(fts(Date.parse(b.fecha)))}</td><td>${esc(b.usuario || '')}</td><td>${esc(ETQ_BITACORA[b.accion] || b.accion)}</td><td>${esc(b.detalle)}</td><td class="small muted">${esc(b.ip)}</td></tr>`).join('')}</tbody></table></div></div>`;
+    tarjeta2fa($('#c2fa', el));
     $('#qb', el).addEventListener('input', (e) => {
       const q = e.target.value.toLowerCase();
       $$('#tb-bit tr', el).forEach((tr) => { tr.hidden = q && !tr.textContent.toLowerCase().includes(q); });
@@ -2223,6 +2274,22 @@ app.get('/estado', (req, res) => {
     });
     $('#cerrar-otras', el)?.addEventListener('click', async () => { try { await api('POST', '/api/cerrar-otras', {}); toast('Sesiones cerradas'); router(); } catch (e) { fallo(e); } });
   };
+
+  async function tarjeta2fa(el) {
+    const s = await api('GET', '/api/2fa');
+    el.innerHTML = `<h3>📱 Verificación en dos pasos ${s.activo ? '<span class="badge ok">Activa</span>' : '<span class="badge warn">Inactiva</span>'}</h3>
+      <p class="small">${s.activo ? `Además de la contraseña, se pide un código del celular. Le quedan <b>${s.respaldo_restantes}</b> código(s) de respaldo.` : 'Proteja su cuenta: aunque alguien conozca su contraseña, no podrá entrar sin su celular.'}</p>
+      <div class="toolbar">${s.activo ? `<button id="a2-resp">🔁 Nuevos códigos de respaldo</button>${s.exigido && S.yo.admin ? '' : '<button class="danger" id="a2-off">Desactivar</button>'}` : '<button class="primary" id="a2-on">Activar</button>'}</div>
+      ${S.yo.admin ? `<label class="check small" style="margin-top:8px"><input type="checkbox" id="a2-exigir" ${s.exigido ? 'checked' : ''}> Obligatoria para todos los administradores</label>` : ''}`;
+    const pedirClave = (titulo, fn) => {
+      const m = modal(titulo, '<form id="fc2" class="grid"><label>Confirme su contraseña<input type="password" name="clave" required autocomplete="current-password"></label></form>', { tam: 'sm', pie: '<button data-cerrar>Cancelar</button><button class="primary" id="c2-ok">Continuar</button>' });
+      $('#c2-ok', m.el).addEventListener('click', () => fn($('#fc2', m.el).clave.value, m));
+    };
+    $('#a2-on', el)?.addEventListener('click', () => { const m = modal('Activar verificación en dos pasos', '<div id="as2"></div>', { tam: 'sm' }); asistente2fa($('#as2', m.el), () => { m.cerrar(); tarjeta2fa(el); }); });
+    $('#a2-off', el)?.addEventListener('click', () => pedirClave('Desactivar verificación en dos pasos', async (clave, m) => { try { await api('POST', '/api/2fa/desactivar', { clave }); m.cerrar(); toast('Desactivada'); tarjeta2fa(el); } catch (e) { fallo(e); } }));
+    $('#a2-resp', el)?.addEventListener('click', () => pedirClave('Nuevos códigos de respaldo', async (clave, m) => { try { const r = await api('POST', '/api/2fa/respaldo', { clave }); mostrarRespaldo($('.body', m.el), r.codigos, () => { m.cerrar(); tarjeta2fa(el); }); $('footer', m.el)?.remove(); } catch (e) { fallo(e); } }));
+    $('#a2-exigir', el)?.addEventListener('change', async (e) => { try { await api('PUT', '/api/2fa/politica', { exigir: e.target.checked }); toast(e.target.checked ? 'Ahora es obligatoria para los administradores' : 'Ahora es opcional'); } catch (err) { e.target.checked = !e.target.checked; fallo(err); } });
+  }
 
   // ───────────────────────── Usuarios y permisos ─────────────────────────
   const NIV_TXT = { no: '—', ver: '👁️ Ver', editar: '✏️ Editar' };
@@ -2327,9 +2394,9 @@ app.get('/estado', (req, res) => {
         ${lista.map((u) => `<tr data-id="${u.id}"><td><b>${esc(u.nombre)}</b></td><td><code>${esc(u.usuario)}</code></td><td><span class="badge ${u.rol === 'Administrador' ? 'bad' : 'info'}">${esc(u.rol)}</span></td>
           <td>${esc(refLabel('empleados', u.empleado_id))}</td>
           <td class="small">${u.rol === 'Administrador' ? 'Todo' : Object.entries(u.permisos).filter(([, n]) => n !== 'no').map(([k, n]) => `<span title="${n === 'editar' ? 'Puede editar' : 'Solo ver'}">${n === 'editar' ? '✏️' : '👁️'} ${esc(mods[k])}</span>`).join(' · ') || '<span class="muted">Ningún módulo</span>'}</td>
-          <td>${u.activo ? (u.debe_cambiar ? '<span class="badge warn">Clave temporal</span>' : '<span class="badge ok">Activo</span>') : '<span class="badge">Desactivado</span>'}</td>
+          <td>${u.activo ? (u.debe_cambiar ? '<span class="badge warn">Clave temporal</span>' : '<span class="badge ok">Activo</span>') : '<span class="badge">Desactivado</span>'}${u.tiene_2fa ? ' <span class="badge info" title="Verificación en dos pasos activa">📱 2 pasos</span>' : ''}</td>
           <td class="small muted">${u.ultimo_acceso ? esc(fts(Date.parse(u.ultimo_acceso))) : 'Nunca'}</td>
-          <td class="acciones"><button class="sm" data-a="editar">✏️ Editar</button> <button class="sm" data-a="clave" title="Restablecer contraseña">🔑</button> <button class="sm" data-a="activo">${u.activo ? '⏸️ Desactivar' : '▶️ Activar'}</button> <button class="sm danger" data-a="borrar" title="Eliminar">🗑️</button></td></tr>`).join('')}
+          <td class="acciones">${u.tiene_2fa ? '<button class="sm" data-a="q2fa" title="Quitar verificación en dos pasos (perdió el celular)">📵</button> ' : ''}<button class="sm" data-a="editar">✏️ Editar</button> <button class="sm" data-a="clave" title="Restablecer contraseña">🔑</button> <button class="sm" data-a="activo">${u.activo ? '⏸️ Desactivar' : '▶️ Activar'}</button> <button class="sm danger" data-a="borrar" title="Eliminar">🗑️</button></td></tr>`).join('')}
         </tbody></table>` : '<div class="vacio">Aún no hay usuarios. Cree uno para cada persona que vaya a usar el sistema; también puede hacerlo desde Empleados con el botón «👤 Usuario».</div>'}</div>
       <div class="card" style="margin-top:18px"><h2>Roles disponibles</h2><div class="tabla-wrap"><table><thead><tr><th>Rol</th><th>Para quién</th>${Object.values(mods).map((l) => `<th class="small">${esc(l)}</th>`).join('')}</tr></thead><tbody>
         ${Object.entries(S.yo.roles).filter(([r]) => r !== 'Personalizado').map(([r, x]) => `<tr><td><b>${esc(r)}</b></td><td class="small">${esc(x.descripcion)}</td>${Object.keys(mods).map((k) => `<td class="small">${NIV_TXT[x.permisos[k]]}</td>`).join('')}</tr>`).join('')}
@@ -2344,7 +2411,10 @@ app.get('/estado', (req, res) => {
       const u = lista.find((x) => x.id === Number(b.closest('tr').dataset.id));
       try {
         if (b.dataset.a === 'editar') formUsuario(u, re);
-        else if (b.dataset.a === 'clave') {
+        else if (b.dataset.a === 'q2fa') {
+          if (!(await confirmar(`¿Quitar la verificación en dos pasos de ${u.nombre}? Úselo solo si perdió el celular; podrá activarla de nuevo al entrar.`, { ok: 'Quitar', peligro: false }))) return;
+          await api('PUT', `/api/usuarios/${u.id}`, { quitar_2fa: true }); toast('Verificación en dos pasos quitada'); re();
+        } else if (b.dataset.a === 'clave') {
           if (!(await confirmar(`¿Restablecer la contraseña de ${u.nombre}? Se cerrarán sus sesiones y deberá crear una nueva al entrar.`, { ok: 'Restablecer', peligro: false }))) return;
           const clave = claveAleatoria();
           const r = await api('PUT', `/api/usuarios/${u.id}`, { clave });

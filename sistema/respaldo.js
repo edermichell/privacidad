@@ -30,6 +30,11 @@ function respaldar({ db, dbPath, filesDir, destino, conservar = 30 }) {
     for (const t of ['secretos', 'sesiones', 'intentos']) {
       if (copia.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t)) copia.exec(`DELETE FROM ${t}`);
     }
+    // Las semillas de la verificación en dos pasos tampoco viajan: al restaurar hay que volver a activarla
+    for (const t of ['cuenta', 'usuarios']) {
+      if (copia.prepare(`SELECT 1 FROM pragma_table_info('${t}') WHERE name = 'totp_secreto'`).get()) copia.exec(`UPDATE ${t} SET totp_activo = 0, totp_secreto = NULL, totp_pendiente = NULL, totp_respaldo = NULL`);
+    }
+    if (copia.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'config'").get()) copia.exec("UPDATE config SET valor = '0' WHERE clave = 'exigir_2fa_admin'");
     copia.exec('VACUUM');
   } finally { copia.close(); }
   fs.renameSync(tmp, path.join(destino, nombre));

@@ -666,6 +666,57 @@ test('tareas que se repiten y calendario de obligaciones', async () => {
   assert.equal((await req('POST', '/api/obligaciones/generar', { anio: 2027, incluir: { pila: true, camara: true, prestaciones: true } })).data.creadas, 0, 'no duplica');
 });
 
+test('verificación en dos pasos', async () => {
+  const totp = require('../totp');
+  const admin = cookie;
+  ctx.db.prepare('DELETE FROM intentos').run(); // las pruebas anteriores dejaron bloqueada la IP local a propósito
+  await req('POST', '/api/usuarios', { nombre: 'Doble Paso', usuario: 'doble', rol: 'Administrador', clave: 'Temporal123x' });
+  cookie = '';
+  await req('POST', '/api/login', { numero: '901234567-8', usuario: 'doble', clave: 'Temporal123x' });
+  await req('POST', '/api/cambiar-clave', { actual: 'Temporal123x', nueva: 'DobleClave2026' });
+  assert.equal((await req('POST', '/api/2fa/activar', { codigo: '123456' })).status, 400, 'sin iniciar');
+  const ini = (await req('POST', '/api/2fa/iniciar', {})).data;
+  assert.match(ini.uri, /^otpauth:\/\/totp\/.*secret=[A-Z2-7]+/);
+  assert.equal((await req('POST', '/api/2fa/activar', { codigo: '000000' })).status, 400);
+  const act = (await req('POST', '/api/2fa/activar', { codigo: totp.codigo(ini.secreto, totp.pasoActual() ) })).data;
+  assert.equal(act.codigos.length, 8);
+  // Entrar: primero pide el código
+  cookie = '';
+  const p1 = await req('POST', '/api/login', { numero: '901234567-8', usuario: 'doble', clave: 'DobleClave2026' });
+  assert.equal(p1.data.requiere_2fa, true);
+  assert.equal((await req('GET', '/api/yo')).status, 401, 'sin código no hay sesión');
+  assert.equal((await req('POST', '/api/login', { numero: '901234567-8', usuario: 'doble', clave: 'DobleClave2026', codigo: '111111' })).status, 401);
+  // El código ya usado al activar no se puede reutilizar; el siguiente paso sí sirve
+  const sig = totp.codigo(ini.secreto, totp.pasoActual() + 1);
+  assert.equal((await req('POST', '/api/login', { numero: '901234567-8', usuario: 'doble', clave: 'DobleClave2026', codigo: sig })).status, 200);
+  assert.equal((await req('GET', '/api/yo')).data.tiene_2fa, true);
+  cookie = '';
+  assert.equal((await req('POST', '/api/login', { numero: '901234567-8', usuario: 'doble', clave: 'DobleClave2026', codigo: sig })).status, 401, 'no se reutiliza el mismo código');
+  // Código de respaldo: sirve una sola vez
+  const rc = act.codigos[0];
+  assert.equal((await req('POST', '/api/login', { numero: '901234567-8', usuario: 'doble', clave: 'DobleClave2026', codigo: rc.toLowerCase() })).status, 200);
+  cookie = '';
+  assert.equal((await req('POST', '/api/login', { numero: '901234567-8', usuario: 'doble', clave: 'DobleClave2026', codigo: rc })).status, 401);
+  // Obligatoria para administradores: el principal (sin 2FA) queda bloqueado hasta activarla
+  cookie = admin;
+  assert.equal((await req('PUT', '/api/2fa/politica', { exigir: true })).status, 400, 'primero debe activar la suya');
+  const iniA = (await req('POST', '/api/2fa/iniciar', {})).data;
+  await req('POST', '/api/2fa/activar', { codigo: totp.codigo(iniA.secreto, totp.pasoActual()) });
+  assert.equal((await req('PUT', '/api/2fa/politica', { exigir: true })).status, 200);
+  assert.equal((await req('POST', '/api/2fa/desactivar', { clave: 'Clave12345x' })).status, 400, 'obligatoria');
+  // El administrador quita el 2FA de un usuario que perdió el celular
+  const lista = (await req('GET', '/api/usuarios')).data;
+  const d = lista.find((x) => x.usuario === 'doble');
+  assert.equal(d.tiene_2fa, true);
+  await req('PUT', `/api/usuarios/${d.id}`, { quitar_2fa: true });
+  assert.equal((await req('GET', '/api/usuarios')).data.find((x) => x.usuario === 'doble').tiene_2fa, false);
+  // Dejar al principal como estaba para las pruebas siguientes
+  await req('PUT', '/api/2fa/politica', { exigir: false });
+  await req('POST', '/api/2fa/desactivar', { clave: 'Clave12345x' });
+  assert.equal((await req('GET', '/api/2fa')).data.activo, false);
+  ctx.db.prepare('DELETE FROM intentos').run();
+});
+
 test('cambio de contraseña y bloqueo por intentos', async () => {
   assert.equal((await req('POST', '/api/cambiar-clave', { actual: 'mala', nueva: 'OtraClave999' })).status, 400);
   assert.equal((await req('POST', '/api/cambiar-clave', { actual: 'Clave12345x', nueva: 'OtraClave999' })).status, 200);

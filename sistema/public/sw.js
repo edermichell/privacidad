@@ -1,8 +1,8 @@
 'use strict';
 // Service worker: guarda SOLO los archivos de la interfaz para que la app abra rápido y se pueda instalar.
 // Nunca guarda respuestas de /api/ (datos de la empresa).
-const CACHE = 'impulso-v2';
-const ARCHIVOS = ['/', '/app.js', '/app.css', '/logo.svg', '/manifest.webmanifest', '/icono-192.png', '/icono-512.png'];
+const CACHE = 'impulso-v3';
+const ARCHIVOS = ['/', '/app.js', '/app.css', '/vendor/qrcode.js', '/logo.svg', '/manifest.webmanifest', '/icono-192.png', '/icono-512.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ARCHIVOS)).then(() => self.skipWaiting()));

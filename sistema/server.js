@@ -12,6 +12,7 @@ const { RESOURCES } = require('./schema');
 const nomina = require('./nomina');
 const unity = require('./unity');
 const gplay = require('./googleplay');
+const totp = require('./totp');
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -63,6 +64,11 @@ function agregarColumna(tabla, col, tipo) {
 }
 agregarColumna('sesiones', 'usuario_id', 'INTEGER');
 agregarColumna('bitacora', 'usuario', 'TEXT');
+for (const t of ['cuenta', 'usuarios']) {
+  agregarColumna(t, 'totp_secreto', 'TEXT'); agregarColumna(t, 'totp_pendiente', 'TEXT'); agregarColumna(t, 'totp_activo', 'INTEGER');
+  agregarColumna(t, 'totp_ultimo', 'INTEGER'); agregarColumna(t, 'totp_respaldo', 'TEXT');
+}
+db.prepare("INSERT OR IGNORE INTO config (clave, valor) VALUES ('exigir_2fa_admin', '0')").run();
 
 // ─── Usuarios y permisos ───
 // Niveles por módulo: 'no' (sin acceso), 'ver' (solo lectura), 'editar' (crear, modificar, eliminar).
@@ -208,12 +214,18 @@ function sesionActual(req) {
 }
 // Quién hace la solicitud y qué puede hacer
 function actorDe(ses) {
-  if (!ses.uid) return { principal: true, admin: true, uid: null, usuario: 'admin', nombre: 'Administrador principal', rol: 'Administrador', permisos: todos('editar'), debe_cambiar: false, empleado_id: null };
+  const exigido = db.prepare("SELECT valor FROM config WHERE clave = 'exigir_2fa_admin'").get()?.valor === '1';
+  if (!ses.uid) {
+    const c = db.prepare('SELECT totp_activo FROM cuenta WHERE id = 1').get() || {};
+    return { principal: true, admin: true, uid: null, usuario: 'admin', nombre: 'Administrador principal', rol: 'Administrador', permisos: todos('editar'), debe_cambiar: false, empleado_id: null,
+      tiene_2fa: !!c.totp_activo, debe_2fa: exigido && !c.totp_activo };
+  }
   const u = db.prepare('SELECT * FROM usuarios WHERE id = ?').get(ses.uid);
   if (!u || !u.activo) return null;
   const admin = u.rol === 'Administrador';
   return { principal: false, admin, uid: u.id, usuario: u.usuario, nombre: u.nombre, rol: u.rol, empleado_id: u.empleado_id,
-    permisos: admin ? todos('editar') : normPermisos(u.rol, JSON.parse(u.permisos || '{}')), debe_cambiar: !!u.debe_cambiar };
+    permisos: admin ? todos('editar') : normPermisos(u.rol, JSON.parse(u.permisos || '{}')), debe_cambiar: !!u.debe_cambiar,
+    tiene_2fa: !!u.totp_activo, debe_2fa: exigido && admin && !u.totp_activo };
 }
 function exigir(a, mod, nivel) {
   if (a.admin) return;
@@ -224,7 +236,7 @@ function exigir(a, mod, nivel) {
 function exigirAdmin(a) { if (!a.admin) throw new HttpError(403, 'Solo un administrador puede hacer esto.'); }
 function usuarioPublico(u) {
   return { id: u.id, usuario: u.usuario, nombre: u.nombre, empleado_id: u.empleado_id, rol: u.rol, activo: u.activo,
-    debe_cambiar: u.debe_cambiar, creado: u.creado, ultimo_acceso: u.ultimo_acceso, permisos: normPermisos(u.rol, JSON.parse(u.permisos || '{}')) };
+    debe_cambiar: u.debe_cambiar, creado: u.creado, ultimo_acceso: u.ultimo_acceso, permisos: normPermisos(u.rol, JSON.parse(u.permisos || '{}')), tiene_2fa: !!u.totp_activo };
 }
 // Detrás de un proxy local (Tailscale Serve, Caddy…) la conexión llega desde esta misma máquina:
 // solo en ese caso se confía en las cabeceras X-Forwarded-*.
@@ -638,6 +650,26 @@ async function api(req, res, url) {
       if (bloq && ctx.alertar) ctx.alertar('seguridad', `bloqueo:${usuario}:${ip}:${new Date().toISOString().slice(0, 13)}`, `🔒 Alguien falló ${MAX_FALLOS} veces la contraseña del usuario «${usuario}» desde la IP ${ip}. El acceso quedó bloqueado 15 minutos. Si no fue usted ni un empleado, cambie la contraseña.`);
       throw new HttpError(401, inactivo ? 'Este usuario está desactivado. Hable con el administrador.' : 'Número de empresa, usuario o contraseña incorrectos.');
     }
+    // Verificación en dos pasos
+    if (ref.totp_activo) {
+      const cod = String(b.codigo || '').trim();
+      if (!cod) return json(res, 200, { requiere_2fa: true });
+      const tabla = u ? 'usuarios' : 'cuenta', idRef = u ? u.id : 1;
+      let valido = false, conRespaldo = false;
+      const paso = totp.verificar(ref.totp_secreto, cod, ref.totp_ultimo ?? -1);
+      if (paso !== null) { db.prepare(`UPDATE ${tabla} SET totp_ultimo = ? WHERE id = ?`).run(paso, idRef); valido = true; }
+      else {
+        const hs = JSON.parse(ref.totp_respaldo || '[]'), h = totp.hashRespaldo(cod);
+        if (hs.includes(h)) { db.prepare(`UPDATE ${tabla} SET totp_respaldo = ? WHERE id = ?`).run(JSON.stringify(hs.filter((x) => x !== h)), idRef); valido = conRespaldo = true; }
+      }
+      if (!valido) {
+        const bloq = claves.map(registrarFallo).some(Boolean);
+        log('acceso_fallido', `Código de verificación incorrecto · usuario: ${usuario}${bloq ? ' — BLOQUEADO 15 min' : ''}`, ip, usuario);
+        if (bloq && ctx.alertar) ctx.alertar('seguridad', `bloqueo2fa:${usuario}:${new Date().toISOString().slice(0, 13)}`, `🔒 Alguien con la contraseña correcta del usuario «${usuario}» falló ${MAX_FALLOS} veces el código de verificación (IP ${ip}). Cambie esa contraseña cuanto antes.`);
+        throw new HttpError(401, 'Código de verificación incorrecto.');
+      }
+      if (conRespaldo) log('acceso', 'Entró con un código de respaldo (verificación en dos pasos)', ip, usuario);
+    }
     for (const k of claves) db.prepare('DELETE FROM intentos WHERE clave = ?').run(k);
     crearSesion(res, req, u ? u.id : null);
     if (u) db.prepare('UPDATE usuarios SET ultimo_acceso = ? WHERE id = ?').run(ahora(), u.id);
@@ -668,6 +700,58 @@ async function api(req, res, url) {
   }
   // Un usuario con contraseña temporal solo puede cambiarla.
   if (yo.debe_cambiar && p !== '/api/cambiar-clave') throw new HttpError(403, 'Debe cambiar su contraseña temporal antes de continuar.');
+  if (yo.debe_2fa && !p.startsWith('/api/2fa')) throw new HttpError(403, 'Debe activar la verificación en dos pasos antes de continuar.');
+
+  // ─── Verificación en dos pasos (cada quien la suya) ───
+  if (p.startsWith('/api/2fa')) {
+    const tabla = yo.principal ? 'cuenta' : 'usuarios', idRef = yo.principal ? 1 : yo.uid;
+    const ref = db.prepare(`SELECT * FROM ${tabla} WHERE id = ?`).get(idRef);
+    const exigido = getConfig().exigir_2fa_admin === '1';
+    const claveOk = (clave) => crypto.timingSafeEqual(Buffer.from(hashClave(String(clave || ''), ref.sal), 'hex'), Buffer.from(ref.hash, 'hex'));
+    if (p === '/api/2fa' && method === 'GET') return json(res, 200, { activo: !!ref.totp_activo, exigido, respaldo_restantes: JSON.parse(ref.totp_respaldo || '[]').length });
+    if (p === '/api/2fa/iniciar' && method === 'POST') {
+      if (ref.totp_activo) throw new HttpError(409, 'Ya tiene la verificación en dos pasos activada.');
+      const sec = totp.nuevoSecreto();
+      db.prepare(`UPDATE ${tabla} SET totp_pendiente = ? WHERE id = ?`).run(sec, idRef);
+      const cuentaTxt = `${yo.usuario} (${getConfig().razon_social || 'Empresa'})`.slice(0, 80);
+      return json(res, 200, { secreto: sec, uri: totp.uri(sec, cuentaTxt, 'Impulso Gestión') });
+    }
+    if (p === '/api/2fa/activar' && method === 'POST') {
+      const b = await readBody(req, 2000);
+      if (!ref.totp_pendiente) throw new HttpError(400, 'Primero genere el código QR.');
+      const paso = totp.verificar(ref.totp_pendiente, b.codigo);
+      if (paso === null) throw new HttpError(400, 'El código no coincide. Revise que la hora del celular esté en automático y escriba el código actual.');
+      const codigos = totp.codigosRespaldo();
+      db.prepare(`UPDATE ${tabla} SET totp_secreto = totp_pendiente, totp_pendiente = NULL, totp_activo = 1, totp_ultimo = ?, totp_respaldo = ? WHERE id = ?`).run(paso, JSON.stringify(codigos.map(totp.hashRespaldo)), idRef);
+      log('seguridad_2fa', 'Verificación en dos pasos activada', ip, quien);
+      return json(res, 200, { ok: true, codigos });
+    }
+    if (p === '/api/2fa/respaldo' && method === 'POST') {
+      const b = await readBody(req, 2000);
+      if (!ref.totp_activo) throw new HttpError(400, 'La verificación en dos pasos no está activa.');
+      if (!claveOk(b.clave)) throw new HttpError(400, 'La contraseña no es correcta.');
+      const codigos = totp.codigosRespaldo();
+      db.prepare(`UPDATE ${tabla} SET totp_respaldo = ? WHERE id = ?`).run(JSON.stringify(codigos.map(totp.hashRespaldo)), idRef);
+      log('seguridad_2fa', 'Códigos de respaldo regenerados', ip, quien);
+      return json(res, 200, { codigos });
+    }
+    if (p === '/api/2fa/desactivar' && method === 'POST') {
+      const b = await readBody(req, 2000);
+      if (exigido && yo.admin) throw new HttpError(400, 'La verificación en dos pasos es obligatoria para los administradores.');
+      if (!claveOk(b.clave)) throw new HttpError(400, 'La contraseña no es correcta.');
+      db.prepare(`UPDATE ${tabla} SET totp_activo = 0, totp_secreto = NULL, totp_pendiente = NULL, totp_respaldo = NULL WHERE id = ?`).run(idRef);
+      log('seguridad_2fa', 'Verificación en dos pasos desactivada', ip, quien);
+      return json(res, 200, { ok: true });
+    }
+    if (p === '/api/2fa/politica' && method === 'PUT') {
+      exigirAdmin(yo);
+      const b = await readBody(req, 1000);
+      if (b.exigir && !yo.tiene_2fa) throw new HttpError(400, 'Active primero su propia verificación en dos pasos.');
+      estado('exigir_2fa_admin', b.exigir ? '1' : '0');
+      log('seguridad_2fa', b.exigir ? 'Verificación en dos pasos obligatoria para administradores' : 'Verificación en dos pasos opcional', ip, quien);
+      return json(res, 200, { ok: true });
+    }
+  }
 
   // Listas cortas (id + nombre) para los selectores de los formularios, sin datos sensibles.
   let mo = p.match(/^\/api\/opciones\/([a-z_]+)$/);
@@ -710,6 +794,7 @@ async function api(req, res, url) {
         d.permisos = JSON.stringify(normPermisos(b.rol, b.permisos));
       } else if (b.permisos !== undefined) d.permisos = JSON.stringify(normPermisos(previo.rol, b.permisos));
       if (b.activo !== undefined) d.activo = b.activo ? 1 : 0;
+      if (b.quitar_2fa && previo) { d.totp_activo = 0; d.totp_secreto = null; d.totp_pendiente = null; d.totp_respaldo = null; }
       if (b.clave) {
         const err = validarClave(b.clave); if (err) throw new HttpError(400, err);
         d.sal = crypto.randomBytes(16).toString('hex');
@@ -739,9 +824,9 @@ async function api(req, res, url) {
       const d = leer(b, previo);
       tx(() => {
         guardar(d, id);
-        if (d.hash || d.activo === 0) db.prepare('DELETE FROM sesiones WHERE usuario_id = ?').run(id);
+        if (d.hash || d.activo === 0 || b.quitar_2fa) db.prepare('DELETE FROM sesiones WHERE usuario_id = ?').run(id);
       });
-      const cambios = [d.rol && d.rol !== previo.rol ? `rol ${d.rol}` : '', d.permisos && d.permisos !== previo.permisos ? 'permisos' : '', d.hash ? 'contraseña restablecida' : '', d.activo === 0 && previo.activo ? 'desactivado' : '', d.activo === 1 && !previo.activo ? 'activado' : ''].filter(Boolean).join(', ');
+      const cambios = [d.rol && d.rol !== previo.rol ? `rol ${d.rol}` : '', d.permisos && d.permisos !== previo.permisos ? 'permisos' : '', d.hash ? 'contraseña restablecida' : '', d.activo === 0 && previo.activo ? 'desactivado' : '', d.activo === 1 && !previo.activo ? 'activado' : '', b.quitar_2fa ? 'verificación en dos pasos quitada' : ''].filter(Boolean).join(', ');
       log('usuarios', `Usuario ${previo.usuario} modificado${cambios ? ': ' + cambios : ''}`, ip, quien);
       return json(res, 200, usuarioPublico(db.prepare('SELECT * FROM usuarios WHERE id = ?').get(id)));
     }

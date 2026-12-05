@@ -23,6 +23,8 @@ const preguntar = (q) => new Promise((r) => rl.question(q, r));
   const sal = crypto.randomBytes(16).toString('hex');
   const hash = crypto.scryptSync(clave, Buffer.from(sal, 'hex'), 64, { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }).toString('hex');
   db.prepare('UPDATE cuenta SET numero = ?, hash = ?, sal = ?, clave_cambiada = ? WHERE id = 1').run(numero, hash, sal, new Date().toISOString());
+  // Si perdió el celular, también se quita la verificación en dos pasos del administrador principal
+  try { db.prepare('UPDATE cuenta SET totp_activo = 0, totp_secreto = NULL, totp_pendiente = NULL, totp_respaldo = NULL WHERE id = 1').run(); db.prepare("UPDATE config SET valor = '0' WHERE clave = 'exigir_2fa_admin'").run(); } catch { /* versión sin 2FA */ }
   db.prepare('DELETE FROM sesiones').run();
   db.prepare('DELETE FROM intentos').run();
   db.prepare('INSERT INTO bitacora (fecha, accion, detalle, ip) VALUES (?, ?, ?, ?)').run(new Date().toISOString(), 'restablecer_clave', 'Credenciales restablecidas desde la consola', 'local');
