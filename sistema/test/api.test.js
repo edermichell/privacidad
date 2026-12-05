@@ -717,6 +717,27 @@ test('verificación en dos pasos', async () => {
   ctx.db.prepare('DELETE FROM intentos').run();
 });
 
+test('estadísticas de otras tiendas (Microsoft Store, Steam)', async () => {
+  const j = (await req('GET', '/api/r/juegos')).data[0];
+  assert.equal((await req('POST', '/api/tiendas/importar', { tienda: 'Tienda Inventada', filas: [{ fecha: '2026-11-01' }] })).status, 400);
+  const filas = [
+    { fecha: '2026-11-01', pais: 'CO', adquisiciones: 10, activos: 50 }, { fecha: '2026-11-01', pais: 'CO', adquisiciones: 5, activos: 0 },
+    { fecha: '2026-11-01', pais: 'MX', adquisiciones: 3 }, { fecha: '2026-11-02', pais: 'CO', adquisiciones: 7, ingresos: 4.99, moneda: 'usd' }, { fecha: 'mala' },
+  ];
+  const r = await req('POST', '/api/tiendas/importar', { tienda: 'Microsoft Store', juego_id: j.id, filas });
+  assert.deepEqual(r.data, { importadas: 3, desde: '2026-11-01', hasta: '2026-11-02' });
+  // Reimportar el mismo periodo reemplaza (no duplica); también sin juego
+  await req('POST', '/api/tiendas/importar', { tienda: 'Microsoft Store', juego_id: j.id, filas });
+  await req('POST', '/api/tiendas/importar', { tienda: 'Steam', filas: [{ fecha: '2026-11-01', adquisiciones: 2 }] });
+  await req('POST', '/api/tiendas/importar', { tienda: 'Steam', filas: [{ fecha: '2026-11-01', adquisiciones: 4 }] });
+  const d = (await req('GET', '/api/tiendas?dias=800')).data;
+  const ms = d.filas.filter((x) => x.tienda === 'Microsoft Store');
+  assert.equal(ms.find((x) => x.fecha === '2026-11-01').adquisiciones, 18, 'agrupa filas del mismo día');
+  assert.equal(ms.find((x) => x.fecha === '2026-11-02').moneda, 'USD');
+  assert.equal(d.filas.filter((x) => x.tienda === 'Steam').reduce((a, x) => a + x.adquisiciones, 0), 4, 'reemplaza, no duplica');
+  assert.ok(d.paises.some((x) => x.pais === 'MX'));
+});
+
 test('cambio de contraseña y bloqueo por intentos', async () => {
   assert.equal((await req('POST', '/api/cambiar-clave', { actual: 'mala', nueva: 'OtraClave999' })).status, 400);
   assert.equal((await req('POST', '/api/cambiar-clave', { actual: 'Clave12345x', nueva: 'OtraClave999' })).status, 200);

@@ -1624,15 +1624,70 @@
 
   // ───────────────────────── Juegos ─────────────────────────
   VISTAS.juegos = async (el, [sub = 'lista']) => {
-    el.innerHTML = tabs(el, 'juegos', [['lista', 'Portafolio'], ...(puede('contabilidad') ? [['rentabilidad', '💰 Rentabilidad']] : []), ['tienda', '🛒 Tienda'], ['jugadores', '📊 Jugadores'], ['play', '📱 Google Play'], ['unity', '📈 Ingresos Unity Ads']], sub) + '<div id="jv"></div>';
+    el.innerHTML = tabs(el, 'juegos', [['lista', 'Portafolio'], ...(puede('contabilidad') ? [['rentabilidad', '💰 Rentabilidad']] : []), ['tienda', '🛒 Tienda'], ['jugadores', '📊 Jugadores'], ['play', '📱 Google Play'], ['tiendas', '🏪 Otras tiendas'], ['unity', '📈 Ingresos Unity Ads']], sub) + '<div id="jv"></div>';
     const jv = $('#jv', el);
     if (sub === 'jugadores') return vistaJugadores(jv);
     if (sub === 'tienda') return vistaTienda(jv);
     if (sub === 'rentabilidad') return vistaRentabilidad(jv);
+    if (sub === 'tiendas') return vistaOtrasTiendas(jv);
     if (sub === 'unity') return vistaUnity(jv);
     if (sub === 'play') return vistaPlay(jv);
     return vistaJuegos(jv);
   };
+  async function vistaOtrasTiendas(el) {
+    const [d] = await Promise.all([api('GET', '/api/tiendas?dias=400'), cargar('juegos')]);
+    const ed = puede('juegos', 'editar');
+    const nombreJ = (id) => (id ? refLabel('juegos', id) : 'Sin juego');
+    el.innerHTML = `${ed ? `<div class="card"><h2>📥 Importar informe de una tienda</h2>
+      <p class="small">En <b>Microsoft Partner Center</b> → Análisis / Insights → <b>Descargas</b> (o el informe de adquisiciones) exporte el CSV; en <b>Steamworks</b> → Informes de ventas y activaciones → Exportar CSV. Luego súbalo aquí: el sistema reconoce las columnas y usted confirma.</p>
+      <div class="form-grid"><label><span>Tienda</span><select id="t-tienda">${d.tiendas.map((t) => `<option>${esc(t)}</option>`).join('')}</select></label>
+        <label><span>Juego</span><select id="t-juego"><option value="">— Sin juego —</option>${S.cache.juegos.map((j) => `<option value="${j.id}">${esc(j.nombre)}</option>`).join('')}</select></label>
+        <label class="wide"><span>Archivo CSV</span><input type="file" id="t-arch" accept=".csv,.tsv,.txt"></label></div><div id="t-map"></div></div>` : ''}
+      <div id="t-graf"></div>`;
+    // ── Gráfico y resumen ──
+    const tiendasCon = [...new Set(d.filas.map((x) => x.tienda))];
+    const ultimos = (() => { const n = 60; return Array.from({ length: n }, (_, i) => diasAtras(n - 1 - i)); })();
+    const clases = ['s1', 's2', 's3', 's4'];
+    const series = [];
+    if (d.play.length) series.push({ nombre: 'Google Play', clase: 's1', valores: ultimos.map((f) => sum(d.play.filter((x) => x.fecha === f), 'adquisiciones')) });
+    for (const t of tiendasCon.slice(0, 4 - series.length)) series.push({ nombre: t, clase: clases[series.length], valores: ultimos.map((f) => sum(d.filas.filter((x) => x.tienda === t && x.fecha === f), 'adquisiciones')) });
+    const tot = (t, k) => sum(d.filas.filter((x) => x.tienda === t), k);
+    $('#t-graf', el).innerHTML = tiendasCon.length ? `<div class="kpis">${tiendasCon.map((t) => kpi(t, NUM.format(tot(t, 'adquisiciones')), `adquisiciones · ${NUM.format(tot(t, 'activos'))} usuarios activos (suma diaria)`)).join('')}${d.play.length ? kpi('Google Play', NUM.format(sum(d.play, 'adquisiciones')), 'instalaciones', '') : ''}</div>
+      <div class="card"><h2>Adquisiciones por día y tienda (60 días)</h2>${graficoBarras(ultimos, series, { titulo: 'Adquisiciones diarias por tienda', etiqueta: (x) => String(Number(x.slice(8))), periodo: fdate, formato: (v) => NUM.format(v), cadaN: 4 })}
+        <p class="small muted">Barras por tienda, una junto a otra. Pase el cursor para ver el valor de cada día.</p></div>
+      <div class="cols-2"><div class="card"><h2>Importaciones</h2><ul class="lista">${d.importaciones.map((x) => `<li><span><b>${esc(x.tienda)}</b> · ${esc(nombreJ(x.juego_id))}</span><span class="small muted">${esc(fdate(x.desde))} → ${esc(fdate(x.hasta))}</span></li>`).join('')}</ul></div>
+        <div class="card"><h2>Países principales</h2>${d.paises.length ? `<ul class="lista">${d.paises.slice(0, 10).map((x) => `<li><span>${esc(x.pais)} <span class="small muted">${esc(x.tienda)}</span></span><span>${NUM.format(x.adquisiciones)}</span></li>`).join('')}</ul>` : '<p class="muted small">El informe no traía países.</p>'}</div></div>` : '<p class="muted">Aún no ha importado informes de otras tiendas.</p>';
+    if (!ed) return;
+    // ── Importación ──
+    let filas = [];
+    $('#t-arch', el).addEventListener('change', async (e) => {
+      const file = e.target.files[0]; if (!file) return;
+      const buf = await file.arrayBuffer();
+      const b = new Uint8Array(buf);
+      let txt = b[0] === 0xff && b[1] === 0xfe ? new TextDecoder('utf-16le').decode(buf) : new TextDecoder('utf-8').decode(buf);
+      if (txt.includes('\ufffd')) txt = new TextDecoder('windows-1252').decode(buf);
+      filas = leerCSV(txt.replace(/^\ufeff/, ''));
+      if (filas.length < 2) return toast('El archivo no tiene filas', true);
+      const cab = filas[0];
+      const g = (re) => cab.findIndex((h) => re.test(h));
+      const sel = (id, l, idx, opc = true) => `<label><span>${l}</span><select id="${id}">${opc ? '<option value="-1">— No aplica —</option>' : ''}${cab.map((h, i) => `<option value="${i}" ${i === idx ? 'selected' : ''}>${esc(h)}</option>`).join('')}</select></label>`;
+      $('#t-map', el).innerHTML = `<div class="form-grid" style="margin-top:12px">${sel('m-f', 'Fecha', Math.max(0, g(/fecha|date|d[ií]a|day/i)), false)}${sel('m-a', 'Adquisiciones / descargas', g(/adquis|acquisition|install|descarg|units|unidades|activations|activaciones/i))}
+        ${sel('m-u', 'Usuarios activos', g(/activ.*usu|active|dau|daily.*users|usuarios/i))}${sel('m-i', 'Ingresos', g(/ingres|revenue|net|sales.*amount|monto|amount|ventas brutas|gross/i))}
+        ${sel('m-m', 'Moneda', g(/moneda|currency/i))}${sel('m-p', 'País / mercado', g(/pa[ií]s|country|market|mercado|region/i))}
+        <div class="wide toolbar"><button class="primary" id="m-ok">Revisar e importar</button><span class="small muted">${filas.length - 1} fila(s) en el archivo</span></div></div>`;
+      $('#m-ok', el).addEventListener('click', async () => {
+        const ix = Object.fromEntries(['f', 'a', 'u', 'i', 'm', 'p'].map((k) => [k, Number($('#m-' + k, el).value)]));
+        const v = (r, k) => (ix[k] >= 0 ? r[ix[k]] : '');
+        const datos = filas.slice(1).map((r) => ({ fecha: fechaBanco(v(r, 'f')), adquisiciones: ix.a >= 0 ? numeroBanco(v(r, 'a')) : 0, activos: ix.u >= 0 ? numeroBanco(v(r, 'u')) : 0, ingresos: ix.i >= 0 ? numeroBanco(v(r, 'i')) : 0, moneda: v(r, 'm'), pais: v(r, 'p') }))
+          .filter((x) => x.fecha);
+        if (!datos.length) return toast('Ninguna fila tiene una fecha reconocible. Revise la columna de fecha.', true);
+        const fechas = datos.map((x) => x.fecha).sort();
+        if (!(await confirmar(`Se importarán ${datos.length} fila(s) de ${$('#t-tienda', el).value} entre el ${fdate(fechas[0])} y el ${fdate(fechas[fechas.length - 1])}: ${NUM.format(sum(datos, 'adquisiciones'))} adquisiciones. Si ya había datos de esos días, se reemplazan.`, { ok: 'Importar', peligro: false }))) return;
+        try { const r = await api('POST', '/api/tiendas/importar', { tienda: $('#t-tienda', el).value, juego_id: $('#t-juego', el).value || null, filas: datos.map((x) => ({ ...x, adquisiciones: Number.isFinite(x.adquisiciones) ? x.adquisiciones : 0, activos: Number.isFinite(x.activos) ? x.activos : 0, ingresos: Number.isFinite(x.ingresos) ? x.ingresos : 0 })) }); toast(`${r.importadas} registro(s) importados`); vistaOtrasTiendas(el); } catch (err) { fallo(err); }
+      });
+    });
+  }
+
   async function vistaRentabilidad(el) {
     await cargar('juegos');
     const y = new Date().getFullYear(), m = mesActual();

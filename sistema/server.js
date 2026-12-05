@@ -578,7 +578,7 @@ ctx.vincularMovimiento = (tabla, fila, pagada, datos) => {
     db.prepare(`UPDATE ${tabla} SET movimiento_id = NULL WHERE id = ?`).run(fila.id);
   }
 };
-const MODULOS_EXTRA = ['./mod-alertas', './mod-respaldo', './mod-laboral', './mod-contable', './mod-portal', './mod-analitica', './mod-ventas', './mod-rentabilidad', './mod-flujo', './mod-obligaciones'].map((m) => require(m)(ctx));
+const MODULOS_EXTRA = ['./mod-alertas', './mod-respaldo', './mod-laboral', './mod-contable', './mod-portal', './mod-analitica', './mod-ventas', './mod-rentabilidad', './mod-flujo', './mod-obligaciones', './mod-tiendas'].map((m) => require(m)(ctx));
 ctx.modulos = MODULOS_EXTRA;
 
 // ───────────────────────── Rutas API ─────────────────────────

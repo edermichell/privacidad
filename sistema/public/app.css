@@ -184,10 +184,10 @@ tfoot td { font-weight: 700; background: var(--panel-2); }
 @media (display-mode: standalone) { .topbar { padding-top: max(10px, env(safe-area-inset-top)); } }
 
 /* ── Gráfico ── (serie 1 = azul, serie 2 = naranja; paleta validada para daltonismo) */
-:root { --series-1: #257de0; --series-2: #f47230; }
-@media (prefers-color-scheme: dark) { :root { --series-1: #338ced; --series-2: #e76624; } }
-.chart .s1 { fill: var(--series-1); } .chart .s2 { fill: var(--series-2); }
-.chart .leg i.s1 { background: var(--series-1); } .chart .leg i.s2 { background: var(--series-2); }
+:root { --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600; }
+@media (prefers-color-scheme: dark) { :root { --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05; } }
+.chart .s1 { fill: var(--series-1); } .chart .s2 { fill: var(--series-2); } .chart .s3 { fill: var(--series-3); } .chart .s4 { fill: var(--series-4); }
+.chart .leg i.s1 { background: var(--series-1); } .chart .leg i.s2 { background: var(--series-2); } .chart .leg i.s3 { background: var(--series-3); } .chart .leg i.s4 { background: var(--series-4); }
 .chart .grid { stroke: var(--border); stroke-width: 1; }
 .chart .base { stroke: var(--muted); stroke-width: 1; }
 .chart .ax { fill: var(--muted); font-size: 11px; }
