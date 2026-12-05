@@ -43,6 +43,8 @@
     bell: '<svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>',
     chat: '<svg viewBox="0 0 24 24"><path d="M5 5h14a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9l-4 3V6a1 1 0 0 1 1-1z"/></svg>',
     back: '<svg viewBox="0 0 24 24"><path d="M15 5 8 12l7 7"/></svg>',
+    expand: '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
+    shrink: '<svg viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>',
     close: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>',
     box: '<svg viewBox="0 0 24 24"><path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/></svg>',
     home: '<svg viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.5V20h-5v-6h-6v6H4z"/></svg>',
@@ -496,8 +498,10 @@
         </div>
         <div class="tabs" id="tabs">${tabs.map(([k, l]) => `<button data-k="${esc(k)}" class="${k === homeTab ? 'on' : ''}">${esc(l)}</button>`).join('')}</div>
       </div>
+      <div id="install-slot"></div>
       <div id="feed">${skeletonGrid(6)}</div>`;
     updateBadges();
+    appMode.homeCard($('#install-slot'));
     $('#sf').onsubmit = (e) => { e.preventDefault(); const q = e.target.q.value.trim(); if (q) go(`#/buscar?q=${encodeURIComponent(q)}`); };
     const onTab = $('#tabs .on');
     if (onTab) onTab.scrollIntoView({ inline: 'center', block: 'nearest' });
@@ -693,6 +697,7 @@
         </div>
         <div class="grow"></div>
         <div class="viewers" id="viewers"></div>
+        ${appMode.fsSupported || !appMode.standalone() ? `<button class="icon-btn fs-btn" id="fsb" data-nofs aria-label="Pantalla completa">${I.expand}</button>` : ''}
       </div>
       <div class="stage-title">${esc(show.title)}</div>
       ${show.status === 'live' ? '<div class="hype" id="hype" title="Emoción del show"><span class="hype-ic">🔥</span><div class="hype-bar"><i></i></div><span class="hype-l"></span></div>' : ''}
@@ -718,6 +723,12 @@
       </div>
     </div>`;
     bindBack();
+    const fsOff = appMode.stageButton($('#fsb'));
+    offs.push(() => {
+      if (fsOff) fsOff();
+      // La pantalla completa que se pidió solo para el show termina al salir de él (salvo que esté activada en Cuenta).
+      if (appMode.fsEl() && !appMode.prefFs() && !appMode.standalone()) appMode.exitFs();
+    });
     const vid = $('#vid');
 
     // Chat
@@ -3707,6 +3718,8 @@
         ${me.role === 'admin' ? `<a class="item" href="#/admin">🛡️<span class="grow">Administración</span>${I.chev}</a>` : ''}
       </div>
       ${me.staff ? `<h2>Equipo</h2><div class="list"><a class="item staff-cta" href="#/equipo">🎧<span class="grow"><b>Centro de soporte</b><span class="small muted block">${{ support: 'Soporte', finance: 'Finanzas', admin: 'Administración' }[me.staff.role]} · ${me.staff.myOpen} caso${me.staff.myOpen === 1 ? '' : 's'} asignado${me.staff.myOpen === 1 ? '' : 's'}</span></span>${I.chev}</a></div>` : ''}
+      <h2>Aplicación</h2>
+      <div class="list" id="appsec"></div>
       <h2>Notificaciones</h2>
       <div class="list"><button class="item btn-item" id="pushb">${I.bell}<span class="grow"><b>Notificaciones en este celular</b><span class="small muted block">${me.pushDevices ? `Activas en ${me.pushDevices} dispositivo${me.pushDevices === 1 ? '' : 's'}` : 'Pujas, pagos, envíos y soporte al instante'}</span></span>${me.pushDevices ? '<span class="pill ok">Activas</span>' : '<span class="pill warn">Activar</span>'}</button></div>
       <h2>Pagos</h2>
@@ -3731,6 +3744,7 @@
       <div style="height:14px"></div>
       <button class="btn ghost block" id="lo">Cerrar sesión</button>
       </div>`;
+    appMode.accountSection($('#appsec'));
     let banner = me.banner;
     $('#bnb').onclick = async () => {
       const url = await pickImage(1600);
@@ -4468,6 +4482,153 @@
       bindBack();
     }
   }
+
+  // ───────────── Modo app: instalar y pantalla completa ─────────────
+  // Instalada (Agregar a pantalla de inicio) se abre como app, sin barras del navegador. Sin instalar,
+  // la pantalla completa del navegador oculta la barra de direcciones (Android y computadora; en iPhone
+  // solo se puede instalando).
+  const appMode = (() => {
+    const ua = navigator.userAgent;
+    const ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const android = /Android/i.test(ua);
+    const inApp = /FBAN|FBAV|FB_IAB|FBIOS|Instagram|Messenger|musical_ly|TikTok|Snapchat|Line\//i.test(ua);
+    const mobile = ios || android || (window.matchMedia && matchMedia('(pointer: coarse)').matches);
+    const mq = (m) => !!(window.matchMedia && matchMedia(`(display-mode: ${m})`).matches);
+    // (display-mode: fullscreen) no cuenta: también se cumple con la pantalla completa del navegador.
+    const standalone = () => mq('standalone') || mq('minimal-ui') || navigator.standalone === true;
+    const de = document.documentElement;
+    const fsSupported = !!(document.fullscreenEnabled || document.webkitFullscreenEnabled) && !!(de.requestFullscreen || de.webkitRequestFullscreen);
+    const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement || null;
+    const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* modo privado */ } return null; };
+    const prefFs = () => store('rl-fs') === '1';
+    let deferred = null; // evento beforeinstallprompt (Chrome/Edge/Samsung)
+    const watchers = new Set();
+    const emit = () => { syncClasses(); watchers.forEach((f) => { try { f(); } catch (e) { console.error(e); } }); };
+    function syncClasses() { de.classList.toggle('standalone', standalone()); de.classList.toggle('fs', !!fsEl()); }
+
+    window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferred = e; emit(); });
+    window.addEventListener('appinstalled', () => { deferred = null; store('rl-install-later', String(Date.now() + 365 * 864e5)); toast('📲 ¡Listo! Abre Remate Live desde el ícono de tu pantalla de inicio', 'ok', 6000); emit(); });
+    ['fullscreenchange', 'webkitfullscreenchange'].forEach((ev) => document.addEventListener(ev, emit));
+    try { matchMedia('(display-mode: standalone)').addEventListener('change', emit); } catch { /* navegador viejo */ }
+    syncClasses();
+
+    async function enterFs() {
+      if (fsEl()) return true;
+      if (!fsSupported) return false;
+      try {
+        if (de.requestFullscreen) await de.requestFullscreen({ navigationUI: 'hide' });
+        else de.webkitRequestFullscreen();
+        return true;
+      } catch { return false; }
+    }
+    async function exitFs() {
+      try { if (document.exitFullscreen) await document.exitFullscreen(); else if (document.webkitExitFullscreen) document.webkitExitFullscreen(); } catch { /* ya salió */ }
+    }
+    async function toggleFs() {
+      if (fsEl()) { await exitFs(); return false; }
+      const ok = await enterFs();
+      if (!ok) installSheet();
+      return ok;
+    }
+    function setPref(on) {
+      store('rl-fs', on ? '1' : null);
+      if (on) enterFs(); else exitFs();
+      emit();
+    }
+    // Con la preferencia activa se vuelve a pantalla completa en el siguiente toque (el navegador solo
+    // permite entrar tras un toque, y el botón "atrás" de Android la quita).
+    document.addEventListener('click', (e) => {
+      if (!prefFs() || fsEl() || !fsSupported) return;
+      if (e.target && e.target.closest && e.target.closest('[data-nofs], input[type=file]')) return;
+      enterFs();
+    }, true);
+
+    function installSheet() {
+      const route = (location.hash || '#/').slice(1);
+      let body;
+      if (inApp) {
+        const path = `/?ir=${encodeURIComponent(route)}`;
+        const chrome = `intent://${location.host}${path}#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent(location.origin + path)};end`;
+        body = `<p class="muted">Estás dentro de ${/Instagram/i.test(ua) ? 'Instagram' : 'Facebook'}: ahí no se puede instalar ni usar pantalla completa. Ábrela en tu navegador:</p>
+          ${android ? `<a class="btn primary block" href="${esc(chrome)}">Abrir en Chrome</a>` : `<ol class="steps"><li>Toca <b>•••</b> (arriba a la derecha).</li><li>Elige <b>Abrir en el navegador</b> (o «Abrir en Safari»).</li><li>Ya en Safari: <b>Compartir</b> → <b>Agregar a pantalla de inicio</b>.</li></ol>`}
+          <button class="btn ghost block" id="cp-link" style="margin-top:8px">Copiar enlace</button>`;
+      } else if (ios) {
+        body = `<p class="muted">En iPhone se instala desde el navegador y queda como cualquier app: pantalla completa, sin barras y con avisos.</p>
+          <ol class="steps"><li>Toca <b>Compartir</b> <span class="kbd">⬆︎</span> (abajo en Safari, o junto a la dirección en Chrome).</li><li>Desliza y elige <b>Agregar a pantalla de inicio</b>.</li><li>Toca <b>Agregar</b> y abre <b>Remate</b> desde su ícono.</li></ol>`;
+      } else if (android) {
+        body = `<p class="muted">Queda como cualquier app: pantalla completa, sin barras del navegador y con avisos.</p>
+          <ol class="steps"><li>Abre el menú <b>⋮</b> del navegador.</li><li>Elige <b>Instalar app</b> o <b>Agregar a pantalla de inicio</b>.</li><li>Abre <b>Remate</b> desde su ícono.</li></ol>`;
+      } else {
+        body = `<p class="muted">En Chrome o Edge toca el ícono de instalar (una pantalla con flecha) en la barra de direcciones, o el menú <b>⋮</b> → <b>Instalar Remate Live</b>.</p>`;
+      }
+      const s = sheet(`<div class="install-head"><img src="/img/app/icon-192.png" alt="" width="56" height="56"><div><h3 style="margin:0">Instalar Remate Live</h3><span class="small muted">Gratis · ocupa menos de 1 MB</span></div></div>${body}`);
+      const cp = $('#cp-link', s.el);
+      if (cp) cp.onclick = async () => { try { await navigator.clipboard.writeText(location.href); toast('Enlace copiado: pégalo en tu navegador', 'ok'); } catch { toast(location.href, '', 6000); } };
+    }
+    async function install() {
+      if (!deferred) return installSheet();
+      const d = deferred; deferred = null;
+      try { await d.prompt(); const c = await d.userChoice; if (c && c.outcome !== 'accepted') store('rl-install-later', String(Date.now() + 7 * 864e5)); } catch { installSheet(); }
+      emit();
+    }
+    const canInstall = () => !standalone() && (!!deferred || ios || android || inApp);
+
+    /** Tarjeta "Usa Remate Live como app" en el inicio (se puede ocultar 7 días). */
+    let homeSlot = null;
+    function homeCard(slot) {
+      homeSlot = slot;
+      if (!slot || !slot.isConnected) return;
+      const later = Number(store('rl-install-later') || 0);
+      if (!mobile || !canInstall() || Date.now() < later) { slot.innerHTML = ''; return; }
+      slot.innerHTML = `<div class="install-card"><img src="/img/app/icon-192.png" alt="" width="44" height="44"><div class="grow"><b>Instala la app</b><span class="small muted block">Pantalla completa, sin barras del navegador y con avisos</span></div>
+        <button class="btn primary sm" id="ic-go">${inApp ? 'Abrir' : 'Instalar'}</button><button class="icon-btn sm" id="ic-x" aria-label="Ahora no">${I.close}</button></div>`;
+      $('#ic-go', slot).onclick = install;
+      $('#ic-x', slot).onclick = () => { store('rl-install-later', String(Date.now() + 7 * 864e5)); slot.innerHTML = ''; };
+    }
+    watchers.add(() => { if (homeSlot && homeSlot.isConnected) homeCard(homeSlot); });
+
+    /** Sección "Aplicación" en Cuenta. */
+    let accSlot = null;
+    function accountSection(el) {
+      accSlot = el;
+      if (!el || !el.isConnected) return;
+      const inst = standalone();
+      el.innerHTML = `${inst ? `<div class="item">📲<span class="grow"><b>App instalada</b><span class="small muted block">Estás usando Remate Live como app</span></span><span class="pill ok">Lista</span></div>`
+        : `<button class="item btn-item" id="app-inst" data-nofs>📲<span class="grow"><b>Instalar Remate Live</b><span class="small muted block">Se abre como app: sin barras del navegador${ios ? '' : ' y en pantalla completa'}</span></span><span class="pill warn">Instalar</span></button>`}
+        ${fsSupported ? `<label class="item sw-item" data-nofs>${I.expand}<span class="grow"><b>Pantalla completa</b><span class="small muted block">Oculta la barra de direcciones y la del sistema. Se vuelve a activar al tocar la pantalla.</span></span><input type="checkbox" id="app-fs" ${prefFs() ? 'checked' : ''} aria-label="Pantalla completa"></label>` : ''}`;
+      const b = $('#app-inst', el); if (b) b.onclick = install;
+      const c = $('#app-fs', el); if (c) c.onchange = () => setPref(c.checked);
+    }
+    watchers.add(() => { if (accSlot && accSlot.isConnected) accountSection(accSlot); });
+
+    /** Botón de pantalla completa en el show en vivo. */
+    function stageButton(btn) {
+      if (!btn) return;
+      const paint = () => { const on = !!fsEl(); btn.innerHTML = on ? I.shrink : I.expand; btn.setAttribute('aria-label', on ? 'Salir de pantalla completa' : 'Pantalla completa'); };
+      paint();
+      btn.onclick = async () => {
+        const on = await toggleFs();
+        // Quien sale a propósito desde el show también apaga la preferencia (si no, volvería al tocar).
+        if (!on && prefFs()) { store('rl-fs', null); emit(); }
+      };
+      watchers.add(paint);
+      if (mobile && !standalone() && !fsEl() && !store('rl-fs-tip')) {
+        store('rl-fs-tip', '1');
+        setTimeout(() => { if (btn.isConnected && !fsEl()) { btn.classList.add('pulse'); toast(fsSupported ? 'Tip: toca ⛶ arriba para ver el show en pantalla completa' : 'Tip: instala la app para verlo en pantalla completa', '', 4500); } }, 2500);
+      }
+      return () => watchers.delete(paint);
+    }
+
+    // Enlace "Abrir en Chrome" desde Facebook/Instagram: la ruta viaja en ?ir= (el # lo usa el intent).
+    try {
+      const ir = new URLSearchParams(location.search).get('ir');
+      if (ir && /^\/[\w\-/?=&%.]*$/.test(ir) && !ir.startsWith('//')) history.replaceState(null, '', `/#${ir}`);
+      else if (ir !== null) history.replaceState(null, '', `/${location.hash}`);
+    } catch { /* sin history */ }
+
+    return { ios, android, inApp, mobile, standalone, fsSupported, fsEl, enterFs, exitFs, toggleFs, setPref, prefFs, install, installSheet, canInstall, homeCard, accountSection, stageButton };
+  })();
+  window.__rlApp = appMode;
 
   function registerServiceWorker() {
     if (!('serviceWorker' in navigator) || location.protocol !== 'https:') return;

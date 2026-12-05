@@ -6,9 +6,17 @@
   <meta name="theme-color" content="#09090e">
   <meta name="description" content="Compra y vende en vivo: subastas en tiempo real, sorteos y tienda con comisión baja.">
   <title>Remate Live</title>
+  <!-- Modo app: al instalarla (Agregar a pantalla de inicio) se abre sin barras del navegador -->
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Remate">
+  <meta name="application-name" content="Remate Live">
+  <meta name="format-detection" content="telephone=no">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="/icon.svg">
+  <link rel="icon" href="/img/app/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="/img/app/apple-touch-icon.png">
   <link rel="stylesheet" href="/styles.css">
   <!-- Stripe.js siempre desde js.stripe.com (requisito PCI: no empaquetar ni alojar una copia) -->
   <script src="https://js.stripe.com/dahlia/stripe.js" async></script>

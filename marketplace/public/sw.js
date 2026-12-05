@@ -1,6 +1,6 @@
 /* Remate Live: permite instalar la app y abrirla sin conexión (solo la interfaz; los datos siempre vienen del servidor). */
-const CACHE = 'remate-shell-v1';
-const SHELL = ['/', '/app.js', '/styles.css', '/icon.svg', '/manifest.webmanifest'];
+const CACHE = 'remate-shell-v2';
+const SHELL = ['/', '/app.js', '/styles.css', '/icon.svg', '/manifest.webmanifest', '/img/app/icon-192.png', '/img/app/badge-96.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -46,8 +46,9 @@ self.addEventListener('push', (event) => {
   const title = data.title || 'Remate Live';
   event.waitUntil(self.registration.showNotification(title, {
     body: data.body || '',
-    icon: '/icon.svg',
-    badge: '/icon.svg',
+    // Android no muestra íconos SVG en notificaciones: PNG a color + silueta blanca para la barra de estado.
+    icon: '/img/app/icon-192.png',
+    badge: '/img/app/badge-96.png',
     data: { link: typeof data.link === 'string' && data.link.startsWith('#/') ? data.link : '#/notificaciones' },
     tag: data.tag || undefined,
   }));

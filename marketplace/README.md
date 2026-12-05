@@ -177,6 +177,16 @@ Los administradores se nombran desde el servidor (nunca desde la app): `npm run 
 - **Informe completo del caso** (botón 📋 Informe): resumen de la IA con hechos, riesgos y sugerencia (no se ejecuta sola), datos de la cuenta, pedidos con referencias de pago de Stripe, riesgo y disputas, solicitudes previas y actividad reciente. Imprimible / PDF.
 - **Métricas**: % resuelto por la IA, primera respuesta promedio, casos por persona.
 
+## Como app (pantalla completa)
+
+Remate Live se instala como una app y se abre **sin barras del navegador**:
+
+- **Android (Chrome, Edge, Samsung)**: tarjeta **"Instala la app"** en el inicio (se oculta 7 días con ✕) y **Cuenta → Aplicación → Instalar Remate Live**. Abre el diálogo nativo de instalación; si el navegador no lo ofrece, muestra los pasos (menú ⋮ → Instalar app).
+- **iPhone**: Safari no permite pantalla completa en páginas, así que la misma tarjeta muestra los pasos: Compartir → **Agregar a pantalla de inicio**. Ya instalada abre a pantalla completa, con la barra de estado translúcida.
+- **Desde Facebook o Instagram** (los anuncios en grupos abren su navegador interno, donde no se puede instalar): botón **Abrir en Chrome** en Android (conserva la página en la que estaba) y pasos para "Abrir en el navegador" en iPhone, más **Copiar enlace**.
+- **Pantalla completa sin instalar** (Android y computadora): interruptor en **Cuenta → Aplicación → Pantalla completa** (oculta la barra de direcciones y la del sistema; el navegador solo deja entrar tras un toque, así que se reactiva al tocar la pantalla si se sale con "atrás") y botón **⛶** en cada show en vivo (al salir del show se quita, salvo que el interruptor esté activo).
+- Íconos PNG (192, 512, "maskable" para Android, `apple-touch-icon` para iPhone, silueta blanca para la barra de notificaciones), accesos directos al mantener presionado el ícono (En vivo, Pedidos, Mi tienda) y `launch_handler` para no abrir la app dos veces.
+
 ## Notificaciones push
 
 Cada notificación de la app también llega al celular aunque la app esté cerrada (Web Push con claves VAPID que se generan solas en `DATA_DIR/vapid.json`). Se activan en **Cuenta → Notificaciones en este celular**. En iPhone hay que instalar la app primero (Compartir → Agregar a pantalla de inicio). Solo se aceptan servicios de push conocidos (Google, Mozilla, Apple, Microsoft) para que nadie use el servidor para llamar a direcciones internas.

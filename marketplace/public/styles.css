@@ -1305,3 +1305,29 @@ a.item, .btn-item { transition: transform .15s ease, border-color .15s ease, bac
 .vstats { font-size: 12.5px; color: rgba(255,255,255,.85); text-shadow: 0 1px 3px rgba(0,0,0,.8); padding: 0 2px 6px; }
 .vstats[hidden] { display: none; }
 .vstats b { color: #fff; }
+
+/* ── Modo app: instalar y pantalla completa ── */
+.install-card { display: flex; align-items: center; gap: 12px; margin: 12px 16px 0; padding: 12px 10px 12px 12px; border-radius: 18px; background: linear-gradient(135deg, rgba(124, 92, 255, .22), rgba(124, 92, 255, .08)); border: 1px solid rgba(155, 123, 255, .35); animation: rise .35s ease both; }
+.install-card img { width: 44px; height: 44px; border-radius: 12px; flex-shrink: 0; box-shadow: 0 4px 14px rgba(91, 61, 245, .45); }
+.install-card b { display: block; font-size: 14px; }
+.install-card .btn.sm { flex-shrink: 0; }
+.install-card .icon-btn.sm { color: var(--muted); margin-left: -4px; }
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.install-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.install-head img { border-radius: 14px; box-shadow: 0 6px 18px rgba(91, 61, 245, .45); }
+.kbd { display: inline-block; padding: 0 6px; border-radius: 6px; background: var(--card-2); font-weight: 700; }
+.item.sw-item { cursor: pointer; }
+.item.sw-item svg { flex-shrink: 0; }
+.item.sw-item input { width: 44px; height: 26px; appearance: none; -webkit-appearance: none; background: var(--card-2); border-radius: 13px; position: relative; cursor: pointer; flex-shrink: 0; margin: 0; transition: background .2s; }
+.item.sw-item input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: transform .2s; }
+.item.sw-item input:checked { background: var(--accent); }
+.item.sw-item input:checked::after { transform: translateX(18px); }
+.fs-btn { width: 36px; height: 36px; background: rgba(0, 0, 0, .4); border-radius: 50%; color: #fff; margin-left: -2px; }
+.fs-btn svg { width: 18px; height: 18px; }
+.fs-btn.pulse { animation: fs-pulse 1.4s ease-out 3; }
+@keyframes fs-pulse { 0% { box-shadow: 0 0 0 0 rgba(155, 123, 255, .7); } 100% { box-shadow: 0 0 0 14px rgba(155, 123, 255, 0); } }
+/* Instalada o en pantalla completa: se comporta como app (sin rebote ni resaltado gris al tocar). */
+html.standalone, html.fs { overscroll-behavior-y: none; }
+html.standalone body, html.fs body { overscroll-behavior-y: none; -webkit-tap-highlight-color: transparent; }
+html.standalone a, html.standalone button, html.standalone img, html.fs a, html.fs button, html.fs img { -webkit-touch-callout: none; }
+#toasts { top: max(14px, env(safe-area-inset-top)); }
