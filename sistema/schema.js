@@ -85,6 +85,19 @@ const RESOURCES = {
     ],
   },
 
+  horas: {
+    label: 'Registro de horas', singular: 'registro de horas', icon: '⏱️',
+    title: ['fecha'], order: 'fecha DESC, id DESC',
+    fields: [
+      { k: 'fecha', label: 'Fecha', type: 'date', required: true, def: '@hoy', list: true },
+      { k: 'empleado_id', label: 'Empleado', type: 'ref', ref: 'empleados', required: true, list: true },
+      { k: 'juego_id', label: 'Juego / proyecto (vacío = trabajo general)', type: 'ref', ref: 'juegos', list: true },
+      { k: 'horas', label: 'Horas', type: 'number', required: true, list: true },
+      { k: 'actividad', label: 'Actividad', type: 'select', options: ['Programación', 'Arte y diseño', 'Diseño de juego', 'Audio', 'QA / Pruebas', 'Marketing y comunidad', 'Soporte', 'Administración', 'Otra'], def: 'Programación', list: true, filter: true },
+      { k: 'nota', label: 'Qué se hizo', type: 'text', list: true },
+    ],
+  },
+
   prestaciones: {
     label: 'Prestaciones y liquidaciones', singular: 'prestación', icon: '💼',
     title: ['tipo', 'periodo'], order: 'fecha DESC, id DESC',

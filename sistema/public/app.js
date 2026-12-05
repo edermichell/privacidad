@@ -24,7 +24,7 @@
   const sum = (arr, k) => arr.reduce((a, r) => a + (Number(typeof k === 'function' ? k(r) : r[k]) || 0), 0);
 
   const S = { schema: null, config: {}, cache: {}, opc: {}, yo: null, idle: null };
-  const MOD = { vacaciones: 'empleados', prestaciones: 'nomina', cuentas_pagar: 'contabilidad', presupuestos: 'contabilidad', movimientos: 'contabilidad', facturas: 'facturas', terceros: 'terceros', empleados: 'empleados', contratos: 'contratos', documentos: 'documentos', juegos: 'juegos', campanas: 'marketing', publicaciones: 'marketing', tareas: 'tareas' };
+  const MOD = { horas: 'empleados', vacaciones: 'empleados', prestaciones: 'nomina', cuentas_pagar: 'contabilidad', presupuestos: 'contabilidad', movimientos: 'contabilidad', facturas: 'facturas', terceros: 'terceros', empleados: 'empleados', contratos: 'contratos', documentos: 'documentos', juegos: 'juegos', campanas: 'marketing', publicaciones: 'marketing', tareas: 'tareas' };
   const NIV = { no: 0, ver: 1, editar: 2 };
   const puede = (mod, nivel = 'ver') => !!S.yo && (S.yo.admin || (NIV[S.yo.permisos[mod]] || 0) >= NIV[nivel]);
 
@@ -1048,8 +1048,18 @@
       <br><br><br><div style="width:300px;border-top:1px solid #111;padding-top:6px">${esc(c.representante || 'Representante legal')}<br>${esc(c.representante_doc ? 'C.C. ' + c.representante_doc : '')}<br>${esc(c.razon_social)}<br>${esc(c.telefono)} · ${esc(c.email)}</div>`;
   }
   VISTAS.empleados = async (el, [sub = 'lista']) => {
-    el.innerHTML = tabs(el, 'empleados', [['lista', 'Empleados'], ['vacaciones', '🏖️ Vacaciones']], sub) + '<div id="ev"></div>';
+    el.innerHTML = tabs(el, 'empleados', [['lista', 'Empleados'], ['vacaciones', '🏖️ Vacaciones'], ['horas', '⏱️ Horas']], sub) + '<div id="ev"></div>';
     const ev = $('#ev', el);
+    if (sub === 'horas') return vistaRecurso(ev, 'horas', {
+      toolbarExtra: `<label class="check small">Mes <input type="month" id="hm" value="${mesActual()}" data-refiltrar></label>`,
+      filtrar: (rows, c) => { const m = $('#hm', c).value; return m ? rows.filter((r) => r.fecha.startsWith(m)) : rows; },
+      resumen: (rows) => {
+        const porEmp = {}, porJuego = {};
+        for (const r of rows) { porEmp[r.empleado_id] = (porEmp[r.empleado_id] || 0) + r.horas; const j = r.juego_id ? refLabel('juegos', r.juego_id) : 'Trabajo general'; porJuego[j] = (porJuego[j] || 0) + r.horas; }
+        const tot = sum(rows, 'horas');
+        return `<div class="kpis">${kpi('Horas del mes', numf(tot), `${Object.keys(porEmp).length} persona(s)`)}${Object.entries(porJuego).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([j, h]) => kpi(j, `${numf(h)} h`, pct(h / (tot || 1)))).join('')}</div>`;
+      },
+    });
     if (sub === 'vacaciones') return vistaVacaciones(ev);
     return vistaEmpleados(ev);
   };
@@ -1266,8 +1276,11 @@
 
   // ───────────────────────── Portal del empleado ─────────────────────────
   VISTAS.portal = async (el) => {
-    const d = await api('GET', '/api/portal');
+    const [d] = await Promise.all([api('GET', '/api/portal'), cargarOpc('horas', 'juegos')]);
     const e = d.empleado, v = d.vacaciones;
+    const lunes = (() => { const x = new Date(hoy() + 'T00:00:00'); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x.toISOString().slice(0, 10); })();
+    const semana = d.horas.filter((h) => h.fecha >= lunes);
+    const ACT = def('horas').fields.find((f) => f.k === 'actividad').options;
     const pendTareas = d.tareas.filter((t) => t.estado !== 'Hecha');
     el.innerHTML = `<div id="portal"><h1>Hola, ${esc(e.nombres.split(' ')[0])} 👋</h1><p class="muted">${esc(e.cargo || '')}${e.area ? ' · ' + esc(e.area) : ''} · ${esc(S.config.razon_social)}</p>
       <div class="kpis">
@@ -1285,6 +1298,17 @@
           ${v.registros.length ? `<ul class="lista" style="margin-top:12px">${v.registros.map((x) => `<li><span>${esc(fdate(x.desde))} → ${esc(fdate(x.hasta))} · <b>${numf(x.dias_habiles)}</b> días ${x.tipo !== 'Disfrute' ? `<span class="small muted">(${esc(x.tipo)})</span>` : ''}</span><span>${badge(x.estado)} ${x.estado === 'Solicitada' ? `<button class="sm link" data-cancelar="${x.id}">Cancelar</button>` : ''}</span></li>`).join('')}</ul>` : ''}</div>
         <div class="card"><h2>✅ Mis tareas</h2>${d.tareas.length ? `<ul class="lista">${d.tareas.map((t) => `<li><span>${t.estado === 'Hecha' ? '<s>' : ''}<b>${esc(t.titulo)}</b>${t.estado === 'Hecha' ? '</s>' : ''}<br><span class="small muted">${esc([t.categoria, t.fecha_limite ? `límite ${fdate(t.fecha_limite)}` : ''].filter(Boolean).join(' · '))}</span>${t.fecha_limite && t.estado !== 'Hecha' ? venceBadge(t.fecha_limite, t) : ''}</span><span>${t.estado === 'Hecha' ? badge('Hecha') : `<button class="sm" data-hecha="${t.id}">✔ Hecha</button>`}</span></li>`).join('')}</ul>` : '<p class="muted">No tiene tareas asignadas.</p>'}</div>
       </div>
+      <div class="card"><h2>⏱️ Mis horas</h2>
+        <p class="small muted">Registre en qué juego trabajó cada día. Con esto la empresa sabe cuánto cuesta realmente cada juego.</p>
+        <form class="form-grid" id="fh" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">
+          <label><span>Fecha</span><input type="date" name="fecha" value="${hoy()}" max="${hoy()}" required></label>
+          <label><span>Juego / proyecto</span><select name="juego_id"><option value="">Trabajo general</option>${(S.opc.juegos || []).map((j) => `<option value="${j.id}">${esc(j.nombre)}</option>`).join('')}</select></label>
+          <label><span>Horas</span><input type="number" name="horas" min="0.25" max="16" step="0.25" value="8" required></label>
+          <label><span>Actividad</span><select name="actividad">${ACT.map((a) => `<option>${esc(a)}</option>`).join('')}</select></label>
+          <label style="grid-column:span 2"><span>Qué hizo (opcional)</span><input name="nota" maxlength="300" placeholder="Ej.: arreglé el chat de voz"></label>
+          <div style="align-self:end"><button class="primary" type="submit">＋ Registrar</button></div></form>
+        <p style="margin:12px 0 4px"><b>Esta semana: ${numf(sum(semana, 'horas'))} h</b></p>
+        ${d.horas.length ? `<ul class="lista">${d.horas.slice(0, 15).map((h) => `<li><span>${esc(fdate(h.fecha))} · <b>${numf(h.horas)} h</b> · ${esc(h.juego || 'Trabajo general')} <span class="small muted">${esc(h.actividad || '')}${h.nota ? ' — ' + esc(h.nota) : ''}</span></span>${h.fecha >= diasAtras(6) ? `<button class="sm link" data-borrar-hora="${h.id}">Borrar</button>` : ''}</li>`).join('')}</ul>` : ''}</div>
       <div class="cols-2">
         <div class="card"><h2>🧾 Mis desprendibles de pago</h2>${d.nominas.length ? `<ul class="lista">${d.nominas.map((n, i) => `<li><span><b>${esc(fperiodo(n.periodo))}</b> · neto ${money(n.detalle.calculo.neto)}</span><button class="sm" data-desp="${i}">Ver / imprimir</button></li>`).join('')}</ul>` : '<p class="muted">Aún no hay nóminas pagadas.</p>'}
           ${d.prestaciones.length ? `<h3 style="margin-top:16px">Prima, cesantías y otros</h3><ul class="lista">${d.prestaciones.map((x) => `<li><span>${esc(x.tipo)} ${esc(x.periodo)}</span><span>${money(x.valor)} ${badge(x.estado)}</span></li>`).join('')}</ul>` : ''}</div>
@@ -1312,13 +1336,19 @@
       });
     }
     $('#portal', el).addEventListener('click', async (ev) => {
-      const b = ev.target.closest('[data-cancelar],[data-hecha],[data-desp]');
+      const b = ev.target.closest('[data-cancelar],[data-hecha],[data-desp],[data-borrar-hora]');
       if (!b) return;
       try {
+        if (b.dataset.borrarHora) { await api('DELETE', `/api/portal/horas/${b.dataset.borrarHora}`); re(); return; }
         if (b.dataset.cancelar) { if (await confirmar('¿Cancelar esta solicitud de vacaciones?', { ok: 'Cancelar solicitud' })) { await api('DELETE', `/api/portal/vacaciones/${b.dataset.cancelar}`); re(); } }
         else if (b.dataset.hecha) { await api('PUT', `/api/portal/tareas/${b.dataset.hecha}`, { estado: 'Hecha' }); toast('¡Tarea completada!'); re(); }
         else { const n = d.nominas[Number(b.dataset.desp)]; vistaPrevia(`Desprendible ${fperiodo(n.periodo)}`, desprendible({ periodo: n.periodo }, n.detalle)); }
       } catch (err) { fallo(err); }
+    });
+    $('#fh', el).addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const f = ev.target;
+      try { await api('POST', '/api/portal/horas', { fecha: f.fecha.value, juego_id: f.juego_id.value || null, horas: f.horas.value, actividad: f.actividad.value, nota: f.nota.value }); toast('Horas registradas'); re(); } catch (err) { fallo(err); }
     });
     $('#cert', el).addEventListener('click', () => vistaPrevia('Certificado laboral', certificadoLaboral(e)));
     $('#editar', el).addEventListener('click', () => {
@@ -1450,14 +1480,49 @@
 
   // ───────────────────────── Juegos ─────────────────────────
   VISTAS.juegos = async (el, [sub = 'lista']) => {
-    el.innerHTML = tabs(el, 'juegos', [['lista', 'Portafolio'], ['tienda', '🛒 Tienda'], ['jugadores', '📊 Jugadores'], ['play', '📱 Google Play'], ['unity', '📈 Ingresos Unity Ads']], sub) + '<div id="jv"></div>';
+    el.innerHTML = tabs(el, 'juegos', [['lista', 'Portafolio'], ...(puede('contabilidad') ? [['rentabilidad', '💰 Rentabilidad']] : []), ['tienda', '🛒 Tienda'], ['jugadores', '📊 Jugadores'], ['play', '📱 Google Play'], ['unity', '📈 Ingresos Unity Ads']], sub) + '<div id="jv"></div>';
     const jv = $('#jv', el);
     if (sub === 'jugadores') return vistaJugadores(jv);
     if (sub === 'tienda') return vistaTienda(jv);
+    if (sub === 'rentabilidad') return vistaRentabilidad(jv);
     if (sub === 'unity') return vistaUnity(jv);
     if (sub === 'play') return vistaPlay(jv);
     return vistaJuegos(jv);
   };
+  async function vistaRentabilidad(el) {
+    await cargar('juegos');
+    const y = new Date().getFullYear(), m = mesActual();
+    const PER = [['mes', 'Este mes', m, m], ['ant', 'Mes anterior', (() => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return d.toISOString().slice(0, 7); })(), null], ['3m', 'Últimos 3 meses', null, m], ['anio', `Año ${y}`, `${y}-01`, m], ['12m', 'Últimos 12 meses', null, m]];
+    PER[1][3] = PER[1][2];
+    PER[2][2] = (() => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 2); return d.toISOString().slice(0, 7); })();
+    PER[4][2] = (() => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 11); return d.toISOString().slice(0, 7); })();
+    el.innerHTML = `<div class="toolbar"><label class="check">Periodo <select id="per">${PER.map(([k, l]) => `<option value="${k}" ${k === '3m' ? 'selected' : ''}>${l}</option>`).join('')}</select></label><span class="grow"></span><button id="rexp">⬇️ Exportar</button></div><div id="rv"></div>`;
+    let datos;
+    const pintar = async () => {
+      const p = PER.find((x) => x[0] === $('#per', el).value);
+      try { datos = await api('GET', `/api/rentabilidad?desde=${p[2]}&hasta=${p[3]}`); } catch (e) { return fallo(e); }
+      const r = datos, filas = r.filas;
+      const tot = (k) => sum(filas, k);
+      const juegosConDatos = filas.filter((f) => f.totalIngresos || f.totalCostos);
+      $('#rv', el).innerHTML = `${r.avisos.length ? `<div class="alerta warn small">${r.avisos.map((a) => '• ' + esc(a)).join('<br>')}</div>` : ''}
+        <div class="kpis">${kpi('Ingresos de los juegos', money(tot('totalIngresos')))}${kpi('Costos', money(tot('totalCostos')))}${kpi('Resultado', money(tot('utilidad')), '', tot('utilidad') >= 0 ? 'ok' : 'bad')}${kpi('Horas registradas', numf(tot('horas')))}</div>
+        ${juegosConDatos.length ? `<div class="card"><h2>Ingresos y costos por juego</h2>${graficoBarras(juegosConDatos.map((f) => String(f.id)), [{ nombre: 'Ingresos', clase: 's1', valores: juegosConDatos.map((f) => f.totalIngresos) }, { nombre: 'Costos', clase: 's2', valores: juegosConDatos.map((f) => f.totalCostos) }], { titulo: 'Ingresos y costos por juego', etiqueta: (id) => { const n = (filas.find((f) => String(f.id) === id) || {}).nombre || ''; return n.length > 14 ? n.slice(0, 13) + '…' : n; }, periodo: (id) => (filas.find((f) => String(f.id) === id) || {}).nombre })}</div>` : ''}
+        <div class="tabla-wrap"><table><thead><tr><th>Juego</th><th class="num">Anuncios (Unity)</th><th class="num">Google Play</th><th class="num">Tienda</th><th class="num">Otros ingresos</th><th class="num">Personal</th><th class="num">Marketing</th><th class="num">Otros costos</th><th class="num">Resultado</th><th class="num">Margen</th><th class="num">Horas</th></tr></thead><tbody>
+        ${filas.map((f) => `<tr><td><b>${esc(f.nombre)}</b></td><td class="num">${money(f.ingresos.unity)}</td><td class="num">${money(f.ingresos.play)}</td><td class="num">${money(f.ingresos.tienda)}</td><td class="num">${money(f.ingresos.manual)}</td>
+          <td class="num">${money(f.costos.personal)}</td><td class="num">${money(f.costos.marketing)}</td><td class="num">${money(f.costos.directos)}</td><td class="num"><b style="color:var(--${f.utilidad >= 0 ? 'ok' : 'bad'})">${money(f.utilidad)}</b></td><td class="num">${f.margen === null ? '—' : pct(f.margen)}</td><td class="num">${numf(f.horas)}${f.costoHora ? `<br><span class="small muted">${money(f.costoHora)}/h</span>` : ''}</td></tr>`).join('')}</tbody></table></div>
+        <div class="card" style="margin-top:18px"><h3>¿De dónde salen los números?</h3><ul class="small">
+          <li><b>Anuncios</b>: estadísticas de Unity por Game ID (USD × TRM ${esc(NUM.format(r.trm))}). <b>Google Play</b>: compras dentro de la app por paquete, antes de la comisión de Google. <b>Tienda</b>: ventas pagadas de la tienda del servidor.</li>
+          <li><b>Otros ingresos y costos</b>: movimientos del Libro con el juego asignado (excepto los automáticos de Unity, Google Play, Stripe, nómina y publicidad, para no contarlos dos veces).</li>
+          <li><b>Personal</b>: costo total de cada nómina liquidada (y honorarios de contratistas), repartido según las horas que cada persona registró en cada juego. <b>Marketing</b>: lo gastado en las campañas que empezaron en el periodo.</li></ul>
+          ${puede('contabilidad', 'editar') ? `<label style="max-width:360px"><span>La tienda del servidor pertenece a</span><select id="tj"><option value="">— Sin asignar —</option>${S.cache.juegos.map((j) => `<option value="${j.id}" ${j.id === r.tienda_juego_id ? 'selected' : ''}>${esc(j.nombre)}</option>`).join('')}</select></label>` : ''}</div>`;
+      $('#tj', el)?.addEventListener('change', async (e) => { try { await api('PUT', '/api/rentabilidad/config', { tienda_juego_id: e.target.value || null }); toast('Guardado'); pintar(); } catch (err) { fallo(err); } });
+    };
+    await pintar();
+    $('#per', el).addEventListener('change', pintar);
+    $('#rexp', el).addEventListener('click', () => csv(`rentabilidad-${datos.desde}-${datos.hasta}.csv`, ['Juego', 'Unity', 'Google Play', 'Tienda', 'Otros ingresos', 'Personal', 'Marketing', 'Otros costos', 'Resultado', 'Margen', 'Horas'],
+      datos.filas.map((f) => [f.nombre, Math.round(f.ingresos.unity), Math.round(f.ingresos.play), Math.round(f.ingresos.tienda), Math.round(f.ingresos.manual), Math.round(f.costos.personal), Math.round(f.costos.marketing), Math.round(f.costos.directos), f.utilidad, f.margen === null ? '' : Math.round(f.margen * 1000) / 10, f.horas])));
+  }
+
   async function vistaTienda(el) {
     const t = await api('GET', '/api/ventas/tienda?dias=400');
     if (!t.configurado && !t.ventas.length) {

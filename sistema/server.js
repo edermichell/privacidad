@@ -71,7 +71,7 @@ const MODULOS = {
   empleados: 'Empleados', nomina: 'Nómina', contratos: 'Contratos', documentos: 'Documentos', juegos: 'Juegos y proyectos',
   marketing: 'Marketing', tareas: 'Tareas y obligaciones', configuracion: 'Configuración de la empresa',
 };
-const MOD_RECURSO = { vacaciones: 'empleados', prestaciones: 'nomina', cuentas_pagar: 'contabilidad', presupuestos: 'contabilidad', movimientos: 'contabilidad', facturas: 'facturas', terceros: 'terceros', empleados: 'empleados', contratos: 'contratos', documentos: 'documentos', juegos: 'juegos', campanas: 'marketing', publicaciones: 'marketing', tareas: 'tareas' };
+const MOD_RECURSO = { horas: 'empleados', vacaciones: 'empleados', prestaciones: 'nomina', cuentas_pagar: 'contabilidad', presupuestos: 'contabilidad', movimientos: 'contabilidad', facturas: 'facturas', terceros: 'terceros', empleados: 'empleados', contratos: 'contratos', documentos: 'documentos', juegos: 'juegos', campanas: 'marketing', publicaciones: 'marketing', tareas: 'tareas' };
 const NIVEL = { no: 0, ver: 1, editar: 2 };
 const todos = (n) => Object.fromEntries(Object.keys(MODULOS).map((k) => [k, n]));
 const ROLES = {
@@ -566,7 +566,7 @@ ctx.vincularMovimiento = (tabla, fila, pagada, datos) => {
     db.prepare(`UPDATE ${tabla} SET movimiento_id = NULL WHERE id = ?`).run(fila.id);
   }
 };
-const MODULOS_EXTRA = ['./mod-alertas', './mod-respaldo', './mod-laboral', './mod-contable', './mod-portal', './mod-analitica', './mod-ventas'].map((m) => require(m)(ctx));
+const MODULOS_EXTRA = ['./mod-alertas', './mod-respaldo', './mod-laboral', './mod-contable', './mod-portal', './mod-analitica', './mod-ventas', './mod-rentabilidad'].map((m) => require(m)(ctx));
 ctx.modulos = MODULOS_EXTRA;
 
 // ───────────────────────── Rutas API ─────────────────────────

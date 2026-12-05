@@ -603,6 +603,29 @@ test('Stripe y tienda del servidor del juego', async () => {
   assert.ok(!cfg.includes('prueba1234567890') && !cfg.includes('clave-tienda-xyz'));
 });
 
+test('rentabilidad por juego con horas registradas', async () => {
+  const jx = (await req('POST', '/api/r/juegos', { nombre: 'Proyecto X', plataforma: 'PC', estado: 'En desarrollo' })).data;
+  const a = (await req('POST', '/api/r/empleados', { nombres: 'Rita', apellidos: 'Horas', documento: '9001', cargo: 'Dev', fecha_ingreso: '2025-01-01', tipo_contrato: 'Término indefinido', salario: 4000000, riesgo_arl: '1', estado: 'Activo' })).data;
+  await req('POST', '/api/r/horas', { fecha: '2026-09-10', empleado_id: a.id, juego_id: jx.id, horas: 60, actividad: 'Programación' });
+  await req('POST', '/api/r/horas', { fecha: '2026-09-11', empleado_id: a.id, horas: 40, actividad: 'Administración' });
+  const nom = (await req('POST', '/api/nomina', { periodo: '2026-09' })).data;
+  const costoA = nom.detalle.find((d) => d.empleado_id === a.id).calculo.costoTotal;
+  await req('POST', '/api/r/movimientos', { fecha: '2026-09-15', tipo: 'Ingreso', categoria: '4155 Servicios de desarrollo', descripcion: 'Port a PC', valor: 1000000, juego_id: jx.id });
+  await req('POST', '/api/r/movimientos', { fecha: '2026-09-15', tipo: 'Gasto', categoria: '5160 Software, licencias y assets', descripcion: 'Assets', valor: 200000, juego_id: jx.id });
+  await req('POST', '/api/r/movimientos', { fecha: '2026-09-16', tipo: 'Gasto', categoria: '5195 Publicidad y marketing', descripcion: 'Ads (también en la campaña)', valor: 300000, juego_id: jx.id });
+  await req('POST', '/api/r/campanas', { nombre: 'Lanzamiento PC', juego_id: jx.id, fecha_inicio: '2026-09-01', gastado: 500000 });
+  const r = (await req('GET', '/api/rentabilidad?desde=2026-09&hasta=2026-09')).data;
+  const f = r.filas.find((x) => x.id === jx.id);
+  assert.equal(f.ingresos.manual, 1000000);
+  assert.equal(f.costos.directos, 200000, 'la publicidad del Libro no se suma dos veces');
+  assert.equal(f.costos.marketing, 500000);
+  assert.equal(Math.round(f.costos.personal), Math.round(costoA * 0.6), '60 % de sus horas');
+  assert.equal(f.horas, 60);
+  assert.equal(f.utilidad, Math.round(1000000 - 200000 - 500000 - costoA * 0.6));
+  assert.ok(r.filas.find((x) => x.id === 0).costos.personal >= costoA * 0.4 - 1, 'el resto va a General');
+  assert.equal((await req('GET', '/api/rentabilidad?desde=2026-10&hasta=2026-09')).status, 400);
+});
+
 test('cambio de contraseña y bloqueo por intentos', async () => {
   assert.equal((await req('POST', '/api/cambiar-clave', { actual: 'mala', nueva: 'OtraClave999' })).status, 400);
   assert.equal((await req('POST', '/api/cambiar-clave', { actual: 'Clave12345x', nueva: 'OtraClave999' })).status, 200);

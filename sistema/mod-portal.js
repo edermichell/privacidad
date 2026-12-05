@@ -30,6 +30,7 @@ module.exports = function (ctx) {
         vacaciones: { saldo: e.tipo_contrato === 'Prestación de servicios' ? null : laboral.saldo(e), registros: db.prepare('SELECT * FROM vacaciones WHERE empleado_id = ? ORDER BY desde DESC').all(e.id) },
         nominas,
         prestaciones: db.prepare("SELECT id, tipo, periodo, fecha, valor, estado, fecha_pago FROM prestaciones WHERE empleado_id = ? AND estado <> 'Anulada' ORDER BY fecha DESC").all(e.id),
+        horas: db.prepare('SELECT h.id, h.fecha, h.horas, h.actividad, h.nota, h.juego_id, j.nombre juego FROM horas h LEFT JOIN juegos j ON j.id = h.juego_id WHERE h.empleado_id = ? AND h.fecha >= ? ORDER BY h.fecha DESC, h.id DESC').all(e.id, new Date(Date.now() - 35 * 864e5).toISOString().slice(0, 10)),
         tareas: db.prepare("SELECT id, titulo, categoria, fecha_limite, prioridad, estado, detalle FROM tareas WHERE responsable_id = ? ORDER BY estado = 'Hecha', fecha_limite").all(e.id),
       }), true;
     }
@@ -79,6 +80,27 @@ module.exports = function (ctx) {
       if (!v || v.empleado_id !== e.id) throw new HttpError(404, 'Solicitud no encontrada.');
       if (v.estado !== 'Solicitada') throw new HttpError(400, 'Solo puede cancelar solicitudes que aún no han sido revisadas.');
       db.prepare('DELETE FROM vacaciones WHERE id = ?').run(v.id);
+      return json(res, 200, { ok: true }), true;
+    }
+
+    if (p === '/api/portal/horas' && method === 'POST') {
+      const b = await readBody(req, 3000);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(b.fecha || '') || b.fecha > hoy()) throw new HttpError(400, 'Fecha no válida (no puede ser futura).');
+      if (b.fecha < new Date(Date.now() - 31 * 864e5).toISOString().slice(0, 10)) throw new HttpError(400, 'Solo puede registrar horas de los últimos 30 días. Para fechas anteriores, hable con RR. HH.');
+      const h = Number(String(b.horas).replace(',', '.'));
+      if (!(h > 0 && h <= 16)) throw new HttpError(400, 'Las horas deben estar entre 0,25 y 16.');
+      const ya = db.prepare('SELECT COALESCE(SUM(horas), 0) t FROM horas WHERE empleado_id = ? AND fecha = ?').get(e.id, b.fecha).t;
+      if (ya + h > 24) throw new HttpError(400, `Ese día ya tiene ${ya} horas registradas.`);
+      const data = ctx.limpiar('horas', { fecha: b.fecha, empleado_id: e.id, juego_id: b.juego_id || null, horas: Math.round(h * 4) / 4, actividad: b.actividad, nota: b.nota || null });
+      const id = insertar('horas', data);
+      return json(res, 200, obtener('horas', id)), true;
+    }
+    let mh = p.match(/^\/api\/portal\/horas\/(\d+)$/);
+    if (mh && method === 'DELETE') {
+      const h = obtener('horas', Number(mh[1]));
+      if (!h || h.empleado_id !== e.id) throw new HttpError(404, 'Registro no encontrado.');
+      if (h.fecha < new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10)) throw new HttpError(400, 'Solo puede borrar registros de los últimos 7 días.');
+      db.prepare('DELETE FROM horas WHERE id = ?').run(h.id);
       return json(res, 200, { ok: true }), true;
     }
 
