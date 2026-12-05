@@ -647,6 +647,25 @@ test('flujo de caja proyectado', async () => {
   assert.equal((await req('GET', '/api/flujo?estimados=0')).data.saldoHoy, 1000000, 'el mismo día del saldo no se descuenta dos veces');
 });
 
+test('tareas que se repiten y calendario de obligaciones', async () => {
+  const t = (await req('POST', '/api/r/tareas', { titulo: 'Declarar retención en la fuente', categoria: 'Tributaria (DIAN)', fecha_limite: '2027-01-31', repetir: 'Mensual' })).data;
+  await req('PUT', `/api/r/tareas/${t.id}`, { estado: 'Hecha' });
+  const t2 = (await req('GET', `/api/r/tareas/${t.id}`)).data;
+  assert.ok(t2.siguiente_id);
+  const sig = (await req('GET', `/api/r/tareas/${t2.siguiente_id}`)).data;
+  assert.equal(sig.fecha_limite, '2027-02-28', 'fin de mes ajustado');
+  assert.equal(sig.estado, 'Pendiente'); assert.equal(sig.repetir, 'Mensual');
+  await req('PUT', `/api/r/tareas/${t.id}`, { detalle: 'editada' });
+  assert.equal((await req('GET', '/api/r/tareas')).data.filter((x) => x.titulo === 'Declarar retención en la fuente').length, 2, 'no crea duplicados al editar');
+  // Obligaciones: NIT 901234567 → termina en 67 → 11.º día hábil
+  const o = (await req('GET', '/api/obligaciones?anio=2027')).data;
+  assert.equal(o.diaPila, 11);
+  assert.equal(o.propuestas.find((x) => x.titulo === 'Pagar PILA de enero').fecha_limite, '2027-01-19', 'enero 2027: 11.º hábil sin el 1 ni el 11 (Reyes)');
+  const g = await req('POST', '/api/obligaciones/generar', { anio: 2027, incluir: { pila: true, camara: true, prestaciones: true } });
+  assert.ok(g.data.creadas >= 13);
+  assert.equal((await req('POST', '/api/obligaciones/generar', { anio: 2027, incluir: { pila: true, camara: true, prestaciones: true } })).data.creadas, 0, 'no duplica');
+});
+
 test('cambio de contraseña y bloqueo por intentos', async () => {
   assert.equal((await req('POST', '/api/cambiar-clave', { actual: 'mala', nueva: 'OtraClave999' })).status, 400);
   assert.equal((await req('POST', '/api/cambiar-clave', { actual: 'Clave12345x', nueva: 'OtraClave999' })).status, 200);

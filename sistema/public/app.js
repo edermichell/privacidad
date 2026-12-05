@@ -1061,14 +1061,75 @@
 
   VISTAS.terceros = (el) => vistaRecurso(el, 'terceros');
 
-  VISTAS.tareas = (el) => vistaRecurso(el, 'tareas', {
-    toolbarExtra: S.yo.empleado_id ? '<label class="check small"><input type="checkbox" id="mias" data-refiltrar checked> Solo mis tareas</label>' : '',
+  VISTAS.tareas = async (el, [sub = 'lista']) => {
+    el.innerHTML = tabs(el, 'tareas', [['lista', 'Lista'], ['calendario', '📅 Calendario']], sub) + '<div id="tv2"></div>';
+    const tv = $('#tv2', el);
+    if (sub === 'calendario') return calendario(tv);
+    return listaTareas(tv);
+  };
+  function generarObligaciones(re) {
+    const y = new Date().getFullYear();
+    const m = modal('Calendario de obligaciones', '<div class="cargando">…</div>', { pie: '<button data-cerrar>Cancelar</button><button class="primary" id="ob-ok">Crear tareas</button>' });
+    const cuerpo = $('.body', m.el);
+    const pintar = async (anio) => {
+      let o;
+      try { o = await api('GET', `/api/obligaciones?anio=${anio}`); } catch (e) { return fallo(e); }
+      cuerpo.innerHTML = `<label style="max-width:160px"><span>Año</span><select id="ob-anio">${[y, y + 1].map((a) => `<option ${a === anio ? 'selected' : ''}>${a}</option>`).join('')}</select></label>
+        <p class="small">${o.nit ? `NIT ${esc(o.nit)} → la PILA se paga el <b>${o.diaPila}.º día hábil</b> de cada mes (Decreto 1990 de 2016).` : '⚠️ Escriba el NIT en Configuración → Datos de la empresa para calcular las fechas de la PILA.'}</p>
+        ${[['pila', 'PILA de cada mes (12 tareas, sin festivos ni fines de semana)'], ['camara', 'Renovación de la matrícula mercantil (31 de marzo)'], ['prestaciones', 'Intereses de cesantías, cesantías y primas'], ['dotacion', 'Entregas de dotación (si hay empleados que ganan hasta 2 SMMLV)']].map(([k, l]) => `<label class="check"><input type="checkbox" name="${k}" checked> ${l}</label>`).join('')}
+        <div class="tabla-wrap" style="margin-top:12px;max-height:240px;overflow:auto"><table><thead><tr><th>Fecha</th><th>Tarea</th></tr></thead><tbody>${o.propuestas.map((x) => `<tr><td>${esc(fdate(x.fecha_limite))}</td><td>${esc(x.titulo)}</td></tr>`).join('')}</tbody></table></div>
+        <div class="alerta info small" style="margin-top:12px">Las fechas de la <b>DIAN</b> (retención en la fuente, IVA, renta, exógena) cambian cada año según el último dígito del NIT. Créelas como tareas con la fecha del calendario tributario oficial y elija «Se repite» para no tener que crearlas cada vez.</div>`;
+      $('#ob-anio', cuerpo).addEventListener('change', (e) => pintar(Number(e.target.value)));
+    };
+    pintar(y);
+    $('#ob-ok', m.el).addEventListener('click', async () => {
+      const incluir = Object.fromEntries(['pila', 'camara', 'prestaciones', 'dotacion'].map((k) => [k, !!cuerpo.querySelector(`[name=${k}]`)?.checked]));
+      try { const r = await api('POST', '/api/obligaciones/generar', { anio: Number($('#ob-anio', cuerpo).value), incluir }); m.cerrar(); toast(`${r.creadas} tarea(s) creadas${r.creadas ? '' : ' (ya existían)'}`); re(); } catch (e) { fallo(e); }
+    });
+  }
+  async function calendario(el) {
+    const fuentes = ['tareas', ...(puede('contratos') ? ['contratos'] : []), ...(puede('contabilidad') ? ['cuentas_pagar'] : []), ...(puede('facturas') ? ['facturas'] : []), ...(puede('nomina') ? ['prestaciones'] : [])];
+    await cargar(...fuentes);
+    let [y, m] = mesActual().split('-').map(Number);
+    const eventos = () => {
+      const ev = [];
+      for (const t of S.cache.tareas) if (t.fecha_limite) ev.push({ f: t.fecha_limite, t: t.titulo, c: t.estado === 'Hecha' ? 'ok' : diasHasta(t.fecha_limite) < 0 ? 'bad' : t.prioridad === 'Alta' ? 'warn' : 'info', h: '#/tareas' });
+      for (const x of S.cache.contratos || []) if (x.fecha_fin && !CERRADO.includes(x.estado)) ev.push({ f: x.fecha_fin, t: `📝 Vence: ${x.titulo}`, c: 'warn', h: '#/contratos' });
+      for (const x of S.cache.cuentas_pagar || []) if (x.vencimiento && x.estado === 'Pendiente') ev.push({ f: x.vencimiento, t: `📥 Pagar ${money(x.total)}: ${x.concepto}`, c: 'bad', h: '#/contabilidad/pagar' });
+      for (const x of S.cache.facturas || []) if (x.vencimiento && x.estado === 'Pendiente') ev.push({ f: x.vencimiento, t: `🧾 Cobro ${x.numero}`, c: 'info', h: '#/facturas' });
+      for (const x of S.cache.prestaciones || []) if (x.estado === 'Pendiente') ev.push({ f: x.fecha, t: `💼 ${x.tipo}`, c: 'warn', h: '#/nomina/prestaciones' });
+      return ev;
+    };
+    const pintar = () => {
+      const pre = `${y}-${String(m).padStart(2, '0')}`;
+      const primero = new Date(Date.UTC(y, m - 1, 1)), dias = new Date(Date.UTC(y, m, 0)).getUTCDate();
+      const offset = (primero.getUTCDay() + 6) % 7;
+      const ev = eventos().filter((e) => e.f.startsWith(pre));
+      const celdas = [];
+      for (let i = 0; i < offset; i++) celdas.push('<div class="cal-d vacio"></div>');
+      for (let d = 1; d <= dias; d++) {
+        const f = `${pre}-${String(d).padStart(2, '0')}`, del = ev.filter((e) => e.f === f), w = new Date(f + 'T00:00:00Z').getUTCDay();
+        celdas.push(`<div class="cal-d${f === hoy() ? ' hoy' : ''}${w === 0 || w === 6 ? ' finde' : ''}"><div class="cal-n">${d}</div>${del.slice(0, 4).map((e) => `<a href="${e.h}" class="cal-e ${e.c}" title="${esc(e.t)}">${esc(e.t)}</a>`).join('')}${del.length > 4 ? `<span class="small muted">+${del.length - 4} más</span>` : ''}</div>`);
+      }
+      el.innerHTML = `<div class="toolbar"><button id="ant">‹</button><h2 style="margin:0;min-width:180px;text-align:center">${esc(MESES[m - 1])} ${y}</h2><button id="sig">›</button><button id="hoyb">Hoy</button><span class="grow"></span>${puede('tareas', 'editar') ? '<button id="gen-ob">📅 Generar obligaciones del año</button>' : ''}</div>
+        <div class="cal">${['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'].map((x) => `<div class="cal-h">${x}</div>`).join('')}${celdas.join('')}</div>
+        <p class="small muted">Rojo: vencido o por pagar · Amarillo: próximos vencimientos y prioridad alta · Verde: hecho. Toque un evento para ir a su módulo.</p>`;
+      $('#ant', el).addEventListener('click', () => { m--; if (m < 1) { m = 12; y--; } pintar(); });
+      $('#sig', el).addEventListener('click', () => { m++; if (m > 12) { m = 1; y++; } pintar(); });
+      $('#hoyb', el).addEventListener('click', () => { [y, m] = mesActual().split('-').map(Number); pintar(); });
+      $('#gen-ob', el)?.addEventListener('click', () => generarObligaciones(() => calendario(el)));
+    };
+    pintar();
+  }
+  const listaTareas = (el) => vistaRecurso(el, 'tareas', {
+    toolbarExtra: (S.yo.empleado_id ? '<label class="check small"><input type="checkbox" id="mias" data-refiltrar checked> Solo mis tareas</label>' : '') + (puede('tareas', 'editar') ? '<button id="gen-ob">📅 Obligaciones del año</button>' : ''),
+    alMontar: (c, re) => $('#gen-ob', c)?.addEventListener('click', () => generarObligaciones(re)),
     filtrar: (rows, c) => { const m = $('#mias', c); return m && m.checked ? rows.filter((t) => t.responsable_id === S.yo.empleado_id) : rows; },
     resumen: (rows) => {
       const p = rows.filter((t) => t.estado !== 'Hecha');
       return `<div class="kpis">${kpi('Pendientes', String(p.length))}${kpi('Atrasadas', String(p.filter((t) => t.fecha_limite && diasHasta(t.fecha_limite) < 0).length), '', 'bad')}${kpi('Esta semana', String(p.filter((t) => t.fecha_limite && diasHasta(t.fecha_limite) >= 0 && diasHasta(t.fecha_limite) <= 7).length))}</div>`;
     },
-    acciones: [{ label: '✔ Hecha', edita: true, si: (t) => t.estado !== 'Hecha', fn: async (t, re) => { try { await api('PUT', `/api/r/tareas/${t.id}`, { estado: 'Hecha' }); re(); } catch (e) { fallo(e); } } }],
+    acciones: [{ label: '✔ Hecha', edita: true, si: (t) => t.estado !== 'Hecha', fn: async (t, re) => { try { await api('PUT', `/api/r/tareas/${t.id}`, { estado: 'Hecha' }); toast(t.repetir && t.repetir !== 'No se repite' ? `Hecha. Se creó la siguiente (${t.repetir.toLowerCase()}).` : 'Tarea completada'); re(); } catch (e) { fallo(e); } } }],
   });
 
   // ───────────────────────── Empleados ─────────────────────────

@@ -193,3 +193,16 @@ tfoot td { font-weight: 700; background: var(--panel-2); }
 .chart .ax { fill: var(--muted); font-size: 11px; }
 .chart .hit:hover path { opacity: .8; }
 code { background: var(--panel-2); border: 1px solid var(--border); border-radius: 4px; padding: 1px 5px; font-size: 13px; }
+
+/* ── Calendario ── */
+.cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.cal-h { font-size: 12px; font-weight: 600; color: var(--muted); text-align: center; padding: 4px 0; }
+.cal-d { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; min-height: 96px; padding: 4px 5px; display: flex; flex-direction: column; gap: 3px; overflow: hidden; }
+.cal-d.vacio { background: transparent; border: 0; }
+.cal-d.finde { background: var(--panel-2); }
+.cal-d.hoy { outline: 2px solid var(--accent); }
+.cal-n { font-size: 12px; font-weight: 700; color: var(--muted); }
+.cal-e { font-size: 11px; line-height: 1.25; padding: 2px 5px; border-radius: 5px; text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: var(--panel-2); color: var(--text); }
+.cal-e.ok { background: var(--ok-bg); color: var(--ok); } .cal-e.bad { background: var(--bad-bg); color: var(--bad); }
+.cal-e.warn { background: var(--warn-bg); color: var(--warn); } .cal-e.info { background: var(--info-bg); color: var(--info); }
+@media (max-width: 900px) { .cal-d { min-height: 64px; } .cal-e { font-size: 9px; padding: 1px 3px; } }

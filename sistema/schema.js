@@ -323,7 +323,9 @@ const RESOURCES = {
       { k: 'responsable_id', label: 'Responsable', type: 'ref', ref: 'empleados', list: true },
       { k: 'prioridad', label: 'Prioridad', type: 'select', options: ['Alta', 'Media', 'Baja'], def: 'Media', list: true },
       { k: 'estado', label: 'Estado', type: 'select', options: ['Pendiente', 'En curso', 'Hecha'], def: 'Pendiente', list: true, filter: true },
+      { k: 'repetir', label: 'Se repite', type: 'select', options: ['No se repite', 'Mensual', 'Bimestral', 'Trimestral', 'Cuatrimestral', 'Semestral', 'Anual'], def: 'No se repite', list: true },
       { k: 'detalle', label: 'Detalle', type: 'textarea' },
+      { k: 'siguiente_id', label: 'Siguiente', type: 'int', sys: true },
     ],
   },
 };

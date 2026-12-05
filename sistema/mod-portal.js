@@ -111,6 +111,7 @@ module.exports = function (ctx) {
       const b = await readBody(req, 2000);
       if (!['Pendiente', 'En curso', 'Hecha'].includes(b.estado)) throw new HttpError(400, 'Estado no válido.');
       actualizar('tareas', t.id, { estado: b.estado });
+      if (ctx.HOOKS.tareas && ctx.HOOKS.tareas.after) ctx.HOOKS.tareas.after(t.id);
       return json(res, 200, { ok: true }), true;
     }
     return false;
