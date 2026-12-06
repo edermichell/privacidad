@@ -1,7 +1,7 @@
 /* Último Refugio · edición PC: caché para jugar sin conexión.
    La página se pide primero a la red (así cada versión nueva llega al abrir el juego) y, si no hay conexión,
    se usa la copia guardada. Iconos y capturas: primero la caché. El multijugador no pasa por aquí. */
-const CACHE = 'ur-pc-18.9';
+const CACHE = 'ur-pc-19.0';
 const CORE = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('ur-pc-') && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });

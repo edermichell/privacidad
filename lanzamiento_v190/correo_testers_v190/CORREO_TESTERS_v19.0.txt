@@ -1,0 +1,16 @@
+Asunto: Último Refugio v19.0 — armas que avisan antes de romperse
+
+Hola equipo:
+
+La v19.0 trae mejoras que necesito que prueben jugando normal:
+
+1. Armas: cuando tu arma baja al 20 % sale un aviso y su nombre se pone rojo. Si se rompe en plena pelea, el personaje saca solo la mejor arma que lleves en la mochila (antes te quedabas a puñetazos). Díganme si la que saca les parece la correcta.
+2. Guarden, cierren el juego y vuelvan a entrar: las personas (supervivientes, comerciantes, saqueadores) deben llevar la misma ropa que antes. Antes a veces aparecían con gorra o chaqueta nuevas.
+3. Los logros ya no salen encima de la mochila ni del menú de construir: esperan a que lo cierren.
+4. En Construir, los iconos de la valla, el saco de dormir y la banca ahora se ven grandes como los demás.
+
+Si ven algo raro, mándenme captura.
+
+¡Gracias!
+
+[PEGAR AQUÍ el enlace de la prueba cerrada]

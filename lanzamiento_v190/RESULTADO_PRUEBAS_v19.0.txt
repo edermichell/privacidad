@@ -1,0 +1,81 @@
+RESULTADO DE LAS PRUEBAS · v19.0 (versionCode 180)
+==================================================
+
+1) PRUEBA NUEVA · prueba_v190.js (19.0)
+OK   al cargar (6 veces) las personas llevan la misma ropa que al guardar {"antes":{"Sin190":"|||","Gorra190":"#2a3a5a|||","Todo190":"#6a3a2a|#44546a|#3a2a1e|#2a2a2a","Botas190":"||#5a4a30|"},"despues":{"Sin190":"|||","Gorra190":"…
+OK   un compañero que vuelve de buscar suministros no trae ropa nueva {"n":20,"bad":0}
+OK   al 21 % todavía no avisa {"s":0,"low":false}
+OK   al 20 % avisa UNA vez y el nombre del arma se pone rojo {"s":[["Tu machete está a punto de romperse (20 %). Busca cinta para repararla o lleva otra arma.","bad"]],"low":true,"col":"rgb(255, 122, 90)"}
+OK   si la reparas y vuelve a gastarse, vuelve a avisar 2
+OK   al romperse el machete sacas el bate (la mejor cuerpo a cuerpo), no la pistola {"rota":true,"eq":"bat","msg":["Sacas tu bate de béisbol."]}
+OK   si se rompe la pistola sacas el revólver (tienes balas para él) "revolver"
+OK   si sueltas el arma (sin romperse) no se equipa otra sola null
+OK   si guardas el arma a propósito (puños) no se equipa otra sola null
+OK   con la mochila abierta el logro espera {"vis":false,"q":1}
+OK   al cerrar la mochila sale el logro {"vis":true,"txt":"★LOGRO DESBLOQUEADOPrueba 190Logro de prueba","busy":true,"q":[],"held":0,"f":false,"u":0,"panel":false,"PAUSED":false,"act":false,"sleep":false,"AL":[[37202,true,true,f…
+OK   en pantalla baja el logro es más pequeño {"b":"16px","s":"12px"}
+OK   los iconos de construir llenan su cuadro (valla, saco, banca, pared, cama) {"fence":0.95,"bag":0.92,"bench":0.94,"wall":0.93,"bed":0.93}
+OK   sin errores de página []
+TODO OK
+
+   La misma prueba con la 18.9: fallan 9 de 14 (la ropa cambia al cargar, no hay aviso ni repuesto de armas,
+   el logro sale encima de la mochila y a tamaño grande, iconos de construir pequeños).
+
+2) BÚSQUEDA DE ERRORES JUGANDO (18.9 y 19.0)
+   · Bot 3 mundos × ~3 días de juego (explorador_invariantes.js): 0 errores de página; nadie dentro de paredes
+     (solo el jugador sobre la casilla de una ventana mientras trepa, que es correcto); sin valores inválidos.
+   · Guardado ida y vuelta (prueba_guardado_ida_vuelta.js y prueba_guardado_sistemas.js): perro, auto, cultivos,
+     construcciones, inventario y compañeros se conservan. Única diferencia real: la ropa de las personas (arreglada).
+
+3) REGRESIÓN DE CLIENTE · pruebas de versiones anteriores contra la 19.0
+   prueba_cooperativo_v175.js: 5 OK, 0 FAIL
+   prueba_guardado_v171.js: 5 OK, 1 FAIL
+   prueba_menu_pausa_v170.js: 36 OK, 0 FAIL
+   prueba_uniones_cooperativo_v177.js: 6 de 6 pasadas OK (FALLOS 0 de 6)
+   prueba_v174.js: 23 OK, 2 FAIL
+   prueba_v175.js: 10 OK, 0 FAIL
+   prueba_v176_ajustada.js: 12 OK, 0 FAIL
+   prueba_v180.js: 28 OK, 0 FAIL
+   prueba_v181.js: 10 OK, 0 FAIL
+   prueba_v182.js: 13 OK, 0 FAIL
+   prueba_v184_ajustada.js: 16 OK, 0 FAIL
+   prueba_v185.js: 14 OK, 0 FAIL
+   prueba_v186.js: 15 OK, 0 FAIL
+   prueba_v187.js: 26 OK, 0 FAIL
+   prueba_v188.js: 13 OK, 0 FAIL
+   prueba_v189.js: 6 OK, 0 FAIL
+   Notas:
+   · prueba_guardado_v171: «el archivo ocupa menos» compara el tamaño de la partida guardada entre la 17.0 y la 17.1; entre
+     la 18.9 y la 19.0 es el mismo (161 KB). No aplica.
+   · prueba_v174: «rodando: esquiva el golpe del bandido» falla igual en la 18.9 y desde la 18.0 (está en su resultado).
+     Comprobado aparte: rodando, el golpe del bandido SÍ se esquiva (vida 100). La prueba encadena dos volteretas y la
+     segunda no llega a empezar. «sin rodar, los golpes sí hieren» es aleatorio: al repetirla pasa.
+
+4) REGRESIÓN DE SERVIDOR · servidor de prueba con el juego 19.0 (salas normales y PvP)
+   prueba_agarron_sala_v180: 8 OK, 0 FAIL
+   prueba_arbol_servidor_v189: 5 OK, 0 FAIL
+   prueba_botin_y_bases: 15 OK, 0 FAIL
+   prueba_chat_de_voz: 14 OK, 0 FAIL
+   prueba_clave_de_sala: 11 OK, 0 FAIL
+   prueba_golpes_y_disparos: 19 OK, 0 FAIL
+   prueba_zona_roja_v171: 9 OK, 0 FAIL
+   prueba_nombres_y_aparicion (sala PvP): 21 OK, 0 FAIL
+   prueba_cuerpo_v179 (sala PvP): 22 OK, 0 FAIL
+   prueba_inventario_y_movimiento (sala PvP): 29 OK, 0 FAIL
+   prueba_pvp_posicion_v178 (sala PvP): 9 OK, 0 FAIL
+   prueba_zona_roja_v170 (sala PvP): 48 OK, 0 FAIL
+   prueba_companeros_v183 (sala normal, 2 pasadas): 9 OK / 9 OK, 0 FAIL
+   prueba_reconexion_v177: 10 OK, 2 FAIL (igual con la 18.9: 10 OK, 2 FAIL)
+   prueba_bandidos_y_temporadas (sala PvP): 20 OK, 1 FAIL (igual con la 18.9)
+   Notas:
+   · reconexión: el jugador vuelve solo a la sala y a su sitio; la prueba mira el aviso «Reconectado» un instante antes
+     de que salga (el mismo caso de tiempos que en la 18.9).
+   · bandidos: «los demás lo ven marcado» — la prueba (de la 15.7) teletransporta a los jugadores desde el cliente, y desde
+     la 15.8 el servidor PvP rechaza esos saltos (validación de movimiento). El observador queda lejos y no ve a nadie.
+     El servidor sí envía la marca a los jugadores cercanos. Igual con la 18.9.
+
+5) EDICIÓN PC (web 19.0)
+   testpc.js (sin anuncios, sin conexión): 10 OK, 0 fallos
+   testpcs.js (tienda Microsoft Store simulada): 19 OK, 0 fallos
+
+6) AAB: UltimoRefugio_19.0_180_SIN_FIRMA.aab — versionCode 180, versionName 19.0, sin firmar; su index.html es idéntico al probado.

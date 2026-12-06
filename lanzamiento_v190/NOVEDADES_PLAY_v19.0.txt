@@ -1,0 +1,15 @@
+PLAY CONSOLE → «¿Qué novedades hay en esta versión?» (máximo 500 caracteres por idioma)
+
+--- Español (Latinoamérica / España) ---
+Novedades de la v19.0:
+• Tu arma avisa cuando está a punto de romperse, y si se rompe en plena pelea sacas sola la mejor de repuesto.
+• Al cargar la partida, las personas ya no cambian de ropa.
+• Los logros esperan a que cierres la mochila o el menú, y son más pequeños en el teléfono.
+• Iconos de Construir más claros.
+
+--- English (optional) ---
+What's new in v19.0:
+• Your weapon warns you before it breaks, and if it breaks mid-fight you draw your best spare one.
+• People no longer change clothes when you load your game.
+• Achievements wait until you close the backpack or menu, and are smaller on phones.
+• Clearer Build icons.
