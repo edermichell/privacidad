@@ -226,6 +226,17 @@ function createApp({
     const r = market.login(body, { ...meta(req), captchaOk: !cap || (body && body.captcha ? cap.verify(body.captcha) : false) });
     return r.twoFactor ? { twoFactor: true, ticket: r.ticket } : withSession(res, r);
   }, pub);
+  // Llaves de acceso: el dominio (rpId) y el origen salen de PUBLIC_URL; sin él, del propio servidor.
+  const webauthnCtx = (req) => {
+    const o = publicUrl ? new URL(publicUrl) : new URL(`http://${req.headers.host || 'localhost'}`);
+    return { origin: o.origin, rpId: o.hostname, userAgent: String(req.headers['user-agent'] || '') };
+  };
+  route('POST', '/api/auth/passkey/options', ({ req }) => { limit('auth', `pk:${ipOf(req)}`); return market.passkeyLoginOptions(webauthnCtx(req)); }, pub);
+  route('POST', '/api/auth/passkey', ({ body, res, req }) => { limit('auth', ipOf(req)); return withSession(res, market.passkeyLogin(body, meta(req), webauthnCtx(req))); }, pub);
+  route('GET', '/api/me/passkeys', ({ user }) => ({ passkeys: market.listPasskeys(user.id) }));
+  route('POST', '/api/me/passkeys/options', ({ user, body, req }) => market.passkeyRegisterOptions(user.id, body, webauthnCtx(req)), { rate: 'sensitive' });
+  route('POST', '/api/me/passkeys', ({ user, body, req }) => market.passkeyRegister(user.id, body, webauthnCtx(req)), { rate: 'sensitive' });
+  route('DELETE', '/api/me/passkeys/:id', ({ user, params }) => market.removePasskey(user.id, params.id), { rate: 'sensitive' });
   route('POST', '/api/auth/2fa', ({ body, res, req }) => { limit('auth', ipOf(req)); return withSession(res, market.loginTwoFactor(body, meta(req))); }, pub);
   route('POST', '/api/auth/logout', ({ token, res }) => {
     market.logout(token);
@@ -326,6 +337,7 @@ function createApp({
     sellerId: query.get('seller') || undefined,
     mine: query.get('mine') && user ? user.id : undefined,
     status: query.get('status') || undefined,
+    ids: query.get('ids') || undefined,
   }), pub);
   route('POST', '/api/listings', ({ user, body }) => market.createListing(user.id, body));
   route('GET', '/api/listings/:id', ({ params, user, req }) => market.getListing(params.id, user && user.id, { viewKey: ipOf(req) }), pub);

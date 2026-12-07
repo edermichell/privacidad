@@ -530,6 +530,21 @@ const MIGRATIONS = [
   ALTER TABLE chat_messages ADD COLUMN deleted_at INTEGER;
   ALTER TABLE chat_messages ADD COLUMN deleted_by INTEGER;
   `,
+  `
+  -- Llaves de acceso (passkeys / WebAuthn): entrar con huella, Face ID o PIN del dispositivo.
+  CREATE TABLE passkeys (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    cred_id TEXT NOT NULL UNIQUE,
+    public_key TEXT NOT NULL,
+    alg INTEGER NOT NULL,
+    sign_count INTEGER NOT NULL DEFAULT 0,
+    name TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    last_used INTEGER
+  );
+  CREATE INDEX passkeys_user ON passkeys(user_id);
+  `,
 ];
 
 function migrate(raw) {

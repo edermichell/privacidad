@@ -8,6 +8,7 @@ const { validSubscription } = require('./push');
 const { createSimulatedProvider, normAccount } = require('./payments');
 const { sha256, COMMON_PASSWORDS } = require('./security');
 const totp = require('./totp');
+const passkey = require('./passkey');
 
 const CATEGORIES = [
   'Pokémon', 'Deportes', 'Yu-Gi-Oh!', 'One Piece', 'Magic', 'Lorcana', 'Funko',
@@ -658,6 +659,7 @@ function createMarket({
       db.run("UPDATE shows SET status = 'ended', ended_at = ? WHERE seller_id = ? AND status = 'scheduled'", now(), userId);
       db.run('DELETE FROM follows WHERE follower_id = ? OR seller_id = ?', userId, userId);
       db.run('DELETE FROM sessions WHERE user_id = ?', userId);
+      db.run('DELETE FROM passkeys WHERE user_id = ?', userId);
       db.run('DELETE FROM notifications WHERE user_id = ?', userId);
       db.run('DELETE FROM messages WHERE from_id = ? OR to_id = ?', userId, userId);
       db.run(
@@ -720,13 +722,108 @@ function createMarket({
     return { ok: true };
   }
 
+  // ── Llaves de acceso (passkeys) ──
+  // Los retos son de un solo uso y caducan en 5 minutos. Dar de alta una llave pide la contraseña:
+  // así, quien robe una cookie de sesión no puede dejarse una puerta trasera permanente.
+  const pkChallenges = new Map(); // reto -> { kind, userId, exp }
+  const MAX_PASSKEYS = 10;
+  function pkIssue(kind, userId = null) {
+    if (pkChallenges.size > 5000) for (const [k, v] of pkChallenges) if (v.exp < now()) pkChallenges.delete(k);
+    if (pkChallenges.size > 10000) fail(429, 'Demasiadas solicitudes. Intenta en un momento.');
+    const c = passkey.challenge();
+    pkChallenges.set(c, { kind, userId, exp: now() + 5 * 60000 });
+    return c;
+  }
+  function pkTake(clientDataJSON, kind, userId = null) {
+    const c = passkey.challengeOf(clientDataJSON);
+    const v = c && pkChallenges.get(c);
+    if (c) pkChallenges.delete(c);
+    if (!v || v.exp < now() || v.kind !== kind || v.userId !== userId) fail(400, 'La solicitud expiró. Intenta de nuevo.', 'passkey_expired');
+    return c;
+  }
+  const userHandle = (id) => passkey.b64u(Buffer.from(`rl:${id}`));
+  const pkOut = (r) => ({ id: r.id, name: r.name, createdAt: r.created_at, lastUsed: r.last_used });
+
+  function passkeyRegisterOptions(userId, { password } = {}, { rpId } = {}) {
+    const u = mustUser(userId);
+    if (!verifyPassword(String(password || '').slice(0, 200), u.password_hash)) {
+      audit(userId, 'passkey_failed', 'contraseña incorrecta al agregar llave');
+      fail(403, 'Contraseña incorrecta', 'bad_password');
+    }
+    const mine = db.all('SELECT cred_id FROM passkeys WHERE user_id = ?', userId);
+    if (mine.length >= MAX_PASSKEYS) fail(400, `Máximo ${MAX_PASSKEYS} llaves de acceso. Borra alguna que ya no uses.`);
+    return {
+      challenge: pkIssue('reg', userId),
+      rp: { id: rpId, name: 'Remate Live' },
+      user: { id: userHandle(userId), name: u.username, displayName: u.display_name || u.username },
+      pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -8 }, { type: 'public-key', alg: -257 }],
+      excludeCredentials: mine.map((x) => ({ type: 'public-key', id: x.cred_id })),
+      authenticatorSelection: { residentKey: 'required', requireResidentKey: true, userVerification: 'required' },
+      attestation: 'none',
+      timeout: 120000,
+    };
+  }
+
+  function passkeyRegister(userId, body = {}, { origin, rpId, userAgent } = {}) {
+    const challenge = pkTake(body.clientDataJSON, 'reg', userId);
+    let v;
+    try { v = passkey.verifyRegistration(body, { challenge, origin, rpId }); } catch (e) {
+      if (e instanceof passkey.PasskeyError) { audit(userId, 'passkey_failed', e.message.slice(0, 80)); fail(400, `No se pudo guardar la llave: ${e.message}`); }
+      throw e;
+    }
+    if (db.get('SELECT 1 FROM passkeys WHERE cred_id = ?', v.credId)) fail(409, 'Esa llave ya está registrada');
+    if (db.get('SELECT COUNT(*) n FROM passkeys WHERE user_id = ?', userId).n >= MAX_PASSKEYS) fail(400, `Máximo ${MAX_PASSKEYS} llaves de acceso`);
+    const name = String(body.name || '').trim().slice(0, 40) || `Llave en ${describeDevice(userAgent)}`;
+    db.insert('INSERT INTO passkeys (user_id, cred_id, public_key, alg, sign_count, name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      userId, v.credId, v.publicKey, v.alg, v.signCount, name, now());
+    audit(userId, 'passkey_added', name);
+    notify(userId, `🔑 Se agregó una llave de acceso ("${name}"). Si no fuiste tú, bórrala en Cuenta → Seguridad y cambia tu contraseña.`, '#/cuenta?seguridad=1');
+    return { passkeys: listPasskeys(userId) };
+  }
+
+  function listPasskeys(userId) {
+    return db.all('SELECT * FROM passkeys WHERE user_id = ? ORDER BY id DESC', userId).map(pkOut);
+  }
+
+  function removePasskey(userId, id) {
+    const pid = Number(id);
+    if (!Number.isInteger(pid) || pid <= 0) fail(400, 'Llave no válida');
+    const row = db.get('SELECT * FROM passkeys WHERE id = ? AND user_id = ?', pid, userId) || fail(404, 'Esa llave ya no existe');
+    db.run('DELETE FROM passkeys WHERE id = ? AND user_id = ?', pid, userId);
+    audit(userId, 'passkey_removed', row.name);
+    return { passkeys: listPasskeys(userId) };
+  }
+
+  function passkeyLoginOptions({ rpId } = {}) {
+    return { challenge: pkIssue('login'), rpId, userVerification: 'required', timeout: 120000 };
+  }
+
+  /** Entrar con llave de acceso: ya verifica al usuario (huella/rostro/PIN), así que cuenta como segundo paso. */
+  function passkeyLogin(body = {}, meta = {}, { origin, rpId } = {}) {
+    const challenge = pkTake(body.clientDataJSON, 'login');
+    const credId = typeof body.id === 'string' && /^[A-Za-z0-9_-]{16,1400}$/.test(body.id) ? body.id : null;
+    const row = credId && db.get('SELECT * FROM passkeys WHERE cred_id = ?', credId);
+    if (!row) fail(401, 'Esa llave de acceso no está registrada aquí. Entra con tu usuario y contraseña.');
+    if (body.userHandle && body.userHandle !== userHandle(row.user_id)) fail(401, 'La llave no corresponde a la cuenta');
+    let r;
+    try { r = passkey.verifyAssertion(body, { publicKey: row.public_key, alg: row.alg, signCount: row.sign_count }, { challenge, origin, rpId }); } catch (e) {
+      if (e instanceof passkey.PasskeyError) { audit(row.user_id, 'passkey_failed', e.message.slice(0, 80), meta.ip); fail(401, `No se pudo verificar la llave: ${e.message}`); }
+      throw e;
+    }
+    db.run('UPDATE passkeys SET sign_count = ?, last_used = ? WHERE id = ?', r.signCount, now(), row.id);
+    const u = mustUser(row.user_id);
+    if (u.suspended_at) fail(403, 'Esta cuenta está suspendida. Contacta a soporte.');
+    if (u.deleted_at) fail(401, 'Esa llave de acceso no está registrada aquí.');
+    return finishLogin(u, meta);
+  }
+
   /** Actividad de seguridad de la propia cuenta: entradas, intentos fallidos y cambios importantes. */
   const SECURITY_ACTIONS = ['login', 'login_failed', 'login_locked', '2fa_failed', '2fa_enabled', '2fa_disabled', 'password_changed',
-    'logout_others', 'session_revoked', 'recovery_code_used', 'payout_bank_changed', 'account_unlocked'];
+    'logout_others', 'session_revoked', 'recovery_code_used', 'payout_bank_changed', 'account_unlocked', 'passkey_added', 'passkey_removed', 'passkey_failed'];
   function securityActivity(userId) {
     return db.all(`SELECT action, detail, ip, created_at FROM audit_log WHERE user_id = ? AND action IN (${SECURITY_ACTIONS.map(() => '?').join(',')})
       ORDER BY id DESC LIMIT 30`, userId, ...SECURITY_ACTIONS)
-      .map((r) => ({ action: r.action, device: r.action === 'login' || r.action === 'session_revoked' ? r.detail : '', ip: r.ip || null, createdAt: r.created_at }));
+      .map((r) => ({ action: r.action, device: r.action === 'login' || r.action === 'session_revoked' ? r.detail : '', detail: /^passkey_/.test(r.action) ? r.detail : '', ip: r.ip || null, createdAt: r.created_at }));
   }
 
   /** "Mis pujas": subastas (en vivo y por tiempo) donde pujó la persona, con su situación. */
@@ -2162,9 +2259,17 @@ function createMarket({
     ).map(listingOut);
   }
 
-  function listListings({ category, q, sellerId, mine, status } = {}) {
+  function listListings({ category, q, sellerId, mine, status, ids } = {}) {
     const where = [];
     const params = [];
+    if (ids) {
+      // "Vistos recientemente": hasta 20 ids, solo publicaciones disponibles, en el orden pedido.
+      const list = [...new Set(String(ids).split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 20);
+      if (!list.length) return [];
+      const rows = db.all(`SELECT * FROM listings WHERE status = 'available' AND id IN (${list.map(() => '?').join(',')})`, ...list);
+      const byId = new Map(rows.map((r) => [r.id, r]));
+      return list.map((id) => byId.get(id)).filter(Boolean).map(listingOut);
+    }
     if (mine) {
       where.push('seller_id = ?');
       params.push(mine);
@@ -4487,6 +4592,7 @@ function createMarket({
     earnings, withdraw, payout, transferOrder, dashboard, connectOnboarding, connectStatus, connectDashboard,
     changePassword, logoutOthers, listSessions, audit,
     loginTwoFactor, twoFactorSetup, twoFactorEnable, twoFactorDisable, exportData, deleteAccount,
+    passkeyRegisterOptions, passkeyRegister, listPasskeys, removePasskey, passkeyLoginOptions, passkeyLogin,
     getOrder, releaseEligible, createTicket, getTicket, listTickets, replyTicket, closeTicket,
     adminUsers, adminResetStrikes, adminTickets, adminHeldOrders, adminResolveOrder, adminSecurity, adminUnlock,
     adminOrders, adminUserDetail, adminLogoutUser, adminFinance, adminExportCsv, adminBroadcast,

@@ -84,3 +84,14 @@ test('sesiones: cerrar una concreta (solo las propias) y actividad de seguridad'
   for (const a of ['session_revoked', 'login_failed', 'login']) assert.ok(ev.includes(a), a);
   assert.ok(!m.securityActivity(s.beto.user.id).some((e) => e.action === 'session_revoked'));
 });
+
+test('vistos recientemente: solo disponibles, en el orden pedido y con ids saneados', (t) => {
+  const s = setup(); const m = s.market;
+  t.after(() => m.stop());
+  const mk = (title) => m.createListing(s.seller.id, { title, category: 'Pokémon', price: 50000, startBid: 10000, quantity: 1, allowBuyNow: true });
+  const a = mk('A'); const b = mk('B'); const c = mk('C');
+  s.db.run("UPDATE listings SET status = 'archived' WHERE id = ?", b.id);
+  const r = m.listListings({ ids: `${c.id},${b.id},x,${a.id},-3,${a.id},1 OR 1=1` });
+  assert.deepEqual(r.map((x) => x.title), ['C', 'A']);
+  assert.deepEqual(m.listListings({ ids: 'nada' }), []);
+});

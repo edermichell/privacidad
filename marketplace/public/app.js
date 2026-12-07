@@ -480,6 +480,13 @@
     }, 1000);
     return () => clearInterval(t);
   }
+  // Vistos recientemente: solo en este dispositivo (ids en localStorage, máx. 20).
+  const recent = {
+    KEY: 'rl-recent',
+    get() { try { const v = JSON.parse(localStorage.getItem(this.KEY) || '[]'); return Array.isArray(v) ? v.filter((n) => Number.isInteger(n) && n > 0).slice(0, 20) : []; } catch { return []; } },
+    add(id) { try { const n = Number(id); localStorage.setItem(this.KEY, JSON.stringify([n, ...this.get().filter((x) => x !== n)].slice(0, 20))); } catch { /* privado */ } },
+    clear() { try { localStorage.removeItem(this.KEY); } catch { /* privado */ } },
+  };
   const timedRail = (list, title = '⏳ Terminan pronto') => (list && list.length
     ? `<div class="section"><h2>${title}</h2><p class="small muted" style="margin:-6px 0 0">Subastas por tiempo: puja cuando quieras, aunque no haya transmisión.</p></div><div class="hscroll trail">${list.map(timedCard).join('')}</div>` : '');
 
@@ -584,6 +591,7 @@
     live.forEach((s) => { counts[s.category] = (counts[s.category] || 0) + 1; });
     view.innerHTML = `<div class="topbar"><div class="top-row"><form class="search" id="sf">${I.search}<input name="q" placeholder="Buscar tiendas, shows, artículos" enterkeyhint="search"></form></div><div style="height:12px"></div></div>
       ${timedRail(ending)}
+      <div id="recent-rail"></div>
       <div class="section"><h2>Categorías</h2></div>
       <div class="cat-grid">${cats.map((c) => {
         const [a, b, e] = catStyle(c);
@@ -591,6 +599,15 @@
       }).join('')}</div>
       ${state.me && state.me.isSeller ? '' : `<div class="section"><a class="sell-banner" href="#/vender"><span class="sb-e">🎙️</span><span class="grow"><b>¿Vendes coleccionables?</b><span class="small block">Haz tus lives aquí: cobro automático y ${(state.config.commissionRate * 100).toLocaleString('es-MX', { maximumFractionDigits: 1 })}% de comisión</span></span>${I.chev}</a></div>`}`;
     $('#sf').onsubmit = (e) => { e.preventDefault(); const q = e.target.q.value.trim(); if (q) go(`#/buscar?q=${encodeURIComponent(q)}`); };
+    const ids = recent.get();
+    if (ids.length) {
+      api('GET', `/api/listings?ids=${ids.join(',')}`).then((list) => {
+        const box = $('#recent-rail');
+        if (!box || !list.length) return;
+        box.innerHTML = `<div class="section"><h2>Vistos recientemente <button class="link-btn small" id="rc-clear">Borrar</button></h2></div><div class="hscroll trail">${list.map(productCard).join('')}</div>`;
+        $('#rc-clear').onclick = () => { recent.clear(); box.innerHTML = ''; };
+      }).catch(() => {});
+    }
     return tickEnds();
   }
 
@@ -2205,6 +2222,7 @@
   async function pageListing({ params }) {
     const d = await api('GET', `/api/listings/${params[0]}`);
     const l = d.listing;
+    if (l.status === 'available') recent.add(l.id);
     const mine = state.me && state.me.id === d.seller.id;
     view.innerHTML = `${pageHead('Artículo')}
       <div class="section">${gallery(l.images, l.category)}
@@ -3481,7 +3499,7 @@
       ${d.awaitingPayment ? `<div class="section"><a class="item" href="#/tienda/ventas"><span class="pill warn">${d.awaitingPayment}</span><div class="grow">Pedidos esperando pago del comprador</div>${I.chev}</a></div>` : ''}
       <div class="section" style="padding-bottom:0"><a class="item grow-cta" href="#/vender">📣<div class="grow"><b>Haz crecer tu tienda</b><div class="small muted">Kit de promoción, invita a tus compradores y a otros vendedores</div></div>${I.chev}</a></div>
       <div class="section"><h2>Historial de transmisiones</h2>
-        ${d.pastShows.length ? `<div class="list">${d.pastShows.map((s) => `<a class="item" href="#/show/${s.id}"><div class="grow"><div class="t ellipsis">${esc(s.title)}</div><div class="small muted">${esc(fmtDate(s.endedAt || s.scheduledAt))} · ${s.sold} vendidos</div></div><b>${money(s.revenue)}</b></a>`).join('')}</div>` : empty('Aún no has transmitido', I.live)}
+        ${d.pastShows.length ? `<div class="list">${d.pastShows.map((s) => `<div class="item past-show"><a class="grow" href="#/show/${s.id}" style="min-width:0"><div class="t ellipsis">${esc(s.title)}</div><div class="small muted">${esc(fmtDate(s.endedAt || s.scheduledAt))} · ${s.sold} vendidos · <b>${money(s.revenue)}</b></div></a><a class="btn ghost sm" href="#/tienda/evento?repetir=${s.id}" title="Programar otro igual">🔁 Repetir</a></div>`).join('')}</div>` : empty('Aún no has transmitido', I.live)}
       </div>`;
     const inv = $('#invite');
     if (inv) inv.onclick = async () => {
@@ -3971,28 +3989,36 @@
     };
   }
 
-  async function pageShowForm({ params }) {
+  async function pageShowForm({ params, query }) {
     if (!requireLogin()) return;
     const id = params[0];
     const s = id ? (await api('GET', `/api/shows/${id}`)).show : null;
     const me = state.me;
-    let cover = s ? s.cover : null;
-    const when = new Date(s ? s.scheduledAt : Date.now() + 60 * 60 * 1000);
+    // "🔁 Repetir": se copia un show propio anterior y se propone el mismo día y hora de la próxima semana.
+    const fromId = !s && query && Number(query.get('repetir'));
+    let tpl = null;
+    if (fromId) { try { tpl = (await api('GET', `/api/shows/${fromId}`)).show; } catch { tpl = null; } if (tpl && tpl.seller.id !== me.id) tpl = null; }
+    const t = s || tpl;
+    let cover = t ? t.cover : null;
+    let whenMs = s ? s.scheduledAt : Date.now() + 60 * 60 * 1000;
+    if (tpl) { whenMs = tpl.scheduledAt; while (whenMs < Date.now() + 30 * 60000) whenMs += 7 * 24 * 3600 * 1000; }
+    const when = new Date(whenMs);
     when.setSeconds(0, 0);
     const local = new Date(when.getTime() - when.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-    view.innerHTML = `${pageHead(s ? 'Editar evento' : 'Programa un evento')}
+    view.innerHTML = `${pageHead(s ? 'Editar evento' : tpl ? 'Repetir show' : 'Programa un evento')}
       <form class="section stack" id="sf">
+        ${tpl ? `<div class="notice">🔁 Copiamos <b>${esc(tpl.title)}</b>: revisa la fecha y ajusta lo que cambie.</div>` : ''}
         <div class="two" style="grid-template-columns:120px 1fr;align-items:start">
           <div class="photo-pick tall" id="pic">${cover ? `<img src="${esc(cover)}" alt="">` : `<div class="center small">${I.photo}<div>Portada</div></div>`}</div>
-          <div class="stack"><label class="f">Título<input class="in" name="title" maxlength="80" value="${esc(s && s.title)}" placeholder="Ej. Sorteo + subastas desde $1"></label>
-          <label class="f">Categoría<select class="in" name="category">${state.config.categories.map((c) => `<option ${s && s.category === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label></div>
+          <div class="stack"><label class="f">Título<input class="in" name="title" maxlength="80" value="${esc(t && t.title)}" placeholder="Ej. Sorteo + subastas desde $1"></label>
+          <label class="f">Categoría<select class="in" name="category">${state.config.categories.map((c) => `<option ${t && t.category === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label></div>
         </div>
         <label class="f">Fecha y hora<input class="in" type="datetime-local" name="when" value="${local}"></label>
-        <label class="f">Descripción<textarea class="in" name="description" maxlength="600" placeholder="¿Qué vas a vender? ¿Habrá sorteos?">${esc(s && s.description)}</textarea></label>
-        <div class="two"><label class="f">Costo de envío<div class="money-in"><input class="in" name="ship" inputmode="decimal" value="${esc(centsToInput(s ? s.shippingCost : me.shippingCost))}"></div></label>
-        <label class="f">Nota de envío<input class="in" name="note" maxlength="60" value="${esc(s ? s.shippingNote : 'Envío nacional')}"></label></div>
-        <label class="f">Entrega en persona (opcional)<input class="in" name="pickup" maxlength="120" value="${esc(s ? s.pickupLocation : me.pickupLocation)}" placeholder="Ej. Ciudad de México, Metro Insurgentes"></label>
-        <label class="f">📌 Notas del show (fijadas para todos)<textarea class="in" name="notes" maxlength="1000" placeholder="Reglas, días de envío, sorteos… Puedes cambiarlas en vivo.">${esc(s && s.notes)}</textarea></label>
+        <label class="f">Descripción<textarea class="in" name="description" maxlength="600" placeholder="¿Qué vas a vender? ¿Habrá sorteos?">${esc(t && t.description)}</textarea></label>
+        <div class="two"><label class="f">Costo de envío<div class="money-in"><input class="in" name="ship" inputmode="decimal" value="${esc(centsToInput(t ? t.shippingCost : me.shippingCost))}"></div></label>
+        <label class="f">Nota de envío<input class="in" name="note" maxlength="60" value="${esc(t ? t.shippingNote : 'Envío nacional')}"></label></div>
+        <label class="f">Entrega en persona (opcional)<input class="in" name="pickup" maxlength="120" value="${esc(t ? t.pickupLocation : me.pickupLocation)}" placeholder="Ej. Ciudad de México, Metro Insurgentes"></label>
+        <label class="f">📌 Notas del show (fijadas para todos)<textarea class="in" name="notes" maxlength="1000" placeholder="Reglas, días de envío, sorteos… Puedes cambiarlas en vivo.">${esc(t && t.notes)}</textarea></label>
         <p class="small muted">El envío se cobra una sola vez por comprador en cada transmisión, sin importar cuántos artículos gane.</p>
         <button class="btn primary block" name="sched">${s ? 'Guardar cambios' : 'Programar'}</button>
         ${s ? '' : '<button type="button" class="btn live block" id="now">🔴 Transmitir ahora</button>'}
@@ -4192,6 +4218,83 @@
   }
 
   // ─────────── Cuenta ───────────
+  // ── Llaves de acceso (WebAuthn): huella, Face ID o PIN del dispositivo ──
+  const passkeys = {
+    supported: () => !!(window.PublicKeyCredential && navigator.credentials && window.isSecureContext),
+    b2u(buf) { let bin = ''; new Uint8Array(buf).forEach((b) => { bin += String.fromCharCode(b); }); return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); },
+    u2b(str) { const bin = atob(str.replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(bin, (c) => c.charCodeAt(0)); },
+    friendly(e) {
+      if (e && (e.name === 'NotAllowedError' || e.name === 'AbortError')) return 'Se canceló o se agotó el tiempo. Intenta de nuevo.';
+      if (e && e.name === 'InvalidStateError') return 'Este dispositivo ya tiene una llave de acceso para tu cuenta.';
+      if (e && e.name === 'SecurityError') return 'Las llaves de acceso solo funcionan desde la dirección oficial (https) de Remate Live.';
+      return (e && e.message) || 'No se pudo usar la llave de acceso';
+    },
+    async login() {
+      const o = await api('POST', '/api/auth/passkey/options', {});
+      const cred = await navigator.credentials.get({ publicKey: { challenge: passkeys.u2b(o.challenge), rpId: o.rpId, userVerification: o.userVerification, timeout: o.timeout } });
+      const r = cred.response;
+      return api('POST', '/api/auth/passkey', { id: passkeys.b2u(cred.rawId), clientDataJSON: passkeys.b2u(r.clientDataJSON), authenticatorData: passkeys.b2u(r.authenticatorData),
+        signature: passkeys.b2u(r.signature), userHandle: r.userHandle && r.userHandle.byteLength ? passkeys.b2u(r.userHandle) : undefined });
+    },
+    async add(password) {
+      const o = await api('POST', '/api/me/passkeys/options', { password });
+      const cred = await navigator.credentials.create({ publicKey: { ...o, challenge: passkeys.u2b(o.challenge), user: { ...o.user, id: passkeys.u2b(o.user.id) },
+        excludeCredentials: o.excludeCredentials.map((x) => ({ ...x, id: passkeys.u2b(x.id) })) } });
+      const r = cred.response;
+      const pub = r.getPublicKey && r.getPublicKey();
+      if (!pub) throw new Error('Este navegador es muy antiguo para llaves de acceso. Actualízalo o usa Chrome o Safari.');
+      return api('POST', '/api/me/passkeys', { id: passkeys.b2u(cred.rawId), clientDataJSON: passkeys.b2u(r.clientDataJSON), authenticatorData: passkeys.b2u(r.getAuthenticatorData()),
+        publicKey: passkeys.b2u(pub), alg: r.getPublicKeyAlgorithm(), name: `${deviceName(navigator.userAgent)}` });
+    },
+  };
+
+  /** Tras entrar con contraseña: ofrece (una vez por dispositivo) usar la huella la próxima vez. */
+  async function offerPasskey(password) {
+    if (!passkeys.supported()) return;
+    try { if (localStorage.getItem('rl-pk-offer')) return; localStorage.setItem('rl-pk-offer', '1'); } catch { return; }
+    try { if (!(await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable())) return; } catch { return; }
+    let list = [];
+    try { list = (await api('GET', '/api/me/passkeys')).passkeys; } catch { return; }
+    if (list.length) return;
+    const sh = sheet(`<div class="center" style="font-size:44px">🔑</div><h3 class="center" style="margin-top:4px">Entra con tu huella la próxima vez</h3>
+      <p class="small muted center" style="margin-top:0">Sin escribir contraseña: usa la huella, el rostro o el PIN de este dispositivo. Es más rápido y nadie puede adivinarla.</p>
+      <button class="btn primary block" id="pk-yes">Activar llave de acceso</button><div style="height:8px"></div><button class="btn ghost block" id="pk-no">Ahora no</button>`);
+    $('#pk-no', sh.el).onclick = () => sh.close();
+    $('#pk-yes', sh.el).onclick = async () => {
+      try { await passkeys.add(password); sh.close(); toast('🔑 Listo: la próxima vez entra con tu huella', 'ok'); } catch (e) { toast(passkeys.friendly(e), 'err'); }
+    };
+  }
+
+  /** Cuenta → Seguridad → Llaves de acceso. */
+  async function passkeysSheet() {
+    let list;
+    try { list = (await api('GET', '/api/me/passkeys')).passkeys; } catch (e) { fail(e); return; }
+    const ok = passkeys.supported();
+    const sh = sheet(`<h3>Llaves de acceso</h3>
+      <p class="small muted" style="margin-top:0">Entra con la huella, el rostro o el PIN de tu celular o computadora, sin contraseña. La llave nunca sale de tu dispositivo y no sirve en sitios falsos.</p>
+      <div class="list" id="pk-l"></div>
+      <div style="height:12px"></div>
+      ${ok ? `<form id="pk-f" class="stack"><label class="f">Confirma tu contraseña para agregar una llave<input class="in" type="password" name="pw" autocomplete="current-password" required></label>
+        <button class="btn primary block">🔑 Agregar llave en este dispositivo</button></form>` : '<p class="small" style="color:var(--warn)">Este navegador no permite llaves de acceso aquí. Ábrela desde la dirección https oficial en Chrome, Safari o Edge.</p>'}`);
+    const paint = () => {
+      $('#pk-l', sh.el).innerHTML = list.length ? list.map((k) => `<div class="item"><span class="ses-ic">🔑</span><div class="grow" style="min-width:0"><div class="t ellipsis">${esc(k.name)}</div><div class="small muted">Creada ${ago(k.createdAt)}${k.lastUsed ? ` · usada ${ago(k.lastUsed)}` : ' · sin usar'}</div></div><button class="btn ghost sm" data-pkdel="${k.id}">Borrar</button></div>`).join('')
+        : '<p class="small muted">Aún no tienes llaves de acceso.</p>';
+    };
+    paint();
+    $('#pk-l', sh.el).onclick = async (e) => {
+      const b = e.target.closest('[data-pkdel]');
+      if (!b || !confirm('¿Borrar esta llave de acceso? Ese dispositivo tendrá que entrar con contraseña.')) return;
+      try { list = (await api('DELETE', `/api/me/passkeys/${Number(b.dataset.pkdel)}`, {})).passkeys; paint(); toast('Llave borrada', 'ok'); } catch (err) { fail(err); }
+    };
+    const f = $('#pk-f', sh.el);
+    if (f) f.onsubmit = async (e) => {
+      e.preventDefault();
+      const btn = f.querySelector('button');
+      btn.disabled = true;
+      try { list = (await passkeys.add(f.pw.value)).passkeys; f.reset(); paint(); toast('🔑 Llave de acceso agregada', 'ok'); } catch (err) { toast(passkeys.friendly(err), 'err'); } finally { btn.disabled = false; }
+    };
+  }
+
   async function pageAuth({ query }) {
     if (state.me) { go(query.get('next') || '#/'); return; }
     const ref = (query.get('ref') || '').replace(/[^a-zA-Z0-9_.]/g, '').slice(0, 24);
@@ -4207,6 +4310,7 @@
         <div id="capw"></div>
         <div class="err" id="ae"></div>
         <button class="btn primary block" id="ab"></button>
+        <button type="button" class="btn ghost block" id="pkb" hidden>🔑 Entrar con huella o Face ID</button>
         <p class="small muted center" id="legal" hidden>Al crear tu cuenta aceptas los <a href="#/legal/terminos">Términos</a> y el <a href="#/legal/privacidad">Aviso de privacidad</a>. Debes ser mayor de 18 años.</p></form></div>
         <div class="auth-trust"><span>🔒 Pago seguro con Stripe</span><span>🛡️ Compra protegida</span><span>🤖 Anti-bots</span></div></div>`;
     const cap = captchaBox();
@@ -4216,6 +4320,7 @@
       $('#dn').hidden = mode !== 'register';
       $('#ab').textContent = mode === 'login' ? 'Entrar' : 'Crear cuenta';
       $('#legal').hidden = mode !== 'register';
+      $('#pkb').hidden = mode !== 'login' || !passkeys.supported();
       $('#af').password.autocomplete = mode === 'login' ? 'current-password' : 'new-password';
       const show = mode === 'register' || needCap;
       if (show && !cap.el.isConnected) $('#capw').append(cap.el);
@@ -4223,6 +4328,16 @@
     };
     $$('#am button').forEach((b) => { b.onclick = () => { mode = b.dataset.m; paint(); }; });
     paint();
+    $('#pkb').onclick = async () => {
+      $('#ae').textContent = '';
+      try {
+        await passkeys.login();
+        await refreshMe();
+        rtReconnect();
+        toast(`¡Hola, ${state.me.displayName}!`, 'ok');
+        go(query.get('next') || '#/');
+      } catch (err) { $('#ae').textContent = passkeys.friendly(err); }
+    };
     $('#af').onsubmit = async (e) => {
       e.preventDefault();
       const f = e.target;
@@ -4247,7 +4362,9 @@
         await refreshMe();
         rtReconnect();
         toast(`¡Hola, ${state.me.displayName}!`, 'ok');
+        const pw = f.password.value;
         go(query.get('next') || '#/');
+        if (mode === 'login' && !state.me.mustChangePassword) setTimeout(() => offerPasskey(pw), 1200);
       } catch (err) {
         $('#ae').textContent = err.message;
         const box = $('.auth-card');
@@ -4321,6 +4438,7 @@
         <button class="item btn-item" id="tfa">${I.shield}<span class="grow"><b>Verificación en dos pasos</b><span class="small muted block">${me.twoFactor ? `Activa · ${me.recoveryCodesLeft} códigos de respaldo` : 'Protege tu cuenta y tus retiros'}</span></span><span class="pill ${me.twoFactor ? 'ok' : 'warn'}">${me.twoFactor ? 'Activa' : 'Recomendada'}</span></button>
         <button class="item btn-item" id="pw">${I.lock}<span class="grow">Cambiar contraseña</span>${I.chev}</button>
         <button class="item btn-item" id="ses">${I.device}<span class="grow">Sesiones activas</span>${I.chev}</button>
+        <button class="item btn-item" id="pks">🔑<span class="grow"><b>Llaves de acceso</b><span class="small muted block">Entra con huella, Face ID o PIN, sin contraseña</span></span>${I.chev}</button>
         <button class="item btn-item" id="secact">🕑<span class="grow"><b>Actividad de seguridad</b><span class="small muted block">Entradas, intentos fallidos y cambios en tu cuenta</span></span>${I.chev}</button>
       </div>
       <h2>Privacidad</h2>
@@ -4393,6 +4511,7 @@
       };
     }
     if (query && query.get('seguridad')) { history.replaceState(null, '', '#/cuenta'); sessionsSheet(true); }
+    $('#pks').onclick = passkeysSheet;
     $('#secact').onclick = async () => {
       let r;
       try { r = await api('GET', '/api/me/security'); } catch (err) { fail(err); return; }
@@ -4400,12 +4519,12 @@
         login: ['✅', 'Inicio de sesión'], login_failed: ['⚠️', 'Contraseña incorrecta'], login_locked: ['⛔', 'Entrada bloqueada por intentos fallidos'],
         '2fa_failed': ['⚠️', 'Código de verificación incorrecto'], '2fa_enabled': ['🛡️', 'Verificación en dos pasos activada'], '2fa_disabled': ['⚠️', 'Verificación en dos pasos desactivada'],
         password_changed: ['🔐', 'Contraseña cambiada'], logout_others: ['📴', 'Se cerraron las demás sesiones'], session_revoked: ['📴', 'Sesión cerrada en un dispositivo'],
-        recovery_code_used: ['🔑', 'Se usó un código de respaldo'], payout_bank_changed: ['🏦', 'Cuenta de depósito cambiada'], account_unlocked: ['🔓', 'Cuenta desbloqueada'],
+        recovery_code_used: ['🔑', 'Se usó un código de respaldo'], passkey_added: ['🔑', 'Llave de acceso agregada'], passkey_removed: ['🗑️', 'Llave de acceso borrada'], passkey_failed: ['⚠️', 'Llave de acceso rechazada'], payout_bank_changed: ['🏦', 'Cuenta de depósito cambiada'], account_unlocked: ['🔓', 'Cuenta desbloqueada'],
       };
       const bad = r.events.filter((e) => /failed|locked/.test(e.action)).length;
       const sh = sheet(`<h3>Actividad de seguridad</h3>
         ${bad ? `<p class="small" style="color:var(--warn);margin-top:0">${pl(bad, 'intento fallido', 'intentos fallidos')} recientes. Si no fuiste tú, cambia tu contraseña y activa la verificación en dos pasos.</p>` : '<p class="small muted" style="margin-top:0">Últimos movimientos de seguridad de tu cuenta.</p>'}
-        <div class="list">${r.events.map((e) => { const [ic, t] = L[e.action] || ['•', e.action]; return `<div class="item sec-ev ${/failed|locked|disabled/.test(e.action) ? 'bad' : ''}"><span class="ses-ic">${ic}</span><div class="grow" style="min-width:0"><div class="t">${esc(t)}</div><div class="small muted ellipsis">${e.device ? `${esc(deviceName(e.device))} · ` : ''}${e.ip ? `${esc(e.ip)} · ` : ''}${ago(e.createdAt)}</div></div></div>`; }).join('') || empty('Sin actividad todavía', I.shield)}</div>
+        <div class="list">${r.events.map((e) => { const [ic, t] = L[e.action] || ['•', e.action]; return `<div class="item sec-ev ${/failed|locked|disabled/.test(e.action) ? 'bad' : ''}"><span class="ses-ic">${ic}</span><div class="grow" style="min-width:0"><div class="t">${esc(t)}</div><div class="small muted ellipsis">${e.device ? `${esc(deviceName(e.device))} · ` : ''}${e.detail ? `${esc(e.detail)} · ` : ''}${e.ip ? `${esc(e.ip)} · ` : ''}${ago(e.createdAt)}</div></div></div>`; }).join('') || empty('Sin actividad todavía', I.shield)}</div>
         <div style="height:12px"></div><button class="btn ghost block" id="sa-ses">Ver sesiones activas</button>`);
       $('#sa-ses', sh.el).onclick = () => { sh.close(); sessionsSheet(bad > 0); };
     };

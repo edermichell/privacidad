@@ -1516,3 +1516,7 @@ html.standalone a, html.standalone button, html.standalone img, html.fs a, html.
 .warn-t { color: var(--warn); }
 .ses-ic { width: 32px; text-align: center; font-size: 20px; flex: 0 0 32px; }
 .sec-ev.bad .t { color: var(--warn); }
+.link-btn { border: 0; background: none; color: var(--acc-t); font-weight: 600; cursor: pointer; padding: 6px; margin: -6px; -webkit-text-fill-color: currentColor; }
+.past-show { gap: 10px; }
+.past-show > a.grow { color: inherit; }
+#pkb { margin-top: -4px; }
