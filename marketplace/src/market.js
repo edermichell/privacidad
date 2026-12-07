@@ -18,7 +18,8 @@ const CONDITIONS = ['Nuevo', 'Sellado', 'Como nuevo', 'Usado', 'Graduado (PSA/BG
 const AVATAR_COLORS = ['#7c5cff', '#ff6b4a', '#18b892', '#f5a524', '#3b82f6', '#e64980', '#12b5cb'];
 const DAY = 24 * 60 * 60 * 1000;
 const HOUR = 60 * 60 * 1000;
-const SESSION_TTL = 30 * DAY;
+const SESSION_TTL = 30 * DAY; //           vida máxima de una sesión
+const SESSION_IDLE = 14 * DAY; //          sin usarse este tiempo, se cierra sola
 const REPORT_TARGETS = ['user', 'show', 'listing'];
 const REACTIONS = ['❤️', '🔥', '😮', '👏', '💰', '😂'];
 const SHIP_BY_MS = 5 * DAY; //             plazo para enviar un pedido pagado
@@ -681,7 +682,8 @@ function createMarket({
     const h = sha256(token);
     const s = db.get('SELECT user_id, created_at, last_seen FROM sessions WHERE token = ?', h);
     if (!s) return null;
-    if (now() - s.created_at > SESSION_TTL) {
+    // Vencida por edad o por inactividad (un celular olvidado no queda con sesión abierta un mes).
+    if (now() - s.created_at > SESSION_TTL || now() - (s.last_seen || s.created_at) > SESSION_IDLE) {
       db.run('DELETE FROM sessions WHERE token = ?', h);
       return null;
     }
@@ -689,6 +691,12 @@ function createMarket({
     if (!u || u.suspended_at || u.deleted_at) return null;
     if (!s.last_seen || now() - s.last_seen > 5 * 60000) db.run('UPDATE sessions SET last_seen = ? WHERE token = ?', now(), h);
     return u;
+  }
+
+  /** Borra las sesiones vencidas (por edad o inactividad). Se llama desde las tareas periódicas. */
+  function purgeSessions() {
+    const t = now();
+    return db.run('DELETE FROM sessions WHERE created_at < ? OR COALESCE(last_seen, created_at) < ?', t - SESSION_TTL, t - SESSION_IDLE).changes;
   }
 
   function logout(token) {
@@ -2349,18 +2357,49 @@ function createMarket({
 
   const mustOrder = (id) => db.get('SELECT * FROM orders WHERE id = ?', Number(id)) || fail(404, 'Pedido no encontrado');
 
-  function buyerOrders(userId) {
-    return db.all('SELECT * FROM orders WHERE buyer_id = ? ORDER BY id DESC LIMIT 300', userId)
-      .map((o) => ({ ...orderOut(o), pickupCode: o.status === 'paid' ? o.pickup_code || null : null }));
+  const buyerOut = (o) => ({ ...orderOut(o), pickupCode: o.status === 'paid' ? o.pickup_code || null : null });
+  /** Grupos de "Mis pedidos". Los que piden acción (pagar) se devuelven completos; el historial va por páginas. */
+  const BUYER_GROUPS = {
+    pay: ['pending_payment'], active: ['paid', 'shipped'], done: ['delivered'], cancelled: ['cancelled'],
+  };
+  const pageArgs = (opts, def) => ({
+    before: Number.isInteger(Number(opts.before)) && Number(opts.before) > 0 ? Number(opts.before) : null,
+    limit: Math.min(100, Math.max(1, Number(opts.limit) || def)),
+  });
+
+  function buyerOrders(userId, opts) {
+    if (!opts) return db.all('SELECT * FROM orders WHERE buyer_id = ? ORDER BY id DESC LIMIT 300', userId).map(buyerOut);
+    const st = BUYER_GROUPS[opts.group];
+    if (!st) fail(400, 'Grupo inválido');
+    const counts = {};
+    for (const r of db.all('SELECT status, COUNT(*) AS n FROM orders WHERE buyer_id = ? GROUP BY status', userId)) {
+      for (const [g, list] of Object.entries(BUYER_GROUPS)) if (list.includes(r.status)) counts[g] = (counts[g] || 0) + r.n;
+    }
+    const { before, limit } = opts.group === 'pay' ? { before: null, limit: 300 } : pageArgs(opts, 30);
+    const rows = db.all(
+      `SELECT * FROM orders WHERE buyer_id = ? AND status IN (${st.map(() => '?').join(',')}) ${before ? 'AND id < ?' : ''} ORDER BY id DESC LIMIT ?`,
+      userId, ...st, ...(before ? [before] : []), limit + 1,
+    );
+    return { items: rows.slice(0, limit).map(buyerOut), more: rows.length > limit, counts };
   }
 
-  function sellerOrders(sellerId, status) {
+  function sellerOrders(sellerId, status, opts) {
     const allowed = ['pending_payment', 'paid', 'shipped', 'delivered', 'cancelled'];
     if (status && !allowed.includes(status)) fail(400, 'Estado inválido');
-    return db.all(
-      `SELECT * FROM orders WHERE seller_id = ? ${status ? 'AND status = ?' : ''} ORDER BY id DESC LIMIT 500`,
-      ...(status ? [sellerId, status] : [sellerId]),
-    ).map(orderOut);
+    if (!opts) {
+      return db.all(
+        `SELECT * FROM orders WHERE seller_id = ? ${status ? 'AND status = ?' : ''} ORDER BY id DESC LIMIT 500`,
+        ...(status ? [sellerId, status] : [sellerId]),
+      ).map(orderOut);
+    }
+    // "Por preparar" se agrupa en paquetes, así que va completo; el resto, por páginas.
+    const { before, limit } = status === 'paid' ? { before: null, limit: 500 } : pageArgs(opts, 30);
+    const rows = db.all(
+      `SELECT * FROM orders WHERE seller_id = ? ${status ? 'AND status = ?' : ''} ${before ? 'AND id < ?' : ''} ORDER BY id DESC LIMIT ?`,
+      sellerId, ...(status ? [status] : []), ...(before ? [before] : []), limit + 1,
+    );
+    const counts = Object.fromEntries(db.all('SELECT status, COUNT(*) AS n FROM orders WHERE seller_id = ? GROUP BY status', sellerId).map((r) => [r.status, r.n]));
+    return { items: rows.slice(0, limit).map(orderOut), more: rows.length > limit, counts };
   }
 
   // ───────────────────────── Pagos (Stripe Checkout) ─────────────────────────
@@ -4653,6 +4692,7 @@ function createMarket({
     createGiveaway, enterGiveaway, drawGiveaway,
     createListing, updateListing, archiveListing, getListing, listListings, buyNow,
     setFavorite, listFavorites, react, startFlash, buyFlash, endFlash,
+    purgeSessions,
     buyerOrders, sellerOrders, payOrders, checkout, completePayment, syncPayment, cancelPayment, handleStripeEvent,
     shipOrder, deliverOrder, cancelOrder, reviewOrder, autoRelease, cancelUnpaid,
     earnings, withdraw, payout, transferOrder, dashboard, connectOnboarding, connectStatus, connectDashboard,

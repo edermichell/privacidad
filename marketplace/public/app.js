@@ -150,7 +150,27 @@
   const state = { me: null, config: { commissionRate: 0.05, categories: Object.keys(CAT_STYLE), conditions: ['Nuevo'] } };
 
   // ───────────────────────── API ─────────────────────────
+  // Prefetch: al tocar un enlace a un artículo pedimos sus datos antes del clic; si la página
+  // los pide en los siguientes 4 s, reutiliza esa misma petición.
+  const pre = new Map();
+  function prefetch(path) {
+    const hit = pre.get(path);
+    if (hit && Date.now() - hit.t < 4000) return;
+    const p = api('GET', path);
+    p.catch(() => {});
+    pre.set(path, { p, t: Date.now() });
+  }
+  document.addEventListener('pointerdown', (e) => {
+    const a = e.target.closest && e.target.closest('a[href^="#/p/"]');
+    const m = a && /^#\/p\/(\d+)$/.exec(a.getAttribute('href'));
+    if (m) prefetch(`/api/listings/${m[1]}`);
+  }, { passive: true, capture: true });
+
   async function api(method, path, body) {
+    if (method === 'GET' && pre.has(path)) {
+      const hit = pre.get(path); pre.delete(path);
+      if (Date.now() - hit.t < 4000) return hit.p;
+    }
     const opts = { method, credentials: 'same-origin', headers: {} };
     if (method !== 'GET') {
       opts.headers['Content-Type'] = 'application/json';
@@ -564,6 +584,18 @@
   const timedRail = (list, title = '⏳ Terminan pronto') => (list && list.length
     ? `<div class="section"><h2>${title}</h2><p class="small muted" style="margin:-6px 0 0">Subastas por tiempo: puja cuando quieras, aunque no haya transmisión.</p></div><div class="hscroll trail">${list.map(timedCard).join('')}</div>` : '');
 
+  /** Esqueleto de lista (pedidos, ventas, avisos, mensajes): miniatura + dos líneas. */
+  const skeletonRows = (n) => `<div class="stack" aria-busy="true" aria-label="Cargando">${Array.from({ length: n }, (_, i) => `<div class="skel-row" style="--i:${i}"><span class="skel skel-th"></span><span class="grow"><span class="skel skel-line" style="width:${70 - (i % 3) * 12}%"></span><span class="skel skel-line" style="width:${42 + (i % 2) * 14}%"></span></span></div>`).join('')}</div>`;
+  /** Esqueleto de la ficha de un artículo: foto grande, título, precio y botón. */
+  const skeletonProduct = () => `<div aria-busy="true" aria-label="Cargando"><div class="skel skel-hero"></div><div class="section"><span class="skel skel-line" style="width:80%;height:20px"></span><span class="skel skel-line" style="width:35%;height:26px;margin-top:12px"></span><span class="skel skel-line" style="width:60%"></span><span class="skel skel-btn"></span></div></div>`;
+  /** Qué esqueleto mostrar mientras carga una ruta (mejor que un spinner: la página no "salta"). */
+  function routeSkeleton(path) {
+    const head = `<div class="pagehead"><span class="skel skel-line" style="width:45%;height:22px;margin:8px 6px"></span></div>`;
+    if (/^\/p\//.test(path)) return skeletonProduct();
+    if (/^\/(pedidos|pujas|notificaciones|mensajes|ofertas|tienda\/ventas|tienda\/listados|favoritos)$/.test(path)) return `${head}<div class="section">${skeletonRows(6)}</div>`;
+    if (/^\/(explorar|buscar|c\/.+)$/.test(path)) return `${head}<div class="section">${skeletonGrid(4)}</div>`;
+    return '<div class="spinner"></div>';
+  }
   const skeletonGrid = (n) => `<div class="grid" aria-busy="true" aria-label="Cargando">${Array.from({ length: n }, () => `<div class="show-card skel-card">
       <div class="seller-line"><span class="av skel"></span><span class="skel skel-line" style="width:60%"></span></div>
       <div class="cover skel"></div><div class="skel skel-line" style="width:90%;margin-top:10px"></div><div class="skel skel-line" style="width:55%"></div></div>`).join('')}</div>`;
@@ -2668,24 +2700,25 @@
         await refreshMe();
       } catch (e) { fail(e); }
     }
-    const orders = await api('GET', '/api/orders');
-    const groups = {
-      pay: orders.filter((o) => o.status === 'pending_payment'),
-      active: orders.filter((o) => ['paid', 'shipped'].includes(o.status)),
-      done: orders.filter((o) => o.status === 'delivered'),
-      cancelled: orders.filter((o) => o.status === 'cancelled'),
-    };
+    const page = await api('GET', `/api/orders?group=${ordersTab}`);
+    const counts = page.counts || {};
     const labels = { pay: 'Por pagar', active: 'En proceso', done: 'Entregados', cancelled: 'Cancelados' };
     view.innerHTML = `<div class="pagehead"><h1 style="padding-left:6px">Mis pedidos</h1><a class="btn ghost sm" href="#/pujas">🔨 Mis pujas</a></div>
-      <div class="chips">${Object.keys(labels).map((k) => `<button class="chip ${k === ordersTab ? 'on' : ''}" data-t="${k}">${labels[k]}${groups[k].length ? ` · ${groups[k].length}` : ''}</button>`).join('')}</div>
+      <div class="chips">${Object.keys(labels).map((k) => `<button class="chip ${k === ordersTab ? 'on' : ''}" data-t="${k}">${labels[k]}${counts[k] ? ` · ${counts[k]}` : ''}</button>`).join('')}</div>
       <div class="section" id="ol"></div>`;
     $$('.chips .chip').forEach((b) => { b.onclick = () => { ordersTab = b.dataset.t; pageOrders(); }; });
     if (state.me.strikes) {
       $('#ol').insertAdjacentHTML('beforebegin', `<div class="section" style="padding-bottom:0"><div class="item" style="border:1px solid #6b2a33"><span class="pill bad">${state.me.strikes} falta${state.me.strikes > 1 ? 's' : ''}</span><div class="grow small">Pedidos cancelados por falta de pago. Con ${3} faltas tu cuenta ya no puede pujar ni comprar.</div></div></div>`);
     }
-    const list = groups[ordersTab];
+    const list = page.items;
     const el = $('#ol');
     if (!list.length) { el.innerHTML = empty(ordersTab === 'pay' ? 'No tienes pagos pendientes' : 'Nada por aquí'); return; }
+    if (ordersTab !== 'pay') {
+      el.innerHTML = `<div class="stack" id="ostack">${list.map((o) => orderRow(o)).join('')}</div>`;
+      bindOrderActions(el, pageOrders);
+      loadMore(el, page.more, list, (before) => api('GET', `/api/orders?group=${ordersTab}&before=${before}`), (rows) => rows.map((o) => orderRow(o)).join(''), pageOrders);
+      return;
+    }
     if (ordersTab === 'pay') {
       // Agrupar por vendedor + transmisión para el envío combinado
       const byGroup = new Map();
@@ -2703,10 +2736,39 @@
       $$('[data-sel]').forEach((c) => { c.onchange = sync; });
       sync();
       $('#paysel').onclick = () => checkout(list.filter((o) => { const c = $(`[data-sel="${o.id}"]`); return c && c.checked && !c.disabled; }));
-    } else {
-      el.innerHTML = `<div class="stack">${list.map((o) => orderRow(o)).join('')}</div>`;
     }
     bindOrderActions(el, pageOrders);
+  }
+
+  /**
+   * Paginación por cursor: agrega un botón "Cargar más" (y lo pulsa solo al acercarse al final)
+   * que trae la siguiente página con `before=<último id>` y la añade sin repintar lo demás.
+   */
+  function loadMore(root, more, list, fetchPage, render, reload) {
+    if (!more) return;
+    const stack = $('.stack', root);
+    const btn = document.createElement('button');
+    btn.className = 'btn ghost block load-more';
+    btn.textContent = 'Cargar más';
+    root.appendChild(btn);
+    let busy = false;
+    const io = 'IntersectionObserver' in window ? new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) btn.click(); }, { rootMargin: '400px' }) : null;
+    btn.onclick = async () => {
+      if (busy) return;
+      busy = true; btn.disabled = true; btn.innerHTML = '<span class="spin-sm"></span> Cargando…';
+      try {
+        const r = await fetchPage(list[list.length - 1].id);
+        list.push(...r.items);
+        const tmp = document.createElement('div');
+        tmp.innerHTML = render(r.items);
+        [...tmp.children].forEach((c, i) => { c.style.setProperty('--i', Math.min(i, 8)); c.classList.add('fade-in'); stack.appendChild(c); });
+        bindOrderActions(root, reload);
+        if (!r.more) { if (io) io.disconnect(); btn.remove(); return; }
+        btn.textContent = 'Cargar más';
+      } catch (e) { fail(e); btn.textContent = 'Reintentar'; }
+      busy = false; btn.disabled = false;
+    };
+    if (io) io.observe(btn);
   }
 
   function orderRow(o, selectable = false) {
@@ -4013,10 +4075,12 @@
   async function pageSales() {
     if (!requireLogin()) return;
     const labels = { paid: 'Por preparar', pending_payment: 'Esperando pago', shipped: 'Enviados', delivered: 'Entregados', cancelled: 'Cancelados' };
-    view.innerHTML = `${pageHead('Mis ventas')}<div class="chips">${Object.entries(labels).map(([k, l]) => `<button class="chip ${k === salesTab ? 'on' : ''}" data-t="${k}">${l}</button>`).join('')}</div><div class="section" id="sl"><div class="spinner"></div></div>`;
+    view.innerHTML = `${pageHead('Mis ventas')}<div class="chips" id="stabs">${Object.entries(labels).map(([k, l]) => `<button class="chip ${k === salesTab ? 'on' : ''}" data-t="${k}">${l}</button>`).join('')}</div><div class="section" id="sl">${skeletonRows(4)}</div>`;
     bindBack();
     $$('.chips .chip').forEach((b) => { b.onclick = () => { salesTab = b.dataset.t; pageSales(); }; });
-    const orders = await api('GET', `/api/seller/orders?status=${salesTab}`);
+    const page = await api('GET', `/api/seller/orders?status=${salesTab}&paged=1`);
+    const orders = page.items;
+    $$('#stabs .chip').forEach((b) => { const n = page.counts[b.dataset.t]; if (n) b.insertAdjacentHTML('beforeend', ` · ${n}`); });
     const el = $('#sl');
     if (!orders.length) { el.innerHTML = empty(salesTab === 'paid' ? '¡Todo enviado! No hay pedidos por preparar' : 'Nada por aquí'); return; }
     if (salesTab === 'paid') {
@@ -4044,8 +4108,10 @@
         try { await api('POST', `/api/orders/${b.dataset.cancel}/cancel`); refreshMe(); pageSales(); } catch (e) { fail(e); }
       }; });
     } else {
-      el.innerHTML = `<div class="stack">${orders.map((o) => `${orderRow(o)}${o.status === 'pending_payment' ? '' : `<div class="small muted" style="margin:-4px 4px 4px">Neto para ti: <b>${money(o.sellerNet)}</b> (comisión ${money(o.commission)})</div>`}`).join('')}</div>`;
+      const row = (o) => `<div class="sale-row">${orderRow(o)}${o.status === 'pending_payment' ? '' : `<div class="small muted" style="margin:-4px 4px 4px">Neto para ti: <b>${money(o.sellerNet)}</b> (comisión ${money(o.commission)})</div>`}</div>`;
+      el.innerHTML = `<div class="stack">${orders.map(row).join('')}</div>`;
       bindOrderActions(el, pageSales);
+      loadMore(el, page.more, orders, (before) => api('GET', `/api/seller/orders?status=${salesTab}&paged=1&before=${before}`), (rows) => rows.map(row).join(''), pageSales);
     }
   }
 
@@ -4679,6 +4745,7 @@
     async function sessionsSheet(alarm) {
       const list = await api('GET', '/api/me/sessions');
       const s = sheet(`<h3>Sesiones activas</h3>${alarm ? '<p class="small" style="color:var(--warn)">Si no reconoces un acceso, cierra las demás sesiones y cambia tu contraseña de inmediato.</p>' : ''}<div class="list" id="ses-l">${list.map((x) => `<div class="item"><span class="ses-ic">${deviceIcon(x.device)}</span><div class="grow" style="min-width:0"><div class="t ellipsis">${esc(deviceName(x.device))}</div><div class="small muted">${esc(x.ip || '')} · ${ago(x.lastSeen || x.createdAt)}</div></div>${x.current ? '<span class="pill ok">Esta</span>' : `<button class="btn ghost sm" data-rv="${x.id}">Cerrar</button>`}</div>`).join('')}</div>
+        <p class="small muted" style="margin:10px 2px 0">🔒 Una sesión que no se usa en 14 días se cierra sola, y ninguna dura más de 30.</p>
         <div style="height:12px"></div><button class="btn ghost block" id="lo-all">Cerrar las demás sesiones</button>`);
       $('#ses-l', s.el).onclick = async (e) => {
         const b = e.target.closest('[data-rv]');
@@ -5489,7 +5556,7 @@
     if (state.me && state.me.mustChangePassword) { page = pageForcePassword; tab = 'account'; }
     else if (state.me && !state.me.isSeller && /^\/tienda/.test(path)) { history.replaceState(null, '', '#/vender'); page = pageSell; tab = 'shop'; }
     $$('#tabbar a').forEach((a) => { const on = a.dataset.tab === tab; if (on && !a.classList.contains('active')) { a.classList.remove('bounce'); void a.offsetWidth; a.classList.add('bounce'); } a.classList.toggle('active', on); });
-    if (!morph) view.innerHTML = '<div class="spinner"></div>';
+    if (!morph) view.innerHTML = routeSkeleton(path);
     window.scrollTo(0, 0);
     updateBadges();
     try {

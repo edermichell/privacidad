@@ -170,7 +170,7 @@ function createApp({
     if (latest) lastBackup = fs.statSync(path.join(backupDir, latest)).mtimeMs;
   } catch { /* sin respaldos previos */ }
   const sweep = () => {
-    try { market.autoRelease(); market.cancelUnpaid(); } catch (e) { console.error('Error en tareas periódicas', e); }
+    try { market.autoRelease(); market.cancelUnpaid(); market.purgeSessions(); } catch (e) { console.error('Error en tareas periódicas', e); }
     market.releaseEligible().catch((e) => console.error('Error al reintentar depósitos', e));
     if (backups && Date.now() - lastBackup > 24 * 60 * 60 * 1000) {
       try { db.backup(backupDir); lastBackup = Date.now(); } catch (e) { console.error('Error al respaldar la base de datos', e); }
@@ -370,7 +370,7 @@ function createApp({
   route('DELETE', '/api/saved-searches/:id', ({ user, params }) => market.deleteSavedSearch(user.id, params.id));
   route('POST', '/api/listings/:id/buy', ({ user, params, body }) => market.buyNow(user.id, params.id, body), { rate: 'bid' });
 
-  route('GET', '/api/orders', ({ user }) => market.buyerOrders(user.id));
+  route('GET', '/api/orders', ({ user, query }) => market.buyerOrders(user.id, query.get('group') ? { group: query.get('group'), before: query.get('before'), limit: query.get('limit') } : undefined));
   route('GET', '/api/orders/:id', ({ user, params }) => market.getOrder(user.id, params.id));
   route('GET', '/api/support/tickets', ({ user }) => market.listTickets(user.id));
   route('POST', '/api/support/tickets', ({ user, body }) => market.createTicket(user.id, body), { rate: 'dm' });
@@ -400,7 +400,7 @@ function createApp({
   route('POST', '/api/orders/:id/review', ({ user, params, body }) => market.reviewOrder(user.id, params.id, body));
 
   route('GET', '/api/seller/dashboard', ({ user }) => market.dashboard(user.id));
-  route('GET', '/api/seller/orders', ({ user, query }) => market.sellerOrders(user.id, query.get('status') || undefined));
+  route('GET', '/api/seller/orders', ({ user, query }) => market.sellerOrders(user.id, query.get('status') || undefined, query.get('paged') ? { before: query.get('before'), limit: query.get('limit') } : undefined));
   route('GET', '/api/seller/analytics', ({ user, query }) => market.sellerAnalytics(user.id, { days: query.get('days') }));
   route('GET', '/api/seller/earnings', ({ user }) => market.earnings(user.id));
   route('POST', '/api/seller/payout', ({ user, body }) => market.payout(user.id, body), { rate: 'sensitive' });

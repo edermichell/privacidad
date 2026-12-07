@@ -1662,3 +1662,54 @@ html.standalone a, html.standalone button, html.standalone img, html.fs a, html.
 @media (prefers-reduced-motion: reduce) { .suggest, .notif, #lgrid .pcard, .gr-fg, .spark i, .goal-e { animation: none !important; } .gr-fg { stroke-dashoffset: var(--o); } }
 .notif .d { margin-top: 0; }
 .gr-c.long { padding-top: 33px; } .gr-c.long b { font-size: 19px; }
+
+/* ═══════════════════════════════════════════════════════════════
+   Rendimiento de pintura (ronda 26): las animaciones infinitas ya no repintan cada cuadro.
+   Solo usan transform / opacity / filter, que el celular resuelve en la GPU.
+   ═══════════════════════════════════════════════════════════════ */
+/* Fondo con luces: capa fija propia en vez de background-attachment: fixed (que repinta todo al hacer scroll). */
+body, :root[data-theme] body { background: var(--bg); background-attachment: scroll; }
+body::before { content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none; will-change: transform;
+  background: radial-gradient(900px 560px at -5% -10%, rgba(139,108,255,.18), transparent 60%), radial-gradient(720px 480px at 110% 0%, rgba(255,59,138,.11), transparent 60%), radial-gradient(900px 620px at 50% 120%, rgba(255,176,32,.07), transparent 60%); }
+:root[data-theme="light"] body::before { background: radial-gradient(900px 560px at -5% -10%, rgba(139,108,255,.13), transparent 60%), radial-gradient(720px 480px at 110% 0%, rgba(255,59,138,.07), transparent 60%); }
+@media (prefers-color-scheme: light) { :root[data-theme="auto"] body::before { background: radial-gradient(900px 560px at -5% -10%, rgba(139,108,255,.13), transparent 60%), radial-gradient(720px 480px at 110% 0%, rgba(255,59,138,.07), transparent 60%); } }
+body.immersive::before { display: none; }
+
+/* Borde de colores de tarjetas en vivo y banner: el degradado queda fijo y "respira" con filtro de tono (GPU). */
+.cover.live::after, .hero::after { background-size: 100% 100%; animation: borderHue 4s ease-in-out infinite alternate; will-change: filter; }
+@keyframes borderHue { from { filter: hue-rotate(-35deg) saturate(1.1); } to { filter: hue-rotate(35deg) saturate(1.3); } }
+
+/* Brillo del botón principal: se desliza con transform. */
+.btn.primary::after { animation: btnSheen 4.2s ease-in-out infinite; will-change: transform; }
+@keyframes btnSheen { 0%, 62% { transform: translateX(0) skewX(-18deg); } 100% { transform: translateX(480%) skewX(-18deg); } }
+
+/* Brillo de las categorías: transform en vez de mover "left" (que recalculaba el diseño). */
+.cat::after { left: -50%; animation: catShine2 6s ease-in-out infinite; will-change: transform; }
+@keyframes catShine2 { 0%, 70% { transform: translateX(0) rotate(20deg); } 100% { transform: translateX(520%) rotate(20deg); } }
+
+/* Oferta relámpago: el reflejo se desliza con transform. */
+.flash-bar::before { background-size: 100% 100%; width: 60%; animation: flashSheen 2.4s linear infinite; will-change: transform; }
+@keyframes flashSheen { from { transform: translateX(-100%); } to { transform: translateX(260%); } }
+
+/* Esqueletos de carga: un reflejo que pasa por encima (transform) en vez de mover el fondo. */
+.skel { background: var(--card); animation: none; position: relative; overflow: hidden; }
+.skel::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgb(var(--wc) / .07), transparent); transform: translateX(-100%); animation: skelSweep 1.2s ease-in-out infinite; will-change: transform; }
+@keyframes skelSweep { to { transform: translateX(100%); } }
+
+/* Listas largas: el navegador no dibuja lo que está fuera de la pantalla. */
+.pgrid > .pcard, .grid > .show-card { content-visibility: auto; contain-intrinsic-size: auto 280px; }
+#nlist > .notif { content-visibility: auto; contain-intrinsic-size: auto 72px; }
+
+@media (prefers-reduced-motion: reduce) { .cover.live::after, .hero::after, .btn.primary::after, .cat::after, .flash-bar::before, .skel::after { animation: none !important; } }
+
+/* ── Esqueletos por ruta, "Cargar más" y filas que aparecen en cascada ── */
+.skel-row { display: flex; gap: 12px; align-items: center; padding: 12px; border-radius: 16px; background: rgb(var(--wc) / .03); border: 1px solid rgb(var(--wc) / .05); opacity: 0; animation: rise .35s ease-out forwards; animation-delay: calc(var(--i, 0) * 45ms); }
+.skel-row .grow { min-width: 0; }
+.skel-th { width: 56px; height: 56px; border-radius: 12px; flex-shrink: 0; }
+.skel-hero { width: 100%; aspect-ratio: 1; border-radius: 0 0 22px 22px; }
+.skel-btn { display: block; height: 48px; border-radius: 14px; margin-top: 18px; }
+.load-more { margin-top: 14px; }
+.spin-sm { display: inline-block; width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgb(var(--wc) / .25); border-top-color: var(--text); animation: spin .7s linear infinite; vertical-align: -2px; margin-right: 6px; }
+.fade-in { animation: rise .35s ease-out both; animation-delay: calc(var(--i, 0) * 40ms); }
+.stack > .order, .stack > .sale-row { content-visibility: auto; contain-intrinsic-size: auto 150px; }
+@media (prefers-reduced-motion: reduce) { .skel-row, .fade-in { animation: none; opacity: 1; } .spin-sm { animation-duration: 2s; } }
