@@ -155,3 +155,32 @@ function fire191Near() { return fires.some(f => f.kind === 'camp' && Math.hypot(
     return _ri.apply(this, arguments);
   };
 }
+
+/* ===================== v19.1: LLENAR TODAS LAS BOTELLAS DE UNA VEZ =====================
+   · En el barril de lluvia, el estanque o el pozo cada pulsación llenaba UNA botella. Ahora sigue sola con las
+     demás botellas vacías mientras no te muevas y quede agua. La barra dice cuántas quedan. */
+const FILL191 = { off: false, stats: { chain: 0 } };
+function fill191Start(sa, self, dur, cb, o, chained) {
+  const nb = countItem('bottle'), x0 = P.x, y0 = P.y;
+  return sa.call(self, 'Llenando botella…' + (nb > 1 ? ' (quedan ' + (nb - 1) + ')' : ''), dur, function () {
+    const b0 = countItem('bottle');
+    let s0 = null; if (chained) { s0 = say; say = function () { }; }
+    try { cb.apply(this, arguments); } finally { if (s0) say = s0; }
+    if (countItem('bottle') >= b0) { if (chained) say('No queda más agua aquí', 'tip'); return; }
+    if (countItem('bottle') <= 0) return;
+    setTimeout(() => {
+      try {
+        if (FILL191.off || STATE !== 'play' || !P || P.dead || P.sleep || P.act || P.drive) return;
+        if (Math.hypot(P.x - x0, P.y - y0) > .3) return;
+        FILL191.stats.chain++; fill191Start(sa, self, dur, cb, o, true);
+      } catch (e) { typeof dbgc === 'function' && dbgc(e); }
+    }, 150);
+  }, o);
+}
+{
+  const _sa = startAct;
+  startAct = function (name, dur, cb, o) {
+    if (FILL191.off || name !== 'Llenando botella…' || typeof cb !== 'function' || P.act) return _sa.apply(this, arguments);
+    return fill191Start(_sa, this, dur, cb, o, false);
+  };
+}

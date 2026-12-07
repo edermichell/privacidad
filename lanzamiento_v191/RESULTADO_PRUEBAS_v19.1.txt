@@ -1,0 +1,94 @@
+RESULTADO DE PRUEBAS · v19.1 «Fabricar en serie» (versionCode 181)
+
+== Prueba nueva (prueba_v191.js) ==
+19.1: 24/24 OK · 19.0: 9/24 (fallan las 15 que comprueban lo nuevo o lo arreglado)
+
+OK   con 14 trapos salen «×5» y «Todos (7)»
+OK   la barra dice «Fabricando… 1/5» y el botón «Parar»
+OK   ×5: 5 vendajes, quedan 4 trapos
+OK   termina y se para
+OK   Todos (3): 3 vendajes y 0 trapos
+OK   al moverse se para (2→2 de 10)
+OK   «Parar» detiene el lote
+OK   si la barra se corta (golpe), el lote se para
+OK   con material para 1, solo «Fabricar»
+OK   un solo mensaje «Fabricaste: … ×4»
+OK   «Fabricar» hace uno
+OK   paso 2 (provisiones) sigue pendiente
+OK   al buscar provisiones, «Revisa tu mochila» ya cuenta (abriste antes la mochila)
+OK   «Come o bebe» pendiente con hambre 60
+OK   beber con sed (aún por encima de la del principio) completa «Come o bebe»
+OK   la barra dice «Hirviendo agua… (quedan 4)»
+OK   una sola pulsación: 2 aguas hervidas, 2 carnes y 1 pescado asados
+OK   al moverte deja de cocinar (quedan 2 crudas)
+OK   pantalla de muerte: «14 horas · 1 zombi eliminado» y «1 día y 1 hora · 3 zombis»
+OK   si el arma se rompe justo al sacarla, igualmente sacas el bate
+OK   la barra dice «Llenando botella… (quedan 2)»
+OK   estanque: una pulsación llena las 3 botellas
+OK   barril con agua para 2: llena 2, quedan 2 vacías y avisa «No queda más agua aquí»
+OK   sin errores de página
+
+== Todas las recetas (prueba_recetas.js) ==
+recetas 55 con problemas 0
+errores []
+
+== Regresión de cliente (pruebas de versiones anteriores, sobre la 19.1) ==
+prueba_cooperativo_v175.js · OK=5 FALLOS=0
+prueba_guardado_ida_vuelta.js · OK=0 FALLOS=0
+prueba_guardado_sistemas.js · OK=0 FALLOS=0
+prueba_guardado_v171.js · OK=5 FALLOS=1
+prueba_menu_pausa_v170.js · OK=36 FALLOS=0
+prueba_uniones_cooperativo_v177.js · OK=0 FALLOS=0
+prueba_v174.js · OK=24 FALLOS=1
+prueba_v175.js · OK=10 FALLOS=0
+prueba_v176_ajustada.js · OK=12 FALLOS=0
+prueba_v180.js · OK=28 FALLOS=0
+prueba_v181.js · OK=10 FALLOS=0
+prueba_v182.js · OK=13 FALLOS=0
+prueba_v184_ajustada.js · OK=16 FALLOS=0
+prueba_v185.js · OK=14 FALLOS=0
+prueba_v186.js · OK=15 FALLOS=0
+prueba_v187.js · OK=26 FALLOS=0
+prueba_v188.js · OK=13 FALLOS=0
+prueba_v189.js · OK=6 FALLOS=0
+prueba_v190.js · OK=14 FALLOS=0
+prueba_v191.js · OK=24 FALLOS=0
+Fallos conocidos, iguales que en la 19.0:
+- prueba_guardado_v171: «el archivo ocupa menos» (comprobación de una versión antigua; el guardado se carga bien).
+- prueba_v174: esquivar al bandido (la prueba no reproduce el momento del golpe; el juego sí esquiva, comprobado a mano).
+prueba_uniones_cooperativo_v177: 0 fallos de 6 pasadas · prueba_guardado_ida_vuelta / prueba_guardado_sistemas: terminan sin errores.
+
+== Regresión de servidor (juego 19.1 en las salas) ==
+Sala normal:
+prueba_agarron_sala_v180.js exit=0 ok=8 fail=0
+prueba_arbol_servidor_v189.js exit=0 ok=5 fail=0
+prueba_bandidos_y_temporadas.js exit=0 ok=7 fail=14
+prueba_botin_y_bases.js exit=0 ok=15 fail=0
+prueba_chat_de_voz.js exit=0 ok=14 fail=0
+prueba_clave_de_sala.js exit=0 ok=11 fail=0
+prueba_companeros_v183.js exit=1 ok=0 fail=1
+prueba_cuerpo_v179.js exit=1 ok=3 fail=3
+prueba_golpes_y_disparos.js exit=0 ok=19 fail=0
+prueba_inventario_y_movimiento.js exit=0 ok=17 fail=13
+prueba_nombres_y_aparicion.js exit=1 ok=5 fail=0
+prueba_pvp_posicion_v178.js exit=0 ok=6 fail=3
+prueba_reconexion_v177.js exit=0 ok=12 fail=0
+prueba_zona_roja_v170.js exit=1 ok=25 fail=2
+prueba_zona_roja_v171.js exit=0 ok=9 fail=0
+Salas PvP (las pruebas que necesitan PvP):
+prueba_bandidos_y_temporadas.js exit=0 ok=20 fail=1
+prueba_nombres_y_aparicion.js exit=0 ok=21 fail=0
+prueba_cuerpo_v179.js exit=0 ok=22 fail=0
+prueba_inventario_y_movimiento.js exit=0 ok=30 fail=0
+prueba_pvp_posicion_v178.js exit=0 ok=9 fail=0
+prueba_zona_roja_v170.js exit=0 ok=48 fail=0
+prueba_companeros_v183.js exit=0 ok=3 fail=6
+prueba_reconexion_v177.js exit=0 ok=12 fail=0
+prueba_companeros_v183 en sala normal: OK=9 FALLOS=0
+Todo igual que con la 19.0. Las que fallan en «sala normal» son pruebas de PvP (pasan en la tanda PvP); bandidos «los demás lo ven marcado» falla igual en la 18.9 y la 19.0 (la prueba mueve al jugador a mano y el servidor lo corrige).
+
+== Edición PC ==
+testpc.js: 0 fallos · testpcs.js (tienda): 0 fallos
+
+== AAB ==
+UltimoRefugio_19.1_181_SIN_FIRMA.aab: versionName 19.1, versionCode 181, juego 19.1 dentro, sin firmar.

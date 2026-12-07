@@ -5,7 +5,7 @@ Hola equipo:
 La v19.1 trae mejoras que necesito que prueben jugando normal:
 
 1. Fabricar: cuando tienes material para varias unidades, junto a «Fabricar» salen «×5» y «Todos (N)». El personaje fabrica una tras otra y la barra cuenta «Fabricando… 2/5». Se para si se mueven, si les golpean o si pulsan «Parar». Díganme si se para cuando debe.
-2. Fogata: con agua sucia o carne cruda en la mochila, pulsen USAR una sola vez junto a la fogata. Debe hervir y asar todo seguido, y la barra dice cuántos quedan.
+2. Fogata: con agua sucia o carne cruda en la mochila, pulsen USAR una sola vez junto a la fogata. Debe hervir y asar todo seguido, y la barra dice cuántos quedan. Lo mismo con botellas vacías junto a un barril de lluvia, un estanque o un pozo: deben llenarse todas.
 3. Tutorial (partida nueva): abran la mochila antes de recoger nada. Cuando lleguen al paso «Revisa tu mochila», debe darse por hecho solo.
 4. Al morir, la pantalla dice «1 zombi eliminado» (en singular) y ya no pone «0 días».
 

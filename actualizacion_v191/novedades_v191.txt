@@ -1,0 +1,5 @@
+  { v: '19.1', t: 'Fabricar en serie', it: [
+    'Fabricar: junto al botón salen «×5» y «Todos (N)». Tu personaje fabrica una tras otra mientras tenga materiales y la barra cuenta «2/5». Se para si te mueves, te golpean o pulsas «Parar».',
+    'En la fogata, una sola pulsación hierve toda el agua sucia y asa toda la carne y el pescado crudos, uno tras otro. Y en el barril, el estanque o el pozo llenas todas tus botellas vacías de una vez. La barra dice cuántos quedan.',
+    'Tutorial: si ya abriste la mochila, Fabricar o Construir antes de llegar a ese paso, ahora cuenta. «Come o bebe» se completa con cualquier comida o bebida, aunque tengas hambre.',
+    'Si el arma se rompe justo al sacarla, igualmente sacas la de repuesto. Y la pantalla final dice «1 zombi eliminado» (antes «1 zombis») y ya no pone «0 días».' ] },

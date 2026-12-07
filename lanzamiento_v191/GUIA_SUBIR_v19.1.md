@@ -34,7 +34,7 @@
 2. **Fabricar:** consigue varios trapos (o rasga una sábana) y abre Fabricar → Vendaje casero.
    - Junto a «Fabricar» salen **«×5»** y **«Todos (N)»**. Pulsa uno: la barra cuenta «Fabricando… 1/5, 2/5…».
    - Prueba a moverte a mitad o a pulsar **«Parar»**: se detiene.
-3. **Fogata:** con agua sucia o carne cruda en la mochila, pulsa USAR **una vez** junto a una fogata encendida. Hierve y asa todo seguido; la barra dice cuántos quedan.
+3. **Fogata:** con agua sucia o carne cruda en la mochila, pulsa USAR **una vez** junto a una fogata encendida. Hierve y asa todo seguido; la barra dice cuántos quedan. Con varias botellas vacías junto a un estanque o un barril con agua, también se llenan todas de una vez.
 4. **Muere a propósito** al principio de una partida: la pantalla debe decir, por ejemplo, «Sobreviviste 3 horas · 1 zombi eliminado» (sin «0 días» y en singular).
 
 ## Paso 3 · Subir a Play Console (10 min)

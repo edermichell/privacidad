@@ -95,6 +95,21 @@ const ok = (c, m, x) => { if (c) { pass++; console.log('OK  ', m); } else { fail
   await T.run(700);
   const eq = await T.ev(() => P.eq && P.eq.id);
   ok(eq === 'bat', 'si el arma se rompe justo al sacarla, igualmente sacas el bate', eq);
+  /* 16) llenar botellas: todas de una vez en el estanque */
+  await T.ev(() => { P.act = null; P.inv.length = 0; P.eq = null; give('bottle', 3); fillFromWater({ x: P.x + 1, y: P.y }); });
+  await T.run(300);
+  const fb = await T.ev(() => P.act && P.act.name);
+  ok(fb === 'Llenando botella… (quedan 2)', 'la barra dice «Llenando botella… (quedan 2)»', fb);
+  await T.run(3 * 1400 + 2000);
+  const pw = await T.ev(() => [P.inv.filter(i => i.id === 'dwater').length, countItem('bottle')]);
+  ok(pw[0] === 3 && pw[1] === 0, 'estanque: una pulsación llena las 3 botellas', pw);
+  /* 17) barril con agua para 2 y 4 botellas: llena 2 y avisa */
+  await T.ev(() => { P.act = null; P.inv.length = 0; give('bottle', 4); window.__says = []; const b = { x: P.x + .7, y: P.y, w: 2 }; barrels.push(b); window.__b = b; doInteract(); });
+  await T.run(300);
+  const bn = await T.ev(() => P.act && P.act.name);
+  await T.run(4 * 1200 + 2500);
+  const bw = await T.ev(() => [P.inv.filter(i => i.id === 'dwater').length, countItem('bottle'), __b.w, __says.filter(t => /más agua/.test(t)).length, !!P.act]);
+  ok(/^Llenando botella/.test(bn || '') && bw[0] === 2 && bw[1] === 2 && bw[2] < 1 && bw[3] === 1 && !bw[4], 'barril con agua para 2: llena 2, quedan 2 vacías y avisa «No queda más agua aquí»', [bn, bw]);
   ok(!errs.length, 'sin errores de página', errs.slice(0, 3));
   console.log('RESULTADO', pass, '/', pass + fail); await T.close();
 })();
