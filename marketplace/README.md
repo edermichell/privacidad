@@ -99,6 +99,8 @@ Los administradores se nombran desde el servidor (nunca desde la app): `npm run 
 - Feed **En vivo** con pestañas Siguiendo / Próximamente / categorías, contador de espectadores y sorteo activo en cada tarjeta.
 - Sala en vivo: video del vendedor, chat, **pujas con un toque** o monto personalizado, aviso “te superaron”, compra directa desde la tienda del show, participación en sorteos.
 - **Pedidos**: por pagar → pagado → enviado (paquetería + guía) → entregado; cancelar antes de pagar; confirmar recepción; reseñas de 1–5 ★.
+- **Búsqueda mejorada**: encuentra sin importar acentos ni mayúsculas ("pokemon" encuentra "Pokémon"), por palabras en cualquier orden, y trata `%` o `_` como texto. Mientras escribes aparecen **sugerencias** (categorías, tiendas y artículos, con lo escrito resaltado; se navega con flechas) y, al tocar el buscador vacío, tus **búsquedas recientes** (solo en tu dispositivo). En los resultados: **ordenar** por relevancia, menor o mayor precio y más nuevos, filtrar por **condición** y **precio máximo** con un deslizador. Las cuentas suspendidas o borradas ya no aparecen.
+- **Notificaciones agrupadas** por Hoy / Ayer / Esta semana / Antes, con ícono por tipo y filtros (Pedidos, Lives y pujas, Cuenta).
 - **Mis pujas** (Pedidos → 🔨 Mis pujas o Cuenta): subastas abiertas con "Vas ganando" / "Te superaron", cuenta regresiva y botón para volver a pujar; ganadas (con enlace al pedido y aviso si falta pagar) y no ganadas de los últimos 30 días. Solo tú ves tus pujas y tu máximo automático.
 - **Vistos recientemente** (Explorar): los últimos artículos que abriste en este dispositivo, con botón para borrar la lista (se guarda solo en el navegador).
 - **📅 A mi calendario**: en un show programado, además de "Recordarme", descarga el evento (.ics) para Google Calendar, iPhone u Outlook, con aviso 15 min antes.
@@ -189,6 +191,7 @@ Los administradores se nombran desde el servidor (nunca desde la app): `npm run 
 **Vendedores (Mi tienda)**
 - Tablero: ventas por preparar, listados disponibles, saldo disponible, eventos próximos, historial de transmisiones con ingresos.
 - **Programa un evento** (portada, fecha, envío, punto de entrega) o **Transmitir ahora**. Se avisa a seguidores.
+- **🎯 Meta del mes** (Mi tienda): el vendedor fija cuánto quiere vender en el mes; ve un anillo de progreso animado, lo vendido contra la meta, cuánto le falta **por día** y una mini gráfica de los últimos 7 días. Al cumplirla hay confeti (una vez por mes).
 - **🔁 Repetir show** (Mi tienda → Historial de transmisiones): abre el formulario con el título, categoría, portada, descripción, envío y notas del show anterior, en el mismo día y hora de la próxima semana.
 - **Borrar un evento programado** (🗑 en Mi tienda, en el formulario del evento o en la vista del show): se quita de la agenda y se avisa a quien pidió recordatorio. Si ya tuvo ventas o subastas, se cancela y queda en el historial. No se puede borrar uno en vivo o terminado.
 - **Kit de promoción** (📣 en cada evento próximo): imagen vertical 1080×1350 lista para historias (portada, título, fecha, tu usuario y el enlace), textos para WhatsApp, Facebook e Instagram con botón de copiar y botones para compartir.

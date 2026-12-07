@@ -287,6 +287,8 @@ function createApp({
   route('POST', '/api/uploads', ({ body }) => ({ url: saveImage(body && body.dataUrl, body && body.thumb) }), { rate: 'upload' });
 
   route('GET', '/api/search', ({ query }) => market.search(query.get('q')), pub);
+  route('GET', '/api/search/suggest', ({ query }) => market.suggest(query.get('q')), pub);
+  route('PATCH', '/api/seller/goal', ({ user, body }) => market.setSalesGoal(user.id, body));
   route('GET', '/api/users/:username', ({ user, params }) => market.profile(params.username, user && user.id), pub);
   route('POST', '/api/users/:id/follow', ({ user, params }) => market.follow(user.id, params.id, true));
   route('DELETE', '/api/users/:id/follow', ({ user, params }) => market.follow(user.id, params.id, false));

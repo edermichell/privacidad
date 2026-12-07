@@ -487,6 +487,80 @@
     add(id) { try { const n = Number(id); localStorage.setItem(this.KEY, JSON.stringify([n, ...this.get().filter((x) => x !== n)].slice(0, 20))); } catch { /* privado */ } },
     clear() { try { localStorage.removeItem(this.KEY); } catch { /* privado */ } },
   };
+  // Búsquedas recientes (solo en este dispositivo).
+  const searches = {
+    KEY: 'rl-searches',
+    get() { try { const v = JSON.parse(localStorage.getItem(this.KEY) || '[]'); return Array.isArray(v) ? v.filter((x) => typeof x === 'string').slice(0, 8) : []; } catch { return []; } },
+    add(q) { q = String(q || '').trim().slice(0, 60); if (!q) return; try { localStorage.setItem(this.KEY, JSON.stringify([q, ...this.get().filter((x) => x.toLowerCase() !== q.toLowerCase())].slice(0, 8))); } catch { /* privado */ } },
+    remove(q) { try { localStorage.setItem(this.KEY, JSON.stringify(this.get().filter((x) => x !== q))); } catch { /* privado */ } },
+  };
+  /** Convierte un formulario .search en buscador con sugerencias mientras escribes. */
+  function bindSearch(form) {
+    if (!form) return;
+    const input = form.q;
+    input.setAttribute('autocomplete', 'off');
+    input.setAttribute('role', 'combobox'); input.setAttribute('aria-autocomplete', 'list'); input.setAttribute('aria-expanded', 'false');
+    const box = document.createElement('div');
+    box.className = 'suggest'; box.hidden = true; box.setAttribute('role', 'listbox');
+    form.classList.add('has-suggest');
+    form.append(box);
+    let timer = 0; let seq = 0; let active = -1;
+    const submit = (q) => { q = String(q || '').trim(); if (!q) return; searches.add(q); box.hidden = true; input.blur(); go(`#/buscar?q=${encodeURIComponent(q)}`); };
+    const hl = (txt, q) => {
+      const words = q.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().split(/\s+/).filter(Boolean);
+      const plain = txt.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+      const marks = new Array(txt.length).fill(false);
+      // La normalización NFD puede cambiar la longitud: solo se resalta si coincide 1 a 1.
+      if (plain.length === txt.length) words.forEach((w) => { let i = plain.indexOf(w); while (i >= 0) { for (let k = i; k < i + w.length; k++) marks[k] = true; i = plain.indexOf(w, i + 1); } });
+      let out = ''; let open = false;
+      for (let i = 0; i < txt.length; i++) { if (marks[i] !== open) { out += marks[i] ? '<mark>' : '</mark>'; open = marks[i]; } out += esc(txt[i]); }
+      return out + (open ? '</mark>' : '');
+    };
+    const paint = (html) => { box.innerHTML = html; box.hidden = !html; input.setAttribute('aria-expanded', String(!!html)); active = -1; };
+    const showRecent = () => {
+      const list = searches.get();
+      paint(list.length ? `<div class="sg-h">Recientes</div>${list.map((q) => `<div class="sg-row" role="option"><button type="button" class="sg-i" data-q="${esc(q)}">🕑<span class="grow">${esc(q)}</span></button><button type="button" class="sg-x" data-rm="${esc(q)}" aria-label="Quitar">✕</button></div>`).join('')}` : '');
+    };
+    const load = async () => {
+      const q = input.value.trim();
+      if (q.length < 2) { showRecent(); return; }
+      const my = ++seq;
+      let r;
+      try { r = await api('GET', `/api/search/suggest?q=${encodeURIComponent(q)}`); } catch { return; }
+      if (my !== seq || document.activeElement !== input) return;
+      const rows = [
+        ...r.categories.map((c) => `<a class="sg-i" role="option" href="#/c/${encodeURIComponent(c)}">${esc(catStyle(c)[2])}<span class="grow">${hl(c, q)}</span><span class="small muted">Categoría</span></a>`),
+        ...r.users.map((u) => `<a class="sg-i" role="option" href="#/u/${esc(u.username)}">${avatar(u)}<span class="grow">${hl(u.displayName, q)} <span class="small muted">@${esc(u.username)}</span></span><span class="small muted">Tienda</span></a>`),
+        ...r.titles.map((t) => `<button type="button" class="sg-i" role="option" data-q="${esc(t)}">${I.search}<span class="grow ellipsis">${hl(t, q)}</span></button>`),
+      ];
+      paint(`${rows.join('')}<button type="button" class="sg-i sg-all" data-q="${esc(q)}">Ver todo para “${esc(q)}” ${I.chev}</button>`);
+    };
+    input.addEventListener('focus', () => { if (!input.value.trim()) showRecent(); else load(); });
+    // Al seguir escribiendo se olvida la opción marcada con flechas (Enter busca lo escrito).
+    input.addEventListener('input', () => { active = -1; $$('.sg-i.on', box).forEach((x) => x.classList.toggle('on', false)); clearTimeout(timer); timer = setTimeout(load, 180); });
+    input.addEventListener('keydown', (e) => {
+      const items = $$('.sg-i', box);
+      if (box.hidden || !items.length) return;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        active = (active + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+        items.forEach((x, i) => x.classList.toggle('on', i === active));
+        items[active].scrollIntoView({ block: 'nearest' });
+      } else if (e.key === 'Enter' && active >= 0) { e.preventDefault(); items[active].click(); } else if (e.key === 'Escape') paint('');
+    });
+    box.addEventListener('pointerdown', (e) => e.preventDefault()); // que el input no pierda el foco antes del clic
+    box.addEventListener('click', (e) => {
+      const rm = e.target.closest('[data-rm]');
+      if (rm) { searches.remove(rm.dataset.rm); showRecent(); return; }
+      const b = e.target.closest('[data-q]');
+      if (b) { input.value = b.dataset.q; submit(b.dataset.q); return; }
+      const a = e.target.closest('a.sg-i');
+      if (a) { if (input.value.trim()) searches.add(input.value); box.hidden = true; }
+    });
+    input.addEventListener('blur', () => setTimeout(() => { box.hidden = true; input.setAttribute('aria-expanded', 'false'); }, 120));
+    form.onsubmit = (e) => { e.preventDefault(); submit(input.value); };
+  }
+
   const timedRail = (list, title = '⏳ Terminan pronto') => (list && list.length
     ? `<div class="section"><h2>${title}</h2><p class="small muted" style="margin:-6px 0 0">Subastas por tiempo: puja cuando quieras, aunque no haya transmisión.</p></div><div class="hscroll trail">${list.map(timedCard).join('')}</div>` : '');
 
@@ -544,7 +618,7 @@
       <div id="feed">${skeletonGrid(6)}</div>`;
     updateBadges();
     appMode.homeCard($('#install-slot'));
-    $('#sf').onsubmit = (e) => { e.preventDefault(); const q = e.target.q.value.trim(); if (q) go(`#/buscar?q=${encodeURIComponent(q)}`); };
+    bindSearch($('#sf'));
     const onTab = $('#tabs .on');
     if (onTab) onTab.scrollIntoView({ inline: 'center', block: 'nearest' });
     $$('#tabs button').forEach((b) => { b.onclick = () => { homeTab = b.dataset.k; $$('#tabs button').forEach((x) => x.classList.toggle('on', x === b)); load(); }; });
@@ -598,7 +672,7 @@
         return `<a class="cat" href="#/c/${encodeURIComponent(c)}" style="background:linear-gradient(135deg,${a},${b})"><span class="e">${e}</span><span>${esc(c)}<br><small>${counts[c] ? `${counts[c]} en vivo` : 'Ver artículos'}</small></span></a>`;
       }).join('')}</div>
       ${state.me && state.me.isSeller ? '' : `<div class="section"><a class="sell-banner" href="#/vender"><span class="sb-e">🎙️</span><span class="grow"><b>¿Vendes coleccionables?</b><span class="small block">Haz tus lives aquí: cobro automático y ${(state.config.commissionRate * 100).toLocaleString('es-MX', { maximumFractionDigits: 1 })}% de comisión</span></span>${I.chev}</a></div>`}`;
-    $('#sf').onsubmit = (e) => { e.preventDefault(); const q = e.target.q.value.trim(); if (q) go(`#/buscar?q=${encodeURIComponent(q)}`); };
+    bindSearch($('#sf'));
     const ids = recent.get();
     if (ids.length) {
       api('GET', `/api/listings?ids=${ids.join(',')}`).then((list) => {
@@ -632,14 +706,34 @@
     const q = query.get('q') || '';
     view.innerHTML = `<div class="pagehead"><button class="icon-btn" data-back aria-label="Atrás">${I.back}</button><form class="search" id="sf" role="search">${I.search}<input name="q" value="${esc(q)}" placeholder="Buscar" enterkeyhint="search"></form></div><div id="res"><div class="spinner"></div></div>`;
     bindBack();
-    $('#sf').onsubmit = (e) => { e.preventDefault(); go(`#/buscar?q=${encodeURIComponent(e.target.q.value.trim())}`); };
+    bindSearch($('#sf'));
+    if (q) searches.add(q);
 
     const r = await api('GET', `/api/search?q=${encodeURIComponent(q)}`);
     $('#res').innerHTML = `${q.length >= 2 ? `<div class="section" style="padding-bottom:0"><button class="btn ghost block save-search" id="svs">🔔 Guardar búsqueda "${esc(q)}" y avisarme de nuevos artículos</button></div>` : ''}
       ${r.users.length ? `<div class="section"><h2>Tiendas</h2><div class="list">${r.users.map((u) => `<a class="item" href="#/u/${esc(u.username)}">${avatar(u, 'md')}<div class="grow"><div class="t">${esc(u.displayName)}</div><div class="small muted">@${esc(u.username)}</div></div>${I.chev}</a>`).join('')}</div></div>` : ''}
       ${r.shows.length ? `<div class="section"><h2>Transmisiones</h2></div><div class="grid">${r.shows.map(showCard).join('')}</div>` : ''}
-      ${r.listings.length ? `<div class="section"><h2>Artículos</h2></div><div class="pgrid">${r.listings.map(productCard).join('')}</div>` : ''}
+      ${r.listings.length ? `<div class="section" style="padding-bottom:4px"><h2>Artículos <span class="muted small" id="lcount">${r.listings.length}</span></h2>
+        <div class="filters"><div class="chips" id="sort">${[['rel', 'Relevantes'], ['low', 'Menor precio'], ['high', 'Mayor precio'], ['new', 'Más nuevos']].map(([k, l], i) => `<button class="chip ${i ? '' : 'on'}" data-s="${k}">${l}</button>`).join('')}</div>
+        ${new Set(r.listings.map((l) => l.condition)).size > 1 ? `<div class="chips" id="cond"><button class="chip on" data-c="">Todo</button>${[...new Set(r.listings.map((l) => l.condition))].map((c) => `<button class="chip" data-c="${esc(c)}">${esc(c)}</button>`).join('')}</div>` : ''}
+        <label class="price-max"><span>Hasta</span><input type="range" id="pmax" min="0" max="${Math.max(...r.listings.map((l) => l.price))}" step="100" value="${Math.max(...r.listings.map((l) => l.price))}"><b id="pmaxv">${money(Math.max(...r.listings.map((l) => l.price)))}</b></label></div></div>
+        <div class="pgrid" id="lgrid">${r.listings.map(productCard).join('')}</div>` : ''}
       ${!r.users.length && !r.shows.length && !r.listings.length ? `<div class="section">${empty(`Sin resultados para "${q}"`, I.search)}</div>` : ''}`;
+    if (r.listings.length) {
+      const f = { sort: 'rel', cond: '', max: Infinity };
+      const apply = () => {
+        let list = r.listings.filter((l) => (!f.cond || l.condition === f.cond) && l.price <= f.max);
+        if (f.sort === 'low') list = [...list].sort((a, b) => a.price - b.price);
+        else if (f.sort === 'high') list = [...list].sort((a, b) => b.price - a.price);
+        else if (f.sort === 'new') list = [...list].sort((a, b) => b.createdAt - a.createdAt);
+        $('#lgrid').innerHTML = list.length ? list.map(productCard).join('') : `<div style="grid-column:1/-1">${empty('Nada con esos filtros', I.search)}</div>`;
+        $('#lcount').textContent = list.length === r.listings.length ? r.listings.length : `${list.length} de ${r.listings.length}`;
+      };
+      $('#sort').onclick = (e) => { const b = e.target.closest('[data-s]'); if (!b) return; f.sort = b.dataset.s; $$('#sort .chip').forEach((x) => x.classList.toggle('on', x === b)); apply(); };
+      const cond = $('#cond');
+      if (cond) cond.onclick = (e) => { const b = e.target.closest('[data-c]'); if (!b) return; f.cond = b.dataset.c; $$('#cond .chip').forEach((x) => x.classList.toggle('on', x === b)); apply(); };
+      $('#pmax').oninput = (e) => { const v = Number(e.target.value); f.max = v; $('#pmaxv').textContent = money(v); apply(); };
+    }
     const sv = $('#svs');
     if (sv) sv.onclick = async () => {
       if (!requireLogin()) return;
@@ -3480,6 +3574,55 @@
   }
 
   // ─────────── Mi tienda (vendedor) ───────────
+  /** Meta de ventas del mes: anillo de progreso, mini gráfica de 7 días y lo que falta por día. */
+  function goalCard(g) {
+    const R = 46; const C = 2 * Math.PI * R;
+    const pct = g.pct == null ? 0 : Math.min(100, g.pct);
+    const max7 = Math.max(1, ...g.last7.map((x) => x.amount));
+    const spark = g.last7.map((x, i) => `<i style="--h:${Math.max(6, Math.round((x.amount / max7) * 100))}%;--i:${i}" class="${x.amount ? '' : 'z'}" title="${esc(new Date(x.day).toLocaleDateString('es-MX', { weekday: 'short', day: 'numeric' }))}: ${esc(money(x.amount))}"></i>`).join('');
+    const month = g.month.charAt(0).toUpperCase() + g.month.slice(1);
+    if (!g.goal) {
+      return `<button class="goal-card empty-goal" id="goal-edit"><span class="goal-e">🎯</span><span class="grow"><b>Ponte una meta para ${esc(g.month)}</b><span class="small muted block">Llevas <b class="count" data-money="${g.revenue}">${money(g.revenue)}</b> este mes. Con una meta verás cuánto te falta por día.</span></span>${I.chev}</button>`;
+    }
+    const done = g.revenue >= g.goal;
+    return `<div class="goal-card ${done ? 'done' : ''}">
+      <div class="goal-ring"><svg viewBox="0 0 110 110" aria-hidden="true"><defs><linearGradient id="gg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${done ? '#ffd36b' : '#8b6cff'}"/><stop offset="1" stop-color="${done ? '#2fd18b' : '#ff3b8a'}"/></linearGradient></defs>
+        <circle class="gr-bg" cx="55" cy="55" r="${R}"/><circle class="gr-fg" cx="55" cy="55" r="${R}" stroke="url(#gg)" style="--c:${C.toFixed(1)};--o:${(C * (1 - pct / 100)).toFixed(1)}"/></svg>
+        <div class="gr-c ${g.pct >= 100 ? 'long' : ''}"><b class="count" data-n="${g.pct}">${g.pct}</b><span>%</span></div></div>
+      <div class="grow" style="min-width:0">
+        <div class="row"><b class="grow">${done ? '🏆 ¡Meta cumplida!' : `🎯 Meta de ${esc(month)}`}</b><button class="link-btn small" id="goal-edit">Editar</button></div>
+        <div class="goal-v"><span class="count" data-money="${g.revenue}">${money(g.revenue)}</span> <span class="muted small">de ${money(g.goal)}</span></div>
+        <div class="small muted">${done ? `Superaste tu meta por ${money(g.revenue - g.goal)} · ${pl(g.orders, 'pedido', 'pedidos')}` : `Faltan ${money(g.goal - g.revenue)} · ${pl(g.daysLeft, 'día', 'días')} · ≈ <b>${money(g.perDay)}/día</b>`}</div>
+        <div class="spark" aria-label="Ventas de los últimos 7 días">${spark}</div></div></div>`;
+  }
+  function paintGoal(g) {
+    const box = $('#goal');
+    if (!box) return;
+    box.innerHTML = goalCard(g);
+    $('#goal-edit', box).onclick = () => goalSheet(g);
+    try {
+      if (g.goal && g.revenue >= g.goal && localStorage.getItem('rl-goal-done') !== g.monthKey) {
+        localStorage.setItem('rl-goal-done', g.monthKey);
+        setTimeout(() => { confetti(view); toast('🏆 ¡Cumpliste tu meta del mes!', 'ok', 4000); }, 900);
+      }
+    } catch { /* privado */ }
+  }
+  function goalSheet(g) {
+    const sug = [5000, 10000, 20000, 50000].map((x) => x * 100);
+    const sh = sheet(`<h3>🎯 Meta de ventas de ${esc(g.month)}</h3>
+      <p class="small muted" style="margin-top:0">Cuenta lo pagado en el mes (sin envío). Solo tú la ves.</p>
+      <div class="chips" style="padding:0;margin-bottom:10px">${sug.map((v) => `<button type="button" class="chip" data-v="${v}">${money(v)}</button>`).join('')}</div>
+      <form class="stack" id="gf"><div class="money-in"><input class="in" name="g" inputmode="decimal" placeholder="Ej. 15000" value="${g.goal ? esc(centsToInput(g.goal)) : ''}"></div>
+        <button class="btn primary block">Guardar meta</button>${g.goal ? '<button type="button" class="btn ghost block" id="gclear">Quitar meta</button>' : ''}</form>`);
+    $$('[data-v]', sh.el).forEach((c) => { c.onclick = () => { $('#gf', sh.el).g.value = centsToInput(Number(c.dataset.v)); }; });
+    const save = async (goal) => {
+      try { const r = await api('PATCH', '/api/seller/goal', { goal }); sh.close(); paintGoal(r); toast(goal ? '🎯 Meta guardada' : 'Meta quitada', 'ok'); } catch (err) { fail(err); }
+    };
+    $('#gf', sh.el).onsubmit = (e) => { e.preventDefault(); save(toCents(e.target.g.value || '0')); };
+    const cl = $('#gclear', sh.el);
+    if (cl) cl.onclick = () => save(0);
+  }
+
   async function pageShop() {
     if (!requireLogin()) return;
     const d = await api('GET', '/api/seller/dashboard');
@@ -3487,6 +3630,7 @@
     view.innerHTML = `<div class="pagehead"><h1 style="padding-left:6px">Mi tienda</h1>
         <button class="icon-btn" id="share" aria-label="Compartir">${I.share}</button><a class="icon-btn" href="#/cuenta" aria-label="Ajustes">${I.gear}</a></div>
       <div class="store-head">${avatar(d.user, 'lg')}<h2>${esc(d.user.username)}</h2><a class="muted" href="#/u/${esc(d.user.username)}">Ver perfil ›</a></div>
+      <div id="goal"></div>
       <a class="stats-cta" href="#/tienda/estadisticas"><span class="sc-ic">📊</span><span class="grow"><b>Estadísticas</b><span class="small block">Ventas, artículos estrella, espectadores y seguidores</span></span>${I.chev}</a>
       <div class="kpis">
         <a class="kpi" href="#/tienda/ventas">${I.box}<div class="l">Mis ventas ›</div><div class="v">${d.toShip}</div><div class="s">Por preparar</div></a>
@@ -3521,6 +3665,7 @@
     $('#share').onclick = async () => {
       await shareLink(`/t/${encodeURIComponent(d.user.username)}`, d.user.displayName, 'Mi tienda en Remate Live');
     };
+    paintGoal(d.goal);
     $('#golive').onclick = () => quickLive();
     $$('[data-del]').forEach((b) => { b.onclick = async () => {
       const sh = d.upcoming.find((x) => String(x.id) === b.dataset.del);
@@ -4192,7 +4337,34 @@
     if (!requireLogin()) return;
     const list = await api('GET', '/api/notifications');
     const offerPush = state.config.pushKey && pushSupported() && Notification.permission === 'default';
-    view.innerHTML = `${pageHead('Notificaciones')}${offerPush ? '<div class="section" style="padding-bottom:0"><button class="push-cta" id="pcta">🔔<span class="grow"><b>Activa las notificaciones</b><span class="small block">Entérate al instante de pujas, pagos y envíos, aunque tengas la app cerrada.</span></span>' + I.chev + '</button></div>' : ''}${list.length ? list.map((n) => `<a class="notif ${n.isRead ? '' : 'unread'}" href="${esc(n.link || '#/')}">${n.isRead ? '<span style="width:8px"></span>' : '<i class="d"></i>'}<div class="grow"><div>${esc(n.body)}</div><div class="small muted">${ago(n.createdAt)}</div></div></a>`).join('') : `<div class="section">${empty('Sin notificaciones', I.bell)}</div>`}`;
+    const kindOf = (n) => {
+      const l = n.link || '';
+      if (/^#\/(pedido|pedidos|tienda\/ventas|tienda\/ganancias|ofertas)/.test(l) || /pag|envi|pedido|venta|oferta|reembols/i.test(n.body)) return 'orders';
+      if (/^#\/(show|p\/|pujas|c\/)/.test(l) || /puj|subasta|live|transmi|sorteo|program/i.test(n.body)) return 'live';
+      if (/^#\/(cuenta|admin)/.test(l) || /sesi|contraseña|llave|verificaci|bloque|seguridad/i.test(n.body)) return 'security';
+      return 'other';
+    };
+    const ICON = { orders: '📦', live: '🔴', security: '🔐', other: '🔔' };
+    const day0 = new Date(); day0.setHours(0, 0, 0, 0);
+    const groupOf = (t) => (t >= day0.getTime() ? 'Hoy' : t >= day0.getTime() - 86400000 ? 'Ayer' : t >= day0.getTime() - 6 * 86400000 ? 'Esta semana' : 'Antes');
+    const kinds = [['all', 'Todas'], ['orders', '📦 Pedidos'], ['live', '🔴 Lives y pujas'], ['security', '🔐 Cuenta']];
+    let kind = 'all';
+    const paintList = () => {
+      const rows = list.filter((n) => kind === 'all' || kindOf(n) === kind);
+      let last = '';
+      $('#nlist').innerHTML = rows.length ? rows.map((n, i) => {
+        const g = groupOf(n.createdAt);
+        const head = g !== last ? `<div class="n-group">${g}</div>` : '';
+        last = g;
+        return `${head}<a class="notif ${n.isRead ? '' : 'unread'}" style="--i:${Math.min(i, 12)}" href="${esc(n.link || '#/')}"><span class="n-ic ${kindOf(n)}">${ICON[kindOf(n)]}</span><div class="grow"><div>${esc(n.body)}</div><div class="small muted">${ago(n.createdAt)}</div></div>${n.isRead ? '' : '<i class="d"></i>'}</a>`;
+      }).join('') : `<div class="section">${empty(kind === 'all' ? 'Sin notificaciones' : 'Nada de este tipo por ahora', I.bell)}</div>`;
+    };
+    view.innerHTML = `${pageHead('Notificaciones')}${offerPush ? '<div class="section" style="padding-bottom:0"><button class="push-cta" id="pcta">🔔<span class="grow"><b>Activa las notificaciones</b><span class="small block">Entérate al instante de pujas, pagos y envíos, aunque tengas la app cerrada.</span></span>' + I.chev + '</button></div>' : ''}
+      ${list.length ? `<div class="chips" id="nk">${kinds.map(([k, l]) => { const c = k === 'all' ? list.length : list.filter((n) => kindOf(n) === k).length; return c || k === 'all' ? `<button class="chip ${k === kind ? 'on' : ''}" data-k="${k}">${l}${k === 'all' ? '' : ` · ${c}`}</button>` : ''; }).join('')}</div>` : ''}
+      <div id="nlist"></div>`;
+    paintList();
+    const nk = $('#nk');
+    if (nk) nk.onclick = (e) => { const b = e.target.closest('[data-k]'); if (!b) return; kind = b.dataset.k; $$('#nk .chip').forEach((x) => x.classList.toggle('on', x === b)); paintList(); };
     bindBack();
     const pc = $('#pcta');
     if (pc) pc.onclick = () => pushSheet(() => pageNotifications());

@@ -1167,6 +1167,21 @@ function createMarket({
     return s;
   };
 
+  /**
+   * Búsqueda por palabras: cada palabra debe aparecer en alguna columna, sin importar acentos ni mayúsculas.
+   * Los comodines de LIKE (% y _) que escriba la persona se tratan como texto.
+   */
+  function wordsWhere(q, cols) {
+    const words = norm(String(q || '').slice(0, 60)).split(/\s+/).filter(Boolean).slice(0, 6);
+    const params = [];
+    const sql = words.map((w) => {
+      const like = `%${w.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+      cols.forEach(() => params.push(like));
+      return `(${cols.map((c) => `fold(${c}) LIKE ? ESCAPE '\\'`).join(' OR ')})`;
+    }).join(' AND ');
+    return { sql: sql || '1', params };
+  }
+
   function listShows({ status = 'live', category, q, followingOf, sellerId } = {}) {
     const where = ["s.status != 'store'"];
     const params = [];
@@ -1175,9 +1190,8 @@ function createMarket({
     else if (status === 'active') where.push("s.status IN ('live','scheduled')");
     if (category) { where.push('s.category = ?'); params.push(String(category)); }
     if (q) {
-      where.push('(s.title LIKE ? OR s.description LIKE ? OR u.username LIKE ?)');
-      const like = `%${String(q).slice(0, 60)}%`;
-      params.push(like, like, like);
+      const w = wordsWhere(q, ['s.title', 's.description', 'u.username', 's.category']);
+      where.push(w.sql); params.push(...w.params);
     }
     if (followingOf) { where.push('s.seller_id IN (SELECT seller_id FROM follows WHERE follower_id = ?)'); params.push(followingOf); }
     if (sellerId) { where.push('s.seller_id = ?'); params.push(Number(sellerId)); }
@@ -2279,7 +2293,7 @@ function createMarket({
       if (sellerId) { where.push('seller_id = ?'); params.push(Number(sellerId)); }
     }
     if (category) { where.push('category = ?'); params.push(String(category)); }
-    if (q) { where.push('(title LIKE ? OR description LIKE ?)'); const like = `%${String(q).slice(0, 60)}%`; params.push(like, like); }
+    if (q) { const w = wordsWhere(q, ['title', 'description', 'category', 'condition']); where.push(w.sql); params.push(...w.params); }
     return db.all(`SELECT * FROM listings WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT 200`, ...params).map(listingOut);
   }
 
@@ -4334,6 +4348,7 @@ function createMarket({
          FROM shows s WHERE seller_id = ? AND status = 'ended' ORDER BY ended_at DESC LIMIT 20`, sellerId,
       ).map((s) => ({ ...showOut(s), sold: s.sold, revenue: s.revenue })),
       commissionRate: sellerRate(sellerId),
+      goal: monthGoal(sellerId),
       baseCommissionRate: commissionRate,
       founder: u.founder_at ? { since: u.founder_at, feeUntil: u.fee_until && u.fee_until > now() ? u.fee_until : null } : null,
     };
@@ -4549,12 +4564,63 @@ function createMarket({
   function search(q) {
     q = String(q || '').trim().slice(0, 60);
     if (!q) return { shows: [], listings: [], users: [] };
-    const like = `%${q}%`;
+    const w = wordsWhere(q, ['username', 'display_name']);
     return {
       shows: listShows({ status: 'active', q }),
       listings: listListings({ q }),
-      users: db.all('SELECT * FROM users WHERE username LIKE ? OR display_name LIKE ? LIMIT 20', like, like).map(publicUser),
+      // Solo cuentas activas (nunca borradas ni suspendidas); primero vendedores.
+      users: db.all(`SELECT * FROM users WHERE deleted_at IS NULL AND suspended_at IS NULL AND (${w.sql})
+        ORDER BY seller_at IS NULL, username LIMIT 20`, ...w.params).map(publicUser),
     };
+  }
+
+  /** Sugerencias mientras se escribe: categorías, tiendas y títulos de artículos disponibles. */
+  function suggest(q) {
+    q = String(q || '').trim().slice(0, 40);
+    if (q.length < 2) return { categories: [], users: [], titles: [] };
+    const nq = norm(q);
+    const w = wordsWhere(q, ['title']);
+    const titles = [];
+    for (const r of db.all(`SELECT title FROM listings WHERE status = 'available' AND ${w.sql} ORDER BY id DESC LIMIT 30`, ...w.params)) {
+      if (!titles.some((t) => norm(t) === norm(r.title))) titles.push(r.title);
+      if (titles.length >= 5) break;
+    }
+    const u = wordsWhere(q, ['username', 'display_name']);
+    return {
+      categories: CATEGORIES.filter((c) => norm(c).includes(nq)).slice(0, 3),
+      users: db.all(`SELECT * FROM users WHERE deleted_at IS NULL AND suspended_at IS NULL AND seller_at IS NOT NULL AND (${u.sql}) ORDER BY username LIMIT 3`, ...u.params).map(publicUser),
+      titles,
+    };
+  }
+
+  /** Meta de ventas del mes: lo vendido (pagado) desde el día 1, la meta y cuánto falta por día. */
+  function monthGoal(sellerId) {
+    const u = mustUser(sellerId);
+    const d = new Date(now());
+    const start = new Date(d.getFullYear(), d.getMonth(), 1).getTime();
+    const next = new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime();
+    const OK = "status IN ('paid','shipped','delivered')";
+    const r = db.get(`SELECT COUNT(*) orders, COALESCE(SUM(price * quantity), 0) revenue FROM orders WHERE seller_id = ? AND ${OK} AND paid_at >= ? AND paid_at < ?`, sellerId, start, next);
+    const daysLeft = Math.max(1, Math.ceil((next - now()) / DAY));
+    const goal = u.sales_goal || null;
+    const day0 = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    const last7 = Array.from({ length: 7 }, (_, i) => ({ day: day0 - (6 - i) * DAY, amount: 0 }));
+    for (const o of db.all(`SELECT paid_at, price * quantity amount FROM orders WHERE seller_id = ? AND ${OK} AND paid_at >= ?`, sellerId, last7[0].day)) {
+      for (let i = 6; i >= 0; i--) if (o.paid_at >= last7[i].day) { last7[i].amount += o.amount; break; }
+    }
+    return {
+      month: d.toLocaleDateString('es-MX', { month: 'long' }), monthKey: `${d.getFullYear()}-${d.getMonth() + 1}`,
+      revenue: r.revenue, orders: r.orders, goal, daysLeft,
+      perDay: goal && goal > r.revenue ? Math.ceil((goal - r.revenue) / daysLeft) : 0,
+      pct: goal ? Math.round((r.revenue / goal) * 100) : null, last7,
+    };
+  }
+  function setSalesGoal(sellerId, { goal } = {}) {
+    assertIsSeller(sellerId);
+    const g = goal == null || goal === '' || Number(goal) === 0 ? null : Number(goal);
+    if (g != null && (!Number.isInteger(g) || g < 10000 || g > 10_000_000_00)) fail(400, 'La meta debe ser entre $100 y $10,000,000');
+    db.run('UPDATE users SET sales_goal = ? WHERE id = ?', g, sellerId);
+    return monthGoal(sellerId);
   }
 
   function config() {
@@ -4592,6 +4658,7 @@ function createMarket({
     earnings, withdraw, payout, transferOrder, dashboard, connectOnboarding, connectStatus, connectDashboard,
     changePassword, logoutOthers, listSessions, audit,
     loginTwoFactor, twoFactorSetup, twoFactorEnable, twoFactorDisable, exportData, deleteAccount,
+    suggest, monthGoal, setSalesGoal,
     passkeyRegisterOptions, passkeyRegister, listPasskeys, removePasskey, passkeyLoginOptions, passkeyLogin,
     getOrder, releaseEligible, createTicket, getTicket, listTickets, replyTicket, closeTicket,
     adminUsers, adminResetStrikes, adminTickets, adminHeldOrders, adminResolveOrder, adminSecurity, adminUnlock,

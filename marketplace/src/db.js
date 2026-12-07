@@ -545,6 +545,10 @@ const MIGRATIONS = [
   );
   CREATE INDEX passkeys_user ON passkeys(user_id);
   `,
+  `
+  -- Meta de ventas del mes que se pone cada vendedor (centavos; NULL = sin meta).
+  ALTER TABLE users ADD COLUMN sales_goal INTEGER;
+  `,
 ];
 
 function migrate(raw) {
@@ -565,6 +569,8 @@ function migrate(raw) {
 function open(file) {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
   const raw = new DatabaseSync(file);
+  // fold(x): minúsculas y sin acentos, para buscar "pokemon" y encontrar "Pokémon".
+  raw.function('fold', { deterministic: true }, (x) => (x == null ? null : String(x).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()));
   raw.exec(SCHEMA);
   migrate(raw);
   const cache = new Map();
