@@ -29,7 +29,7 @@ function setEnvVar(envPath, key, value) {
 async function setupStripe({ stripe, publicUrl, envPath, env = {}, apiVersion, log = console.log }) {
   if (!/^https:\/\//.test(publicUrl || '')) throw new Error('PUBLIC_URL debe ser una URL https pública (Stripe no envía webhooks a localhost).');
   const url = `${publicUrl.replace(/\/+$/, '')}/api/stripe/webhook`;
-  const report = { warnings: [], created: [], updated: [] };
+  const report = { warnings: [], created: [], updated: [], disabled: [] };
 
   // 1. Cuenta
   const acct = await stripe.accounts.retrieve();
@@ -73,13 +73,12 @@ async function setupStripe({ stripe, publicUrl, envPath, env = {}, apiVersion, l
     // Cambio de PC o de dirección: el webhook de Remate Live se mueve a la URL nueva (conserva su
     // secreto, así que el .env sigue sirviendo). Solo los marcados app=remate_live; nunca los de otra app.
     const moved = existing.find((w) => w.url !== url && w.metadata?.app === 'remate_live' && w.metadata?.scope === (spec.connect ? 'connect' : 'platform'));
-    if (moved) {
+    // Solo se mueve si tenemos su secreto (Stripe solo lo muestra al crearlo). Si no, se crea uno
+    // nuevo y el viejo de Remate Live se desactiva (no se borra: se puede reactivar en el panel).
+    if (moved && env[spec.envKey]) {
       await stripe.webhookEndpoints.update(moved.id, { url, enabled_events: spec.events, disabled: false });
       report.updated.push(moved.id);
       log(`  Webhook ${spec.label}: movido de ${moved.url} a ${url} (${moved.id})`);
-      if (!env[spec.envKey]) {
-        report.warnings.push(`Falta ${spec.envKey} en .env: en el panel de Stripe abre el webhook ${moved.id} → "Revelar secreto" y cópialo (o copia el .env de la PC anterior).`);
-      }
       continue;
     }
     const created = await stripe.webhookEndpoints.create({
@@ -93,6 +92,11 @@ async function setupStripe({ stripe, publicUrl, envPath, env = {}, apiVersion, l
     setEnvVar(envPath, spec.envKey, created.secret);
     report.created.push(created.id);
     log(`  Webhook ${spec.label}: creado (${created.id}); secreto guardado en .env como ${spec.envKey}`);
+    if (moved && moved.status !== 'disabled') {
+      await stripe.webhookEndpoints.update(moved.id, { disabled: true });
+      report.disabled.push(moved.id);
+      log(`  Webhook ${spec.label} anterior (${moved.url}) desactivado: ${moved.id}`);
+    }
   }
 
   // 4. Otros webhooks de la cuenta que recibirán eventos de Remate Live

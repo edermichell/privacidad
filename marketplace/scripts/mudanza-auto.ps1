@@ -145,12 +145,14 @@ if (-not (Test-Path (Join-Path $tmp '.env')) -or -not (Test-Path (Join-Path $tmp
 
 # Lo propio de esta PC se conserva: direccion publica, puerto, carpeta de datos y TURN.
 $keep = [ordered]@{}
-foreach ($k in 'PUBLIC_URL', 'PORT', 'DATA_DIR', 'TURN_URL') { $v = EnvValue $k; if ($v) { $keep[$k] = $v } }
+# Si ya pusiste claves de Stripe en esta PC, tambien se conservan (sus webhooks ya apuntan aqui).
+foreach ($k in 'PUBLIC_URL', 'PORT', 'DATA_DIR', 'TURN_URL', 'STRIPE_PUBLISHABLE_KEY', 'STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET', 'STRIPE_CONNECT_WEBHOOK_SECRET') { $v = EnvValue $k; if ($v) { $keep[$k] = $v } }
 if (-not $keep['DATA_DIR']) { $keep['DATA_DIR'] = $dataDir }
+$keepRe = '^\s*#?\s*(' + (($keep.Keys | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')\s*='
 $oldLines = Get-Content (Join-Path $tmp '.env') -Encoding UTF8
 $oldUrlLine = $oldLines | Where-Object { $_ -match '^\s*PUBLIC_URL\s*=' } | Select-Object -First 1
 $oldUrl = if ($oldUrlLine) { ($oldUrlLine -replace '^\s*PUBLIC_URL\s*=\s*', '').Trim() } else { '' }
-$merged = @($oldLines | Where-Object { $_ -notmatch '^\s*(DATA_DIR|PUBLIC_URL|PORT|TURN_URL)\s*=' -and $_ -notmatch 'Relevo de video \(TURN\) publicado' })
+$merged = @($oldLines | Where-Object { $_ -notmatch $keepRe -and $_ -notmatch '^\s*(DATA_DIR|PUBLIC_URL|PORT|TURN_URL)\s*=' -and $_ -notmatch 'Relevo de video \(TURN\) publicado' })
 foreach ($k in $keep.Keys) { $merged += "$k=$($keep[$k])" }
 
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'

@@ -96,6 +96,16 @@ if ($Respaldo) {
   $oldLine = $lines | Where-Object { $_ -match '^\s*PUBLIC_URL\s*=' } | Select-Object -First 1
   if ($oldLine) { $oldUrl = ($oldLine -replace '^\s*PUBLIC_URL\s*=\s*', '').Trim() }
   $lines = @($lines | Where-Object { $_ -notmatch '^\s*(DATA_DIR|PUBLIC_URL|PORT|TURN_URL)\s*=' -and $_ -notmatch 'Relevo de video \(TURN\) publicado' })
+  # Si ya habias puesto claves de Stripe en esta PC, se conservan (sus webhooks ya apuntan aqui).
+  $prevEnv = "$envFile.antes-$stamp"
+  if (Test-Path $prevEnv) {
+    $stripeLines = @(Get-Content $prevEnv -Encoding UTF8 | Where-Object { $_ -match '^\s*STRIPE_(PUBLISHABLE_KEY|SECRET_KEY|WEBHOOK_SECRET|CONNECT_WEBHOOK_SECRET)\s*=\s*\S' })
+    if ($stripeLines.Count) {
+      $names = $stripeLines | ForEach-Object { ($_ -split '=')[0].Trim() }
+      $lines = @($lines | Where-Object { $l = $_; -not ($names | Where-Object { $l -match ('^\s*#?\s*' + [regex]::Escape($_) + '\s*=') }) }) + $stripeLines
+      Write-Host 'Se conservan las claves de Stripe que ya tenia esta PC.'
+    }
+  }
   $lines += "PUBLIC_URL=$PublicUrl"
   $lines += "PORT=$PuertoLocal"
   $lines += "DATA_DIR=$dataDir"
