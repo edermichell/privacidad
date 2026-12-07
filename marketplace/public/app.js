@@ -681,10 +681,15 @@
       if (!stage) return;
       const el = document.createElement('div');
       el.className = 'sold-overlay';
-      el.innerHTML = `<div class="sold-card"><div class="sold-word">¡VENDIDO!</div><div class="sold-price">${esc(money(a.currentBid))}</div><div class="sold-who">@${esc(a.leader.username)}</div></div>`;
+      const mine = !!(state.me && a.leader.id === state.me.id);
+      el.innerHTML = mine
+        ? `<div class="win-rays" aria-hidden="true"></div><div class="sold-card win"><div class="win-trophy">🏆</div><div class="sold-word">¡ES TUYO!</div><div class="sold-price">${esc(money(a.currentBid))}</div><div class="sold-who">Lo verás en tu bolsa 🛍️</div></div>`
+        : `<div class="sold-card"><div class="sold-word">¡VENDIDO!</div><div class="sold-price">${esc(money(a.currentBid))}</div><div class="sold-who">@${esc(a.leader.username)}</div></div>`;
+      if (mine) el.classList.add('mine');
       stage.append(el);
-      if (!(state.me && a.leader.id === state.me.id)) confetti(stage);
-      setTimeout(() => el.remove(), 2800);
+      confetti(stage);
+      if (mine) setTimeout(() => confetti(stage), 450);
+      setTimeout(() => el.remove(), mine ? 3600 : 2800);
     }
 
     function renderFlash(changed) {
@@ -1993,14 +1998,13 @@
           if (!isOwner && (!wasRunning || auction.status !== 'running')) upcomingSoon();
           if (isOwner && auction.status === 'running') renderTools();
           if (auction.status === 'sold' && state.me && auction.leader.id === state.me.id) {
+            sfx.win();
+            refreshMe();
+            // Si ya se mostró "¡ES TUYO!", el aviso llega al terminar la celebración.
             const t = document.createElement('div');
             t.className = 'toast-bid';
-            t.textContent = '🏆 ¡Ganaste! Revisa tus pedidos';
-            sfx.win();
-            confetti($('.stage'));
-            $('.stage').append(t);
-            setTimeout(() => t.remove(), 2600);
-            refreshMe();
+            t.textContent = '🏆 ¡Ganaste! Revisa tu bolsa o tus pedidos';
+            setTimeout(() => { const stg = $('.stage'); if (!stg) return; if (!wasRunning) confetti(stg); stg.append(t); setTimeout(() => t.remove(), 2600); }, wasRunning ? 3500 : 0);
           }
           break;
         }
@@ -2178,6 +2182,15 @@
     };
   }
 
+  /** Estallido de corazoncitos al guardar en favoritos. */
+  function heartBurst(el) {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const b = document.createElement('span');
+    b.className = 'heart-burst';
+    b.innerHTML = Array.from({ length: 8 }, (_, i) => `<i style="--a:${i * 45}deg;--d:${(i % 2) * 60}ms">${i % 3 ? '♥' : '✦'}</i>`).join('');
+    el.append(b);
+    setTimeout(() => b.remove(), 900);
+  }
   function confetti(root) {
     if (!root || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const colors = ['#8b6cff', '#ffc53d', '#ff3b4e', '#2fd18b', '#3b82f6', '#ffffff'];
@@ -2274,7 +2287,7 @@
         fv.classList.toggle('on', on);
         fv.setAttribute('aria-pressed', String(on));
         fv.querySelector('span').textContent = r.favorites || '';
-        if (on) { fv.classList.add('pop'); setTimeout(() => fv.classList.remove('pop'), 500); toast('Guardado en favoritos 💜'); }
+        if (on) { fv.classList.add('pop'); setTimeout(() => fv.classList.remove('pop'), 500); heartBurst(fv); toast('Guardado en favoritos 💜'); }
       } catch (e) { fail(e); }
     };
     const ts = $('#tstart');
@@ -3233,20 +3246,19 @@
     const a = await api('GET', `/api/seller/analytics?days=${statsDays}`);
     const t = a.totals;
     const delta = (x, y) => { if (!y) return x ? '<span class="delta up">nuevo</span>' : ''; const p = Math.round(((x - y) / y) * 100); return `<span class="delta ${p >= 0 ? 'up' : 'down'}">${p >= 0 ? '▲' : '▼'} ${Math.abs(p)}%</span>`; };
-    const maxSrc = Math.max(1, ...a.bySource.map((x) => x.amount));
     view.innerHTML = `${pageHead('Estadísticas')}
       <div class="seg" style="margin:4px 16px 0">${[7, 30, 90].map((d) => `<button data-d="${d}" class="${d === a.days ? 'on' : ''}">${d} días</button>`).join('')}</div>
       <div class="section">
         <div class="statgrid">
-          <div class="stat hero"><div class="muted">Ventas</div><div class="v">${money(t.revenue)} ${delta(t.revenue, a.prev.revenue)}</div><div class="small muted">Neto para ti (con envíos, menos comisión): ${money(t.net)} · periodo anterior ${money(a.prev.revenue)}</div></div>
-          <div class="stat"><div class="small muted">Pedidos</div><div class="v">${t.orders}</div><div class="small">${delta(t.orders, a.prev.orders)} <span class="muted">${t.items} artículos</span></div></div>
-          <div class="stat"><div class="small muted">Ticket promedio</div><div class="v">${money(t.avgTicket)}</div></div>
-          <div class="stat"><div class="small muted">Compradores</div><div class="v">${t.buyers}</div><div class="small muted">${t.repeatBuyers} repitieron 🔁</div></div>
-          <div class="stat"><div class="small muted">Seguidores</div><div class="v">${t.followers}</div><div class="small muted">+${t.newFollowers} en el periodo</div></div>
-          <div class="stat"><div class="small muted">Vistas a tus artículos</div><div class="v">${t.views}</div><div class="small muted">${t.views ? `${Math.round((t.items / t.views) * 1000) / 10}% se vende` : 'comparte tus enlaces'}</div></div>
+          <div class="stat hero"><div class="muted">Ventas</div><div class="v"><span class="count" data-money="${t.revenue}">${money(t.revenue)}</span> ${delta(t.revenue, a.prev.revenue)}</div><div class="small muted">Neto para ti (con envíos, menos comisión): ${money(t.net)} · periodo anterior ${money(a.prev.revenue)}</div></div>
+          <div class="stat"><div class="small muted">Pedidos</div><div class="v count" data-n="${t.orders}">${t.orders}</div><div class="small">${delta(t.orders, a.prev.orders)} <span class="muted">${t.items} artículos</span></div></div>
+          <div class="stat"><div class="small muted">Ticket promedio</div><div class="v count" data-money="${t.avgTicket}">${money(t.avgTicket)}</div></div>
+          <div class="stat"><div class="small muted">Compradores</div><div class="v count" data-n="${t.buyers}">${t.buyers}</div><div class="small muted">${t.repeatBuyers} repitieron 🔁</div></div>
+          <div class="stat"><div class="small muted">Seguidores</div><div class="v count" data-n="${t.followers}">${t.followers}</div><div class="small muted">+${t.newFollowers} en el periodo</div></div>
+          <div class="stat"><div class="small muted">Vistas a tus artículos</div><div class="v count" data-n="${t.views}">${t.views}</div><div class="small muted">${t.views ? `${Math.round((t.items / t.views) * 1000) / 10}% se vende` : 'comparte tus enlaces'}</div></div>
         </div>
         <div style="height:12px"></div>${salesChart(a.byDay, `Ventas por día · ${a.days} días`)}
-        ${a.bySource.length ? `<h2>¿Cómo vendes?</h2><div class="src-bars">${a.bySource.map((x) => `<div class="src-row"><span class="src-l">${esc(x.label)}</span><div class="src-bar"><i style="width:${Math.max(4, Math.round((x.amount / maxSrc) * 100))}%"></i></div><b>${money(x.amount)}</b><span class="small muted">${x.orders}</span></div>`).join('')}</div>` : ''}
+        ${a.bySource.length ? `<h2>¿Cómo vendes?</h2><div class="stat donut-card">${donut(a.bySource)}</div>` : ''}
         <h2>🔥 Tus artículos estrella</h2>
         ${a.topListings.length ? `<div class="list">${a.topListings.map((x, i) => `<a class="item" href="#/p/${x.id}"><span class="rank-n">${i + 1}</span><div class="thumb">${thumb(x.image)}</div><div class="grow" style="min-width:0"><div class="t ellipsis">${esc(x.title)}</div><div class="small muted">👁 ${x.views} vistas · ${x.orders} vendido${x.orders === 1 ? '' : 's'}</div></div><b>${money(x.amount)}</b></a>`).join('')}</div>` : empty('Aún no hay ventas ni vistas en este periodo. Comparte tus artículos 🔗', I.bag)}
         <h2>🎥 Tus transmisiones</h2>
@@ -3254,6 +3266,7 @@
       </div>`;
     bindBack();
     $$('.seg [data-d]').forEach((b) => { b.onclick = () => { statsDays = Number(b.dataset.d); pageStats(); }; });
+    bindCharts(view, [a.byDay]);
   }
 
   // ─────────── Inventario: importar desde CSV ───────────
@@ -4716,20 +4729,94 @@
     ['✅ Cierre', 'Hola @{u}, damos por resuelto tu caso. Si necesitas algo más, abre una nueva solicitud. ¡Gracias por comprar en Remate Live!'],
   ];
 
+  /** Gráfica de ventas por día: barras (≤ 31 días) o área suave (más días); al tocar muestra el detalle del día. */
+  let chartSeq = 0;
   function salesChart(days, label = 'Ventas · últimos 14 días') {
+    const W = 340; const H = 150; const top = 14; const bottom = 22;
+    const n = days.length;
     const max = Math.max(1, ...days.map((d) => d.amount));
-    const w = 28;
-    const h = 120;
-    const bars = days.map((d, i) => {
-      const bh = Math.round((d.amount / max) * (h - 18));
-      const label = new Date(d.day).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' });
-      return `<g><title>${esc(label)}: ${esc(money(d.amount))} · ${pl(d.orders, 'pedido', 'pedidos')}</title>
-        <rect x="${i * (w + 6)}" y="${h - bh}" width="${w}" height="${Math.max(bh, 2)}" rx="5" class="${d.amount ? 'bar' : 'bar empty'}"/></g>`;
-    }).join('');
     const total = days.reduce((t, d) => t + d.amount, 0);
-    return `<div class="stat chart"><div class="row"><span class="grow muted">${esc(label)}</span><b>${money(total)}</b></div>
-      <svg viewBox="0 0 ${days.length * (w + 6)} ${h}" role="img" aria-label="Ventas por día">${bars}</svg>
-      <div class="row small muted"><span class="grow">${esc(new Date(days[0].day).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' }))}</span><span>Hoy</span></div></div>`;
+    const avg = total / n;
+    const x = (i) => (n === 1 ? W / 2 : (i / (n - 1)) * (W - 16) + 8);
+    const y = (v) => top + (1 - v / max) * (H - top - bottom);
+    const id = `sc${++chartSeq}`;
+    const fmtDay = (t) => new Date(t).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' });
+    const peak = days.reduce((b, d, i) => (d.amount > days[b].amount ? i : b), 0);
+    let body;
+    if (n <= 31) {
+      const slot = (W - 8) / n; const bw = Math.max(4, Math.min(22, slot - 4));
+      body = days.map((d, i) => {
+        const h = Math.max(d.amount ? 3 : 2, (d.amount / max) * (H - top - bottom));
+        return `<rect class="cb ${d.amount ? '' : 'zero'} ${i === peak && d.amount ? 'peak' : ''}" data-i="${i}" x="${(4 + i * slot + (slot - bw) / 2).toFixed(1)}" y="${(H - bottom - h).toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="${Math.min(6, bw / 2).toFixed(1)}" style="--i:${i}" fill="${d.amount ? `url(#${id}b)` : ''}"/>`;
+      }).join('');
+    } else {
+      // Curva suave (Catmull-Rom → Bézier) con área degradada debajo.
+      const pts = days.map((d, i) => [x(i), y(d.amount)]);
+      let path = `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
+      for (let i = 0; i < pts.length - 1; i++) {
+        const p0 = pts[i - 1] || pts[i]; const p1 = pts[i]; const p2 = pts[i + 1]; const p3 = pts[i + 2] || p2;
+        const c1 = [p1[0] + (p2[0] - p0[0]) / 6, Math.min(H - bottom, p1[1] + (p2[1] - p0[1]) / 6)];
+        const c2 = [p2[0] - (p3[0] - p1[0]) / 6, Math.min(H - bottom, p2[1] - (p3[1] - p1[1]) / 6)];
+        path += ` C${c1[0].toFixed(1)},${c1[1].toFixed(1)} ${c2[0].toFixed(1)},${c2[1].toFixed(1)} ${p2[0].toFixed(1)},${p2[1].toFixed(1)}`;
+      }
+      const area = `${path} L${x(n - 1).toFixed(1)},${H - bottom} L${x(0).toFixed(1)},${H - bottom} Z`;
+      body = `<path class="ca" d="${area}" fill="url(#${id}a)"/><path class="cl" d="${path}" pathLength="1" stroke="url(#${id}l)"/>
+        ${days[peak].amount ? `<circle class="cpk" cx="${x(peak).toFixed(1)}" cy="${y(days[peak].amount).toFixed(1)}" r="4.5"/>` : ''}`;
+    }
+    const avgY = y(avg);
+    return `<div class="stat chart" data-chart="${id}"><div class="row"><span class="grow muted">${esc(label)}</span><b class="count" data-money="${total}">${money(total)}</b></div>
+      <div class="chart-wrap"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}: ${esc(money(total))}" preserveAspectRatio="none">
+        <defs><linearGradient id="${id}b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b59cff"/><stop offset="1" stop-color="#6b4dff"/></linearGradient>
+          <linearGradient id="${id}a" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8b6cff" stop-opacity=".45"/><stop offset="1" stop-color="#8b6cff" stop-opacity="0"/></linearGradient>
+          <linearGradient id="${id}l" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#8b6cff"/><stop offset=".6" stop-color="#ff3b8a"/><stop offset="1" stop-color="#ffb020"/></linearGradient></defs>
+        ${[0.25, 0.5, 0.75].map((f) => `<line class="cg" x1="0" x2="${W}" y1="${(top + f * (H - top - bottom)).toFixed(1)}" y2="${(top + f * (H - top - bottom)).toFixed(1)}"/>`).join('')}
+        ${total ? `<line class="cavg" x1="0" x2="${W}" y1="${avgY.toFixed(1)}" y2="${avgY.toFixed(1)}"/>` : ''}
+        ${body}
+        <line class="ccur" x1="0" x2="0" y1="${top}" y2="${H - bottom}" hidden/>
+      </svg><div class="chart-tip" hidden></div></div>
+      <div class="row small muted"><span class="grow">${esc(fmtDay(days[0].day))}</span>${total ? `<span class="chart-legend"><i></i>promedio ${money(Math.round(avg))}/día</span>` : ''}<span>Hoy</span></div></div>`;
+  }
+  /** Interacción de las gráficas: tocar o pasar el dedo muestra ventas y pedidos de ese día. */
+  function bindCharts(root, series) {
+    $$('[data-chart]', root).forEach((box, k) => {
+      const days = series[k];
+      if (!days) return;
+      const svg = $('svg', box); const tip = $('.chart-tip', box); const cur = $('.ccur', box);
+      const show = (ev) => {
+        const r = svg.getBoundingClientRect();
+        const px = Math.max(0, Math.min(r.width, ev.clientX - r.left));
+        const idx = days.length <= 31 ? Math.min(days.length - 1, Math.floor((px / r.width) * days.length)) : Math.round((px / r.width) * (days.length - 1));
+        const d = days[idx];
+        tip.innerHTML = `<b>${esc(money(d.amount))}</b><span>${esc(new Date(d.day).toLocaleDateString('es-MX', { weekday: 'short', day: 'numeric', month: 'short' }))} · ${pl(d.orders, 'pedido', 'pedidos')}</span>`;
+        tip.hidden = false;
+        const cx = days.length <= 31 ? ((idx + 0.5) / days.length) * r.width : (idx / (days.length - 1)) * r.width;
+        tip.style.left = `${Math.max(54, Math.min(r.width - 54, cx))}px`;
+        const vx = (cx / r.width) * 340;
+        cur.setAttribute('x1', vx); cur.setAttribute('x2', vx); cur.hidden = false;
+        $$('.cb', svg).forEach((b) => b.classList.toggle('hot', Number(b.dataset.i) === idx));
+      };
+      const hide = () => { tip.hidden = true; cur.hidden = true; $$('.cb.hot', svg).forEach((b) => b.classList.remove('hot')); };
+      svg.addEventListener('pointerdown', show);
+      svg.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse' || e.buttons) show(e); });
+      svg.addEventListener('pointerleave', hide);
+      box.addEventListener('pointerup', () => setTimeout(hide, 2200));
+    });
+  }
+  /** Dona animada (por ejemplo, "¿Cómo vendes?"). */
+  function donut(rows, { val = (r) => r.amount, lab = (r) => r.label } = {}) {
+    const total = rows.reduce((t, r) => t + val(r), 0) || 1;
+    const colors = ['#8b6cff', '#ff3b8a', '#ffb020', '#2fd18b', '#3bb6ff', '#ff7a18'];
+    let acc = 0;
+    const segs = rows.map((r, i) => {
+      const f = val(r) / total;
+      const seg = `<circle class="dn-s" r="15.9155" cx="21" cy="21" stroke="${colors[i % colors.length]}" stroke-dasharray="${(f * 100).toFixed(2)} ${(100 - f * 100).toFixed(2)}" stroke-dashoffset="${(25 - acc * 100).toFixed(2)}" style="--i:${i}"/>`;
+      acc += f;
+      return seg;
+    }).join('');
+    const top = rows.reduce((b, r) => (val(r) > val(b) ? r : b), rows[0]);
+    return `<div class="donut"><svg viewBox="0 0 42 42" aria-hidden="true"><circle class="dn-bg" r="15.9155" cx="21" cy="21"/>${segs}</svg>
+      <div class="dn-c"><b>${Math.round((val(top) / total) * 100)}%</b><span>${esc(lab(top))}</span></div></div>
+      <div class="dn-legend">${rows.map((r, i) => `<div><i style="background:${colors[i % colors.length]}"></i><span class="grow">${esc(lab(r))}</span><b>${money(val(r))}</b><span class="small muted">${Math.round((val(r) / total) * 100)}%</span></div>`).join('')}</div>`;
   }
 
   async function pageAdmin({ query } = {}) {
@@ -4769,6 +4856,7 @@
         ${o.paymentsInReview.length || o.disputed.length ? `<h2>⚠️ Pagos que requieren atención</h2><div class="list">${[...o.paymentsInReview.map((p) => ({ ...p, k: 'En revisión' })), ...o.disputed.map((p) => ({ ...p, k: 'Disputa' }))].map((p) => `<div class="item"><div class="grow"><b>Pago #${p.id} · ${money(p.amount)}</b><div class="small muted">${esc(p.paymentIntent || 'sin referencia')}</div></div><span class="pill bad">${p.k}</span></div>`).join('')}</div><p class="small muted">Resuélvelos en el panel de Stripe (reembolso o respuesta a la disputa).</p>` : '<p class="small muted">✅ Sin pagos en revisión ni disputas.</p>'}`;
       const bc = $('#bcast', el);
       if (bc) bc.onclick = broadcastSheet;
+      bindCharts(el, [o.salesByDay]);
       api('GET', '/api/admin/version').then((v) => {
         el.insertAdjacentHTML('beforeend', `<p class="small muted" style="margin-top:14px">🛠️ Versión instalada: <b class="mono">${esc(v.version || 'desconocida')}</b> · en línea desde ${esc(fmtDate(v.startedAt))}</p>`);
       }).catch(() => {});
@@ -5191,7 +5279,32 @@
   ];
   let cleanup = null;
   let navId = 0;
+  // Al tocar una tarjeta, su foto "vuela" a la página del artículo (View Transitions API).
+  let morphNext = false;
+  document.addEventListener('click', (e) => {
+    const card = e.target.closest('a.pcard[href^="#/p/"]');
+    if (!card || !document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const img = card.querySelector('.img');
+    if (!img) return;
+    $$('[style*="view-transition-name"]').forEach((x) => { x.style.viewTransitionName = ''; });
+    img.style.viewTransitionName = 'hero-img';
+    morphNext = true;
+  }, true);
   async function router() {
+    if (morphNext && document.startViewTransition) {
+      morphNext = false;
+      let run;
+      // La página nueva se arma dentro de la transición; si tarda más de 1.5 s, se anima igual.
+      const vt = document.startViewTransition(() => { run = routerInner(true); return Promise.race([run, new Promise((r) => setTimeout(r, 1500))]); });
+      vt.finished.catch(() => {}).finally(() => { const g = $('.gallery', view); if (g) g.style.viewTransitionName = ''; });
+      vt.ready.catch(() => {});
+      await vt.updateCallbackDone.catch(() => {});
+      if (run) await run;
+      return;
+    }
+    return routerInner(false);
+  }
+  async function routerInner(morph) {
     const id = ++navId;
     if (cleanup) { try { cleanup(); } catch (e) { console.error(e); } cleanup = null; }
     closeSheets();
@@ -5203,15 +5316,15 @@
     const m = re.exec(match ? path : '/');
     if (state.me && state.me.mustChangePassword) { page = pageForcePassword; tab = 'account'; }
     else if (state.me && !state.me.isSeller && /^\/tienda/.test(path)) { history.replaceState(null, '', '#/vender'); page = pageSell; tab = 'shop'; }
-    $$('#tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tab));
-    view.innerHTML = '<div class="spinner"></div>';
+    $$('#tabbar a').forEach((a) => { const on = a.dataset.tab === tab; if (on && !a.classList.contains('active')) { a.classList.remove('bounce'); void a.offsetWidth; a.classList.add('bounce'); } a.classList.toggle('active', on); });
+    if (!morph) view.innerHTML = '<div class="spinner"></div>';
     window.scrollTo(0, 0);
     updateBadges();
     try {
       const params = m.slice(1).map((x) => (x === undefined ? undefined : decodeURIComponent(x)));
       const c = await page({ params, query: new URLSearchParams(qs || '') });
       if (id !== navId) { if (typeof c === 'function') c(); return; }
-      view.classList.remove('page-in'); void view.offsetWidth; view.classList.add('page-in');
+      if (morph) { const g = $('.gallery', view); if (g) g.style.viewTransitionName = 'hero-img'; } else { view.classList.remove('page-in'); void view.offsetWidth; view.classList.add('page-in'); }
       const st = $('.stage', view); if (st) st.classList.add('stage-in');
       cleanup = typeof c === 'function' ? c : null;
     } catch (e) {
@@ -5516,7 +5629,56 @@
         io.observe(el);
       });
     };
-    new MutationObserver(() => watch(view)).observe(view, { childList: true, subtree: true });
+    // Números que cuentan desde 0 al aparecer (estadísticas, tablero).
+    const countIo = new IntersectionObserver((entries) => {
+      entries.forEach((en) => {
+        if (!en.isIntersecting) return;
+        countIo.unobserve(en.target);
+        const el = en.target; const isMoney = el.dataset.money != null;
+        const to = Number(isMoney ? el.dataset.money : el.dataset.n);
+        if (!Number.isFinite(to) || to <= 0) return;
+        const first = el.firstChild && el.firstChild.nodeType === 3 ? el.firstChild : null;
+        const set = (v) => { const txt = isMoney ? money(Math.round(v)) : Math.round(v).toLocaleString('es-MX'); if (first) first.nodeValue = txt; else el.textContent = txt; };
+        const t0 = performance.now(); const dur = 900;
+        const step = (t) => { const k = Math.min(1, (t - t0) / dur); set(to * (1 - (1 - k) ** 3)); if (k < 1) requestAnimationFrame(step); };
+        set(0); requestAnimationFrame(step);
+      });
+    }, { threshold: 0.3 });
+    const watchCounts = (root) => root.querySelectorAll('.count:not(.cw)').forEach((el) => { el.classList.add('cw'); countIo.observe(el); });
+    new MutationObserver(() => { watch(view); watchCounts(view); }).observe(view, { childList: true, subtree: true });
+    installPullToRefresh();
+  }
+
+  /** Deslizar hacia abajo para actualizar (útil en la app instalada, donde no hay botón de recargar). */
+  function installPullToRefresh() {
+    const PAGES = /^#\/?(|explorar|pedidos|pujas|notificaciones|favoritos|tienda|tienda\/ventas|c\/.+)$/;
+    let y0 = null; let dy = 0; let busy = false;
+    const ind = document.createElement('div');
+    ind.className = 'ptr'; ind.innerHTML = '<span class="ptr-i">↻</span>'; ind.setAttribute('aria-hidden', 'true');
+    document.body.append(ind);
+    const reset = () => { ind.style.transform = ''; ind.classList.remove('ready', 'pulling'); y0 = null; dy = 0; };
+    document.addEventListener('touchstart', (e) => {
+      if (busy || window.scrollY > 0 || e.touches.length !== 1 || !PAGES.test(location.hash.split('?')[0] || '#/') || document.querySelector('.sheet-bg') || e.target.closest('.hscroll, .chips, .gallery, input, textarea, select')) return;
+      y0 = e.touches[0].clientY;
+    }, { passive: true });
+    document.addEventListener('touchmove', (e) => {
+      if (y0 == null) return;
+      dy = e.touches[0].clientY - y0;
+      if (dy <= 0 || window.scrollY > 0) { reset(); return; }
+      const pull = Math.min(110, dy * 0.5);
+      ind.classList.add('pulling');
+      ind.classList.toggle('ready', pull >= 70);
+      ind.style.transform = `translate(-50%, ${pull}px) rotate(${pull * 3.2}deg)`;
+    }, { passive: true });
+    document.addEventListener('touchend', async () => {
+      if (y0 == null) return;
+      const go2 = Math.min(110, dy * 0.5) >= 70;
+      if (!go2) { reset(); return; }
+      busy = true;
+      ind.classList.add('spin'); ind.style.transform = 'translate(-50%, 70px)';
+      if (navigator.vibrate) navigator.vibrate(10);
+      try { await router(); } finally { busy = false; ind.classList.remove('spin'); reset(); }
+    });
   }
 
   async function boot() {
