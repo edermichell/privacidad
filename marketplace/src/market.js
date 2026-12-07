@@ -704,8 +704,98 @@ function createMarket({
 
   function listSessions(userId, currentToken) {
     const cur = currentToken ? sha256(currentToken) : null;
-    return db.all('SELECT token, created_at, last_seen, ip, user_agent FROM sessions WHERE user_id = ? ORDER BY last_seen DESC LIMIT 20', userId)
-      .map((x) => ({ current: x.token === cur, createdAt: x.created_at, lastSeen: x.last_seen, ip: x.ip, device: x.user_agent }));
+    return db.all('SELECT rowid id, token, created_at, last_seen, ip, user_agent FROM sessions WHERE user_id = ? ORDER BY last_seen DESC LIMIT 20', userId)
+      .map((x) => ({ id: x.id, current: x.token === cur, createdAt: x.created_at, lastSeen: x.last_seen, ip: x.ip, device: x.user_agent }));
+  }
+
+  /** Cierra una sesión concreta de la propia cuenta (por ejemplo, un celular perdido). */
+  function revokeSession(userId, sessionId, currentToken) {
+    const id = Number(sessionId);
+    if (!Number.isInteger(id) || id <= 0) fail(400, 'Sesión no válida');
+    const row = db.get('SELECT rowid id, token, user_agent FROM sessions WHERE rowid = ? AND user_id = ?', id, userId);
+    if (!row) fail(404, 'Esa sesión ya no existe');
+    if (currentToken && row.token === sha256(currentToken)) fail(400, 'Para cerrar esta sesión usa "Cerrar sesión"');
+    db.run('DELETE FROM sessions WHERE rowid = ? AND user_id = ?', id, userId);
+    audit(userId, 'session_revoked', String(row.user_agent || '').slice(0, 120));
+    return { ok: true };
+  }
+
+  /** Actividad de seguridad de la propia cuenta: entradas, intentos fallidos y cambios importantes. */
+  const SECURITY_ACTIONS = ['login', 'login_failed', 'login_locked', '2fa_failed', '2fa_enabled', '2fa_disabled', 'password_changed',
+    'logout_others', 'session_revoked', 'recovery_code_used', 'payout_bank_changed', 'account_unlocked'];
+  function securityActivity(userId) {
+    return db.all(`SELECT action, detail, ip, created_at FROM audit_log WHERE user_id = ? AND action IN (${SECURITY_ACTIONS.map(() => '?').join(',')})
+      ORDER BY id DESC LIMIT 30`, userId, ...SECURITY_ACTIONS)
+      .map((r) => ({ action: r.action, device: r.action === 'login' || r.action === 'session_revoked' ? r.detail : '', ip: r.ip || null, createdAt: r.created_at }));
+  }
+
+  /** "Mis pujas": subastas (en vivo y por tiempo) donde pujó la persona, con su situación. */
+  function myBids(userId) {
+    const rows = db.all(
+      `SELECT a.*, s.status show_status, MAX(b.amount) my_max, MAX(b.created_at) last_bid
+       FROM bids b JOIN auctions a ON a.id = b.auction_id JOIN shows s ON s.id = a.show_id
+       WHERE b.user_id = ? GROUP BY a.id ORDER BY last_bid DESC LIMIT 80`, userId,
+    );
+    const since = now() - 30 * DAY;
+    const out = { active: [], won: [], lost: [] };
+    for (const a of rows) {
+      const timed = a.show_status === 'store';
+      const auto = a.status === 'running' ? db.get('SELECT max_amount FROM auto_bids WHERE auction_id = ? AND user_id = ?', a.id, userId) : null;
+      const item = {
+        ...auctionOut(a),
+        timed,
+        link: timed ? `#/p/${a.listing_id}` : `#/show/${a.show_id}`,
+        myBid: a.my_max,
+        myAuto: auto ? auto.max_amount : null,
+        lastBid: a.last_bid,
+      };
+      if (a.status === 'running') { item.state = a.leader_id === userId ? 'winning' : 'outbid'; out.active.push(item); continue; }
+      if (a.last_bid < since) continue;
+      if (a.status === 'sold' && a.leader_id === userId) {
+        const o = db.get("SELECT id, status FROM orders WHERE buyer_id = ? AND listing_id = ? AND source = 'auction' ORDER BY id DESC LIMIT 1", userId, a.listing_id);
+        out.won.push({ ...item, state: 'won', orderId: o ? o.id : null, orderStatus: o ? o.status : null });
+      } else out.lost.push({ ...item, state: 'lost' });
+    }
+    // Primero lo que termina antes.
+    out.active.sort((x, y) => x.endsAt - y.endsAt);
+    out.won = out.won.slice(0, 20); out.lost = out.lost.slice(0, 20);
+    return out;
+  }
+
+  /** Evento de calendario (.ics) de un show programado: "Agregar a mi calendario". */
+  function showCalendar(showId, publicUrl = '') {
+    const s = mustShow(showId);
+    if (s.status === 'store') fail(404, 'Show no encontrado');
+    const seller = userById(s.seller_id);
+    const t = (ms) => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+    // RFC 5545: escapar \ ; , y saltos de línea; líneas de máximo 75 octetos.
+    const txt = (v) => String(v || '').replace(/[\\;,]/g, (c) => `\\${c}`).replace(/\r?\n/g, '\\n').replace(/[\u0000-\u001f]/g, '');
+    const fold = (line) => {
+      const out = []; let cur = ''; let bytes = 0;
+      for (const ch of line) {
+        const b = Buffer.byteLength(ch);
+        if (bytes + b > (out.length ? 74 : 75)) { out.push(cur); cur = ''; bytes = 0; }
+        cur += ch; bytes += b;
+      }
+      out.push(cur);
+      return out.join('\r\n ');
+    };
+    const start = s.started_at || s.scheduled_at;
+    const link = `${String(publicUrl || '').replace(/\/+$/, '')}/s/${s.id}`;
+    const lines = [
+      'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Remate Live//Shows//ES', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
+      'BEGIN:VEVENT',
+      `UID:show-${s.id}@remate-live`,
+      `DTSTAMP:${t(now())}`,
+      `DTSTART:${t(start)}`,
+      `DTEND:${t(start + 2 * 3600000)}`,
+      `SUMMARY:${txt(`🔴 ${s.title} · @${seller.username} en Remate Live`)}`,
+      `DESCRIPTION:${txt(`${s.description ? `${s.description}\n\n` : ''}Entra al live: ${link}`)}`,
+      `URL:${txt(link)}`,
+      'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${txt(`En 15 minutos: ${s.title}`)}`, 'TRIGGER:-PT15M', 'END:VALARM',
+      'END:VEVENT', 'END:VCALENDAR',
+    ];
+    return { filename: `remate-live-show-${s.id}.ics`, body: lines.map(fold).join('\r\n') + '\r\n' };
   }
 
   function changePassword(userId, { current, next, code } = {}, keepToken, meta = {}) {
@@ -4407,7 +4497,7 @@ function createMarket({
     deleteShow, createSellerInvite, listSellerInvites, revokeSellerInvite, sellerInviteInfo, redeemSellerInvite,
     requestInvoice, markInvoiceIssued, sellerStatement, showLeaderboard, badgesOf,
     makeOffer, respondOffer, buyerOfferAction, listOffers, saveSearch, listSavedSearches, deleteSavedSearch, matchSavedSearches,
-    cardSetup, cardConfirm, cardRemove, autoCharge, retryCharge, secondChanceOptions, offerSecondChance, setShowNotes, setSlowMode, assertAdmin, getQueue, setQueue, hostStats, upcomingItems, hasActiveShow, listMods, setMod, deleteChat, timeoutUser, liftTimeout, showBag,
+    cardSetup, cardConfirm, cardRemove, autoCharge, retryCharge, secondChanceOptions, offerSecondChance, setShowNotes, setSlowMode, assertAdmin, getQueue, setQueue, hostStats, upcomingItems, hasActiveShow, listMods, setMod, deleteChat, timeoutUser, liftTimeout, showBag, revokeSession, securityActivity, myBids, showCalendar,
     banUser, listBans, report, adminOverview, adminReports, resolveReport, suspendUser, adminAudit,
     listNotifications, readNotifications, conversations, thread, sendMessage, search, stop,
     showSeller: (id) => { const s = db.get('SELECT seller_id FROM shows WHERE id = ?', Number(id)); return s ? s.seller_id : null; },

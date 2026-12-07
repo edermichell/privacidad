@@ -1,6 +1,6 @@
 /* Remate Live: permite instalar la app y abrirla sin conexión (solo la interfaz; los datos siempre vienen del servidor). */
-const CACHE = 'remate-shell-v2';
-const SHELL = ['/', '/app.js', '/styles.css', '/icon.svg', '/manifest.webmanifest', '/img/app/icon-192.png', '/img/app/badge-96.png'];
+const CACHE = 'remate-shell-v3';
+const SHELL = ['/', '/app.js', '/styles.css', '/theme.js', '/icon.svg', '/manifest.webmanifest', '/img/app/icon-192.png', '/img/app/badge-96.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

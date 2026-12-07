@@ -240,6 +240,21 @@ function createApp({
   }, { rate: 'sensitive' });
   route('POST', '/api/me/logout-others', ({ user, token }) => market.logoutOthers(user.id, token));
   route('GET', '/api/me/sessions', ({ user, token }) => market.listSessions(user.id, token));
+  route('DELETE', '/api/me/sessions/:id', ({ user, params, token }) => market.revokeSession(user.id, params.id, token), { rate: 'sensitive' });
+  route('GET', '/api/me/security', ({ user }) => ({ events: market.securityActivity(user.id) }));
+  route('GET', '/api/me/bids', ({ user }) => market.myBids(user.id));
+  route('GET', '/api/shows/:id/calendar.ics', ({ params, req, res }) => {
+    limit('api', `ics:${ipOf(req)}`);
+    const origin = publicUrl ? new URL(publicUrl).origin : `http://${req.headers.host || 'localhost'}`;
+    const ics = market.showCalendar(params.id, origin);
+    res.writeHead(200, {
+      'Content-Type': 'text/calendar; charset=utf-8',
+      'Content-Disposition': `attachment; filename="${ics.filename}"`,
+      'Cache-Control': 'no-store',
+    });
+    res.end(ics.body);
+    return undefined;
+  }, pub);
   route('POST', '/api/me/2fa/setup', ({ user }) => market.twoFactorSetup(user.id), { rate: 'sensitive' });
   route('POST', '/api/me/2fa/enable', ({ user, body }) => market.twoFactorEnable(user.id, body), { rate: 'sensitive' });
   route('POST', '/api/me/2fa/disable', ({ user, body }) => market.twoFactorDisable(user.id, body), { rate: 'sensitive' });
@@ -538,7 +553,7 @@ function createApp({
     let raw = fs.readFileSync(file);
     // index.html: los recursos llevan la versión para poder guardarlos en caché sin riesgo.
     if (file.endsWith('index.html')) {
-      raw = Buffer.from(raw.toString('utf8').replace(/(href|src)="\/(app\.js|styles\.css)"/g, `$1="/$2?v=${ASSET_VERSION}"`));
+      raw = Buffer.from(raw.toString('utf8').replace(/(href|src)="\/(app\.js|styles\.css|theme\.js)"/g, `$1="/$2?v=${ASSET_VERSION}"`));
     }
     const entry = {
       mtime: st.mtimeMs, raw, type: MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',

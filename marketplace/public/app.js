@@ -488,6 +488,24 @@
       <div class="cover skel"></div><div class="skel skel-line" style="width:90%;margin-top:10px"></div><div class="skel skel-line" style="width:55%"></div></div>`).join('')}</div>`;
   const EMPTY_ART = new Map([[I.search, 'empty-search'], [I.live, 'empty-live'], [I.cal, 'empty-live']]);
   const empty = (text, icon = I.box) => `<div class="empty"><img class="empty-art" src="/img/${EMPTY_ART.get(icon) || 'empty-box'}.svg" alt="" width="160" height="120"><div>${esc(text)}</div></div>`;
+  // Tema: oscuro (predeterminado), claro o automático (según el sistema). theme.js lo aplica antes de pintar.
+  const theme = (() => {
+    const KEY = 'rl-theme';
+    const mq = matchMedia('(prefers-color-scheme: light)');
+    const get = () => { try { const v = localStorage.getItem(KEY); return v === 'light' || v === 'auto' ? v : 'dark'; } catch { return 'dark'; } };
+    const resolved = () => (get() === 'auto' ? (mq.matches ? 'light' : 'dark') : get());
+    const apply = () => {
+      const v = get();
+      if (v === 'dark') document.documentElement.removeAttribute('data-theme');
+      else document.documentElement.setAttribute('data-theme', v);
+      const meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute('content', resolved() === 'light' ? '#f6f6f9' : '#09090e');
+    };
+    const set = (v) => { try { if (v === 'dark') localStorage.removeItem(KEY); else localStorage.setItem(KEY, v); } catch { /* privado */ } apply(); };
+    if (mq.addEventListener) mq.addEventListener('change', apply);
+    apply();
+    return { get, set, resolved };
+  })();
   const pageHead = (title, right = '') => `<div class="pagehead"><button class="icon-btn" data-back aria-label="Atrás">${I.back}</button><h1>${esc(title)}</h1>${right}</div>`;
   function bindBack(root = view) {
     $$('[data-back]', root).forEach((b) => { b.onclick = () => (history.length > 1 ? history.back() : go('#/')); });
@@ -995,7 +1013,8 @@
       }
       el.innerHTML = `<div class="sched-panel"><div class="muted">Empieza</div><div class="count" id="cd"></div><div class="muted" style="margin-bottom:16px">${esc(fmtDate(show.scheduledAt))}</div>
         ${isOwner ? '<button class="btn live" id="go-live">🔴 Iniciar transmisión</button>'
-          : `<button class="btn ${data.reminded ? 'ghost' : 'light'}" id="remind">${data.reminded ? '✓ Te avisaremos' : '🔔 Recordarme'}</button>`}
+          : `<div class="row" style="gap:8px;justify-content:center;flex-wrap:wrap"><button class="btn ${data.reminded ? 'ghost' : 'light'}" id="remind">${data.reminded ? '✓ Te avisaremos' : '🔔 Recordarme'}</button>
+            <a class="btn ghost" id="ics" href="/api/shows/${showId}/calendar.ics" download>📅 A mi calendario</a></div>`}
         ${show.description ? `<p class="muted small" style="margin-top:16px">${esc(show.description)}</p>` : ''}</div>`;
       const tick = () => { const cd = $('#cd'); if (cd) cd.textContent = show.scheduledAt > Date.now() ? countdown(show.scheduledAt - Date.now()) : 'En breve'; };
       tick();
@@ -2469,6 +2488,41 @@
 
   // ─────────── Pedidos (comprador) ───────────
   let ordersTab = 'pay';
+  /** Mis pujas: subastas abiertas (ganando / te superaron), ganadas y perdidas de los últimos 30 días. */
+  async function pageMyBids() {
+    if (!requireLogin()) return undefined;
+    view.innerHTML = `${pageHead('Mis pujas')}<div class="section">${skeletonGrid(2)}</div>`;
+    bindBack();
+    let r;
+    try { r = await api('GET', '/api/me/bids'); } catch (e) { fail(e); return undefined; }
+    const off = (a) => a.serverNow - Date.now();
+    const row = (a) => {
+      const price = a.currentBid ?? a.startBid;
+      const badge = { winning: '<span class="pill ok">Vas ganando</span>', outbid: '<span class="pill warn">Te superaron</span>', won: '<span class="pill ok">Ganaste</span>', lost: '<span class="pill">No ganaste</span>' }[a.state];
+      const sub = a.state === 'winning' || a.state === 'outbid'
+        ? `Tu puja: ${money(a.myBid)}${a.myAuto ? ` · automática hasta ${money(a.myAuto)}` : ''} · <b class="bid-left" data-ends="${a.endsAt}" data-off="${off(a)}">⏳ ${fmtLeft(a.endsAt - a.serverNow)}</b>`
+        : a.state === 'won' ? `Pagaste ${money(price)}${a.orderStatus === 'pending_payment' ? ' · <b class="warn-t">falta pagar</b>' : ''}` : `Tu puja: ${money(a.myBid)} · se vendió en ${money(price)}`;
+      const href = a.state === 'won' && a.orderId ? `#/pedido/${a.orderId}` : a.link;
+      const cta = a.state === 'outbid' ? `<span class="btn primary sm">Pujar</span>` : a.state === 'won' && a.orderStatus === 'pending_payment' ? '<span class="btn primary sm">Pagar</span>' : I.chev;
+      return `<a class="item bid-item ${a.state}" href="${esc(href)}"><div class="thumb">${thumb(small(a.image), a.category)}</div>
+        <div class="grow" style="min-width:0"><div class="t ellipsis">${esc(a.title)}</div><div class="row" style="gap:6px;margin:2px 0">${badge}<b>${money(price)}</b><span class="small muted">${a.timed ? '⏳ Por tiempo' : '🔴 En vivo'}</span></div>
+        <div class="small muted">${sub}</div></div>${cta}</a>`;
+    };
+    const sec = (title, list, msg) => `<h2>${title}${list.length ? ` <span class="muted small">${list.length}</span>` : ''}</h2>${list.length ? `<div class="list">${list.map(row).join('')}</div>` : `<p class="small muted">${msg}</p>`}`;
+    const outbid = r.active.filter((a) => a.state === 'outbid').length;
+    view.innerHTML = `${pageHead('Mis pujas')}<div class="section">
+      ${outbid ? `<div class="notice warn" style="margin-bottom:12px">⚠️ Te superaron en ${pl(outbid, 'subasta', 'subastas')}. Toca <b>Pujar</b> para recuperarla.</div>` : ''}
+      ${sec('Abiertas', r.active, 'No tienes pujas en subastas abiertas. Entra a un live o a "Terminan pronto" en Explorar.')}
+      ${sec('Ganadas', r.won, 'Aún no ganas subastas en los últimos 30 días.')}
+      ${sec('No ganadas', r.lost, 'Nada por aquí.')}
+      <p class="small muted">Solo tú ves tus pujas y tu máximo automático.</p></div>`;
+    bindBack();
+    const stop = tickEnds();
+    // Se actualiza sola mientras está abierta.
+    const off2 = rtOn((m) => { if (m.type === 'outbid' || (m.type === 'notification' && /subasta|Ganaste|superaron/i.test(m.notification.body))) { stop(); off2(); pageMyBids(); } });
+    return () => { stop(); off2(); };
+  }
+
   async function pageOrders({ query } = {}) {
     if (!requireLogin()) return;
     const paid = query && query.get('pago');
@@ -2497,7 +2551,7 @@
       cancelled: orders.filter((o) => o.status === 'cancelled'),
     };
     const labels = { pay: 'Por pagar', active: 'En proceso', done: 'Entregados', cancelled: 'Cancelados' };
-    view.innerHTML = `<div class="pagehead"><h1 style="padding-left:6px">Mis pedidos</h1></div>
+    view.innerHTML = `<div class="pagehead"><h1 style="padding-left:6px">Mis pedidos</h1><a class="btn ghost sm" href="#/pujas">🔨 Mis pujas</a></div>
       <div class="chips">${Object.keys(labels).map((k) => `<button class="chip ${k === ordersTab ? 'on' : ''}" data-t="${k}">${labels[k]}${groups[k].length ? ` · ${groups[k].length}` : ''}</button>`).join('')}</div>
       <div class="section" id="ol"></div>`;
     $$('.chips .chip').forEach((b) => { b.onclick = () => { ordersTab = b.dataset.t; pageOrders(); }; });
@@ -4205,6 +4259,16 @@
     };
   }
 
+  /** "Chrome en Android", "Safari en iPhone"… a partir del user-agent (solo para mostrar). */
+  function deviceName(ua) {
+    ua = String(ua || '');
+    if (!ua) return 'Dispositivo';
+    const os = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows' : /Mac OS X|Macintosh/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : '';
+    const br = /Edg\//.test(ua) ? 'Edge' : /SamsungBrowser/.test(ua) ? 'Samsung Internet' : /FBAN|FBAV|Instagram/.test(ua) ? 'Facebook/Instagram' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : '';
+    return br && os ? `${br} en ${os}` : br || os || ua.slice(0, 40);
+  }
+  const deviceIcon = (ua) => (/iPhone|Android|Mobile/.test(String(ua || '')) ? '📱' : '💻');
+
   async function pageAccount({ query } = {}) {
     if (!requireLogin()) return;
     const me = await refreshMe();
@@ -4231,6 +4295,7 @@
       <div class="section"><div class="list">
         <a class="item" href="#/notificaciones">${I.bell}<span class="grow">Notificaciones</span>${I.chev}</a>
         <a class="item" href="#/mensajes">${I.chat}<span class="grow">Mensajes</span>${I.chev}</a>
+        <a class="item" href="#/pujas">${I.gavel}<span class="grow">Mis pujas</span>${I.chev}</a>
         <a class="item" href="#/favoritos">${I.heart}<span class="grow">Favoritos</span>${I.chev}</a>
         <a class="item" href="#/ofertas">💬<span class="grow">Ofertas</span>${me.counts.offers ? `<span class="pill warn">${me.counts.offers}</span>` : ''}${I.chev}</a>
         <button class="item btn-item" id="svl">🔔<span class="grow">Búsquedas guardadas</span>${I.chev}</button>
@@ -4241,6 +4306,8 @@
       ${me.staff ? `<h2>Equipo</h2><div class="list"><a class="item staff-cta" href="#/equipo">🎧<span class="grow"><b>Centro de soporte</b><span class="small muted block">${{ support: 'Soporte', finance: 'Finanzas', admin: 'Administración' }[me.staff.role]} · ${me.staff.myOpen} caso${me.staff.myOpen === 1 ? '' : 's'} asignado${me.staff.myOpen === 1 ? '' : 's'}</span></span>${I.chev}</a></div>` : ''}
       <h2>Aplicación</h2>
       <div class="list" id="appsec"></div>
+      <div class="list" style="margin-top:8px"><div class="item theme-item">🎨<span class="grow"><b>Tema</b><span class="small muted block">Cómo se ve la app en este dispositivo</span></span>
+        <div class="seg" id="theme-seg" role="radiogroup" aria-label="Tema">${[['dark', 'Oscuro'], ['light', 'Claro'], ['auto', 'Auto']].map(([v, l]) => `<button type="button" role="radio" data-th="${v}" aria-checked="${theme.get() === v}">${l}</button>`).join('')}</div></div></div>
       <h2>Notificaciones</h2>
       <div class="list"><button class="item btn-item" id="pushb">${I.bell}<span class="grow"><b>Notificaciones en este celular</b><span class="small muted block">${me.pushDevices ? `Activas en ${me.pushDevices} dispositivo${me.pushDevices === 1 ? '' : 's'}` : 'Pujas, pagos, envíos y soporte al instante'}</span></span>${me.pushDevices ? '<span class="pill ok">Activas</span>' : '<span class="pill warn">Activar</span>'}</button></div>
       <h2>Pagos</h2>
@@ -4254,6 +4321,7 @@
         <button class="item btn-item" id="tfa">${I.shield}<span class="grow"><b>Verificación en dos pasos</b><span class="small muted block">${me.twoFactor ? `Activa · ${me.recoveryCodesLeft} códigos de respaldo` : 'Protege tu cuenta y tus retiros'}</span></span><span class="pill ${me.twoFactor ? 'ok' : 'warn'}">${me.twoFactor ? 'Activa' : 'Recomendada'}</span></button>
         <button class="item btn-item" id="pw">${I.lock}<span class="grow">Cambiar contraseña</span>${I.chev}</button>
         <button class="item btn-item" id="ses">${I.device}<span class="grow">Sesiones activas</span>${I.chev}</button>
+        <button class="item btn-item" id="secact">🕑<span class="grow"><b>Actividad de seguridad</b><span class="small muted block">Entradas, intentos fallidos y cambios en tu cuenta</span></span>${I.chev}</button>
       </div>
       <h2>Privacidad</h2>
       <div class="list">
@@ -4266,6 +4334,12 @@
       <button class="btn ghost block" id="lo">Cerrar sesión</button>
       </div>`;
     appMode.accountSection($('#appsec'));
+    $('#theme-seg').onclick = (e) => {
+      const b = e.target.closest('[data-th]');
+      if (!b) return;
+      theme.set(b.dataset.th);
+      $$('[data-th]', $('#theme-seg')).forEach((x) => x.setAttribute('aria-checked', String(x === b)));
+    };
     let banner = me.banner;
     $('#bnb').onclick = async () => {
       const url = await pickImage(1600);
@@ -4301,8 +4375,14 @@
     $('#ses').onclick = () => sessionsSheet(false);
     async function sessionsSheet(alarm) {
       const list = await api('GET', '/api/me/sessions');
-      const s = sheet(`<h3>Sesiones activas</h3>${alarm ? '<p class="small" style="color:var(--warn)">Si no reconoces un acceso, cierra las demás sesiones y cambia tu contraseña de inmediato.</p>' : ''}<div class="list">${list.map((x) => `<div class="item"><div class="grow"><div class="t ellipsis">${esc((x.device || 'Dispositivo').slice(0, 60))}</div><div class="small muted">${esc(x.ip || '')} · ${ago(x.lastSeen || x.createdAt)}</div></div>${x.current ? '<span class="pill ok">Esta</span>' : ''}</div>`).join('')}</div>
+      const s = sheet(`<h3>Sesiones activas</h3>${alarm ? '<p class="small" style="color:var(--warn)">Si no reconoces un acceso, cierra las demás sesiones y cambia tu contraseña de inmediato.</p>' : ''}<div class="list" id="ses-l">${list.map((x) => `<div class="item"><span class="ses-ic">${deviceIcon(x.device)}</span><div class="grow" style="min-width:0"><div class="t ellipsis">${esc(deviceName(x.device))}</div><div class="small muted">${esc(x.ip || '')} · ${ago(x.lastSeen || x.createdAt)}</div></div>${x.current ? '<span class="pill ok">Esta</span>' : `<button class="btn ghost sm" data-rv="${x.id}">Cerrar</button>`}</div>`).join('')}</div>
         <div style="height:12px"></div><button class="btn ghost block" id="lo-all">Cerrar las demás sesiones</button>`);
+      $('#ses-l', s.el).onclick = async (e) => {
+        const b = e.target.closest('[data-rv]');
+        if (!b) return;
+        b.disabled = true;
+        try { await api('DELETE', `/api/me/sessions/${Number(b.dataset.rv)}`); b.closest('.item').remove(); toast('Sesión cerrada en ese dispositivo', 'ok'); } catch (err) { b.disabled = false; fail(err); }
+      };
       $('#lo-all', s.el).onclick = async () => {
         try {
           const r = await api('POST', '/api/me/logout-others');
@@ -4313,6 +4393,22 @@
       };
     }
     if (query && query.get('seguridad')) { history.replaceState(null, '', '#/cuenta'); sessionsSheet(true); }
+    $('#secact').onclick = async () => {
+      let r;
+      try { r = await api('GET', '/api/me/security'); } catch (err) { fail(err); return; }
+      const L = {
+        login: ['✅', 'Inicio de sesión'], login_failed: ['⚠️', 'Contraseña incorrecta'], login_locked: ['⛔', 'Entrada bloqueada por intentos fallidos'],
+        '2fa_failed': ['⚠️', 'Código de verificación incorrecto'], '2fa_enabled': ['🛡️', 'Verificación en dos pasos activada'], '2fa_disabled': ['⚠️', 'Verificación en dos pasos desactivada'],
+        password_changed: ['🔐', 'Contraseña cambiada'], logout_others: ['📴', 'Se cerraron las demás sesiones'], session_revoked: ['📴', 'Sesión cerrada en un dispositivo'],
+        recovery_code_used: ['🔑', 'Se usó un código de respaldo'], payout_bank_changed: ['🏦', 'Cuenta de depósito cambiada'], account_unlocked: ['🔓', 'Cuenta desbloqueada'],
+      };
+      const bad = r.events.filter((e) => /failed|locked/.test(e.action)).length;
+      const sh = sheet(`<h3>Actividad de seguridad</h3>
+        ${bad ? `<p class="small" style="color:var(--warn);margin-top:0">${pl(bad, 'intento fallido', 'intentos fallidos')} recientes. Si no fuiste tú, cambia tu contraseña y activa la verificación en dos pasos.</p>` : '<p class="small muted" style="margin-top:0">Últimos movimientos de seguridad de tu cuenta.</p>'}
+        <div class="list">${r.events.map((e) => { const [ic, t] = L[e.action] || ['•', e.action]; return `<div class="item sec-ev ${/failed|locked|disabled/.test(e.action) ? 'bad' : ''}"><span class="ses-ic">${ic}</span><div class="grow" style="min-width:0"><div class="t">${esc(t)}</div><div class="small muted ellipsis">${e.device ? `${esc(deviceName(e.device))} · ` : ''}${e.ip ? `${esc(e.ip)} · ` : ''}${ago(e.createdAt)}</div></div></div>`; }).join('') || empty('Sin actividad todavía', I.shield)}</div>
+        <div style="height:12px"></div><button class="btn ghost block" id="sa-ses">Ver sesiones activas</button>`);
+      $('#sa-ses', sh.el).onclick = () => { sh.close(); sessionsSheet(bad > 0); };
+    };
 
     $('#tfa').onclick = () => (me.twoFactor ? twoFactorManage() : twoFactorSetup());
     if (query && query.get('activar2fa') && !me.twoFactor) { history.replaceState(null, '', '#/cuenta'); twoFactorSetup(); }
@@ -4950,6 +5046,7 @@
     [/^\/p\/(\d+)$/, pageListing, ''],
     [/^\/u\/([^/]+)$/, pageProfile, ''],
     [/^\/pedidos$/, pageOrders, 'orders'],
+    [/^\/pujas$/, pageMyBids, 'orders'],
     [/^\/pedido\/(\d+)$/, pageOrder, 'orders'],
     [/^\/ayuda$/, pageHelp, 'account'],
     [/^\/favoritos$/, pageFavorites, 'account'],
