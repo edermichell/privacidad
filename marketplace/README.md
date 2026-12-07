@@ -264,6 +264,18 @@ scripts/seed.js      Datos e ilustraciones de demostración
 - Activar pagos: `powershell -ExecutionPolicy Bypass -File scripts\set-stripe-keys.ps1`
 - **Actualizar** a la última versión: `powershell -ExecutionPolicy Bypass -File scripts\update-windows.ps1` (respalda la base, actualiza, reinicia y, si la versión nueva no arranca, regresa sola a la anterior).
 
+### Cambiar de PC (mudanza)
+
+1. **PC vieja**, en la carpeta `marketplace`: `powershell -ExecutionPolicy Bypass -File scripts\mudanza-exportar.ps1`. Detiene la app ahí (para que no queden dos copias) y deja en el Escritorio `remate-mudanza-<fecha>.zip` con `.env` y `data` (base de datos, fotos, secreto del TURN). No toca Tailscale ni Mostrador. *Si la PC vieja no tiene este script, detén la tarea RemateLive y copia a mano `.env` y la carpeta `data` en un .zip con esa misma estructura.*
+2. **PC nueva**: instala Git y Tailscale (misma cuenta), y en Tailscale ponle a la PC el nombre que quieras en el link (p. ej. `remate`). Luego:
+   ```powershell
+   git clone -b claude/zen-thompson-ry4t3m https://github.com/edermichell/privacidad.git $HOME\Documents\privacidad
+   cd $HOME\Documents\privacidad\marketplace
+   powershell -ExecutionPolicy Bypass -File scripts\pc-nueva.ps1 -Respaldo "$HOME\Desktop\remate-mudanza-XXXX.zip"
+   ```
+   Restaura los datos, instala Node y el arranque automático, publica la app en `https://<pc>.<red>.ts.net:8443` (si el 8443 está ocupado no cambia nada), activa el TURN y la actualización automática, y si la dirección cambió **mueve los webhooks de Stripe de Remate Live** a la nueva (`npm run stripe:setup` solo toca los marcados `app=remate_live`; el de Mostrador no). Al final comprueba la app por internet.
+3. Si el link cambió: compártelo de nuevo; quien tenga la app instalada la abre con el link nuevo y vuelve a iniciar sesión (cuentas y datos son los mismos). Borra el .zip: contiene tus claves.
+
 ### Relevo de video (TURN)
 
 El video va directo del celular del vendedor al de cada espectador. En algunas redes (datos móviles con NAT estricto, Wi-Fi de oficina u hotel) esa conexión directa no pasa y el espectador no ve la cámara. Para esos casos la app trae **su propio servidor TURN**: el video se reenvía por tu PC solo cuando la conexión directa falla (la mayoría sigue yendo directo).

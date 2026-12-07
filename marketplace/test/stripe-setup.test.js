@@ -54,6 +54,14 @@ test('stripe:setup crea los webhooks una sola vez, guarda secretos y avisa de Mo
   const r2 = await setupStripe({ stripe, publicUrl: 'https://remate.example', envPath, env: { STRIPE_WEBHOOK_SECRET: 'x', STRIPE_CONNECT_WEBHOOK_SECRET: 'y' }, log: quiet });
   assert.equal(r2.created.length, 0);
   assert.equal(stripe.endpoints.length, 3);
+  // Cambio de PC: los webhooks de Remate Live se mueven a la URL nueva (sin duplicar); el de Mostrador no se toca.
+  const mostrador = JSON.stringify(stripe.endpoints[0]);
+  const r3 = await setupStripe({ stripe, publicUrl: 'https://pc-nueva.example:8443', envPath, env: { STRIPE_WEBHOOK_SECRET: 'x', STRIPE_CONNECT_WEBHOOK_SECRET: 'y' }, log: quiet });
+  assert.equal(r3.created.length, 0);
+  assert.deepEqual(r3.updated, ['we_1', 'we_2']);
+  assert.equal(stripe.endpoints.length, 3);
+  assert.ok(stripe.endpoints.slice(1).every((e) => e.url === 'https://pc-nueva.example:8443/api/stripe/webhook'));
+  assert.equal(JSON.stringify(stripe.endpoints[0]), mostrador);
   await assert.rejects(setupStripe({ stripe, publicUrl: 'http://localhost:3000', envPath, log: quiet }), /https/);
   fs.rmSync(dir, { recursive: true, force: true });
 });

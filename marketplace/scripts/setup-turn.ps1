@@ -41,7 +41,10 @@ Write-Host "Equipo: $tsHost  |  app en 127.0.0.1:$appPort"
 
 # 1. Puerto libre
 Step "Revisando que el puerto $PublicPort de Funnel este libre"
+# En Windows PowerShell, un aviso de tailscale por stderr no debe detener el script.
+$ErrorActionPreference = 'Continue'
 $statusJson = & $tsExe serve status --json 2>$null | Out-String
+$ErrorActionPreference = 'Stop'
 $target = "127.0.0.1:$LocalPort"
 $already = $false
 if ($statusJson.Trim()) {

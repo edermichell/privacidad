@@ -1,7 +1,7 @@
 'use strict';
 // Configura Stripe para Remate Live con la clave del servidor:
 //   1. Revisa la cuenta (cobros, transferencias, OXXO, Connect).
-//   2. Crea (o actualiza) los dos webhooks: plataforma y Connect.
+//   2. Crea (o actualiza) los dos webhooks: plataforma y Connect. Si cambió PUBLIC_URL (otra PC), los mueve.
 //   3. Guarda sus secretos en .env.
 //   4. Avisa si otros webhooks de la misma cuenta (p. ej. Mostrador) también recibirán estos eventos.
 // Uso: npm run stripe:setup        (requiere STRIPE_SECRET_KEY y PUBLIC_URL en .env)
@@ -67,6 +67,18 @@ async function setupStripe({ stripe, publicUrl, envPath, env = {}, apiVersion, l
       log(`  Webhook ${spec.label}: ya existe (${found.id})`);
       if (!env[spec.envKey]) {
         report.warnings.push(`Falta ${spec.envKey} en .env y Stripe solo muestra el secreto al crearlo: en el panel abre el webhook ${found.id} → "Revelar secreto" y cópialo.`);
+      }
+      continue;
+    }
+    // Cambio de PC o de dirección: el webhook de Remate Live se mueve a la URL nueva (conserva su
+    // secreto, así que el .env sigue sirviendo). Solo los marcados app=remate_live; nunca los de otra app.
+    const moved = existing.find((w) => w.url !== url && w.metadata?.app === 'remate_live' && w.metadata?.scope === (spec.connect ? 'connect' : 'platform'));
+    if (moved) {
+      await stripe.webhookEndpoints.update(moved.id, { url, enabled_events: spec.events, disabled: false });
+      report.updated.push(moved.id);
+      log(`  Webhook ${spec.label}: movido de ${moved.url} a ${url} (${moved.id})`);
+      if (!env[spec.envKey]) {
+        report.warnings.push(`Falta ${spec.envKey} en .env: en el panel de Stripe abre el webhook ${moved.id} → "Revelar secreto" y cópialo (o copia el .env de la PC anterior).`);
       }
       continue;
     }
