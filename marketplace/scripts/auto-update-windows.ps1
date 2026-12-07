@@ -166,6 +166,10 @@ try {
       if (Restart-App) { Log 'App iniciada de nuevo.'; Notify 'La app se habia detenido y se reinicio sola.' }
       else { Log 'La app sigue sin responder. Revisa data\server.log'; Notify 'La app no responde y no se pudo reiniciar sola. Revisa la PC.' }
     }
+    # Mudanza entre PCs (solo si existe mudanza.json; ver scripts\mudanza-auto.ps1).
+    if (Test-Path (Join-Path $AppDir 'mudanza.json')) {
+      & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $AppDir 'scripts\mudanza-auto.ps1') -Port $Port 2>&1 | Out-Null
+    }
     exit 0
   }
 

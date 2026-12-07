@@ -16,7 +16,10 @@
 # Para volver a encender Remate Live en esta PC:  Enable-ScheduledTask RemateLive; Start-ScheduledTask RemateLive
 
 param(
-  [string]$Destino = [Environment]::GetFolderPath('Desktop')
+  [string]$Destino = [Environment]::GetFolderPath('Desktop'),
+  # Lo usa la mudanza automatica (scripts\mudanza-auto.ps1): no detiene la tarea de actualizacion
+  # que la esta ejecutando; ella misma la desactiva cuando el envio termina bien.
+  [switch]$Auto
 )
 
 $ErrorActionPreference = 'Stop'
@@ -39,7 +42,8 @@ if (-not (Test-Path (Join-Path $dataDir 'remate.db'))) { throw "No encuentro la 
 
 # 1. Detener la app (y que no se vuelva a iniciar sola)
 Step 'Deteniendo Remate Live en esta PC'
-foreach ($t in 'RemateLive-AutoUpdate', 'RemateLive') {
+$tasks = if ($Auto) { @('RemateLive') } else { @('RemateLive-AutoUpdate', 'RemateLive') }
+foreach ($t in $tasks) {
   if (Get-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue) {
     Stop-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue
     Disable-ScheduledTask -TaskName $t | Out-Null
@@ -56,7 +60,7 @@ $stamp = Get-Date -Format 'yyyyMMdd-HHmm'
 $tmp = Join-Path $env:TEMP "remate-mudanza-$stamp"
 New-Item -ItemType Directory -Force -Path (Join-Path $tmp 'data') | Out-Null
 Copy-Item $envFile (Join-Path $tmp '.env')
-$skip = @('backups', 'server.log', 'server.log.1', 'auto-update.log', 'auto-update-failed.txt')
+$skip = @('backups', 'server.log', 'server.log.1', 'auto-update.log', 'auto-update-failed.txt', 'mudanza-salida', 'mudanza-entrada', 'mudanza-enviada.txt', 'mudanza-recibida.txt', 'mudanza-intentos.txt')
 Get-ChildItem -Force $dataDir | Where-Object { $skip -notcontains $_.Name } | ForEach-Object {
   Copy-Item $_.FullName (Join-Path $tmp 'data') -Recurse -Force
 }
@@ -68,6 +72,7 @@ Remove-Item $tmp -Recurse -Force
 $db = Get-Item (Join-Path $dataDir 'remate.db')
 $fotos = @(Get-ChildItem (Join-Path $dataDir 'uploads') -File -ErrorAction SilentlyContinue).Count
 $size = [math]::Round((Get-Item $zip).Length / 1MB, 1)
+if ($Auto) { Write-Output $zip; exit 0 }
 Write-Host "`nListo: $zip ($size MB)" -ForegroundColor Green
 Write-Host "  Base de datos: $([math]::Round($db.Length / 1MB, 1)) MB  |  Fotos: $fotos"
 Write-Host "`nSiguiente paso: copia ese archivo a la PC nueva (USB, Taildrop o tu nube personal)." -ForegroundColor Yellow

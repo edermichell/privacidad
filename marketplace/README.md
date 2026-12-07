@@ -274,6 +274,7 @@ scripts/seed.js      Datos e ilustraciones de demostración
    powershell -ExecutionPolicy Bypass -File scripts\pc-nueva.ps1    # busca solo el remate-mudanza-*.zip en Escritorio, Descargas o Documentos
    ```
    Restaura los datos, instala Node y el arranque automático, publica la app en `https://<pc>.<red>.ts.net:8443` (si el 8443 está ocupado no cambia nada), activa el TURN y la actualización automática, y si la dirección cambió **mueve los webhooks de Stripe de Remate Live** a la nueva (`npm run stripe:setup` solo toca los marcados `app=remate_live`; el de Mostrador no). Al final comprueba la app por internet.
+**Mudanza automática (sin tocar las PCs):** con `mudanza.json` en el repositorio (`{"origen": "server", "destino": "servidor"}`, nombres de Tailscale), la actualización automática de cada PC ejecuta `scripts\mudanza-auto.ps1`. Cuando la PC vieja está encendida y la nueva en línea, la vieja empaqueta sus datos, se los envía por Taildrop (cifrado, dentro de tu red) y se apaga (sin tocar Mostrador). La nueva los restaura **solo si su base no tiene ninguna cuenta**, conserva su dirección y su TURN, regresa todo si la app no arranca, mueve los webhooks de Stripe de Remate Live, borra el .zip y avisa a los administradores. Todo queda en `data\auto-update.log` con la marca `[mudanza]`.
 3. Si el link cambió: compártelo de nuevo; quien tenga la app instalada la abre con el link nuevo y vuelve a iniciar sesión (cuentas y datos son los mismos). Borra el .zip: contiene tus claves.
 
 ### Relevo de video (TURN)
