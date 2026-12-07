@@ -5,22 +5,26 @@
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const COP = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 });
-  const NUM = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 2 });
-  const money = (v) => COP.format(Number(v) || 0);
-  const USD = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  const usd = (v) => USD.format(Number(v) || 0).replace('US$', 'US$ ');
+  const MXN = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN', minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const NUM = new Intl.NumberFormat('es-MX', { maximumFractionDigits: 2 });
+  const money = (v) => MXN.format(Number(v) || 0);
+  const USD = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const usd = (v) => USD.format(Number(v) || 0);
   const numf = (v) => (v === null || v === undefined || v === '' ? '' : NUM.format(Number(v)));
   const pct = (v) => (Number.isFinite(v) ? NUM.format(Math.round(v * 1000) / 10) + ' %' : '—');
   const hoy = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
   const mesActual = () => hoy().slice(0, 7);
+  const HONOR = 'Honorarios (servicios profesionales)', ASIM = 'Asimilados a salarios';
+  const ESTADOS_MX = ['Aguascalientes', 'Baja California', 'Baja California Sur', 'Campeche', 'Chiapas', 'Chihuahua', 'Ciudad de México', 'Coahuila', 'Colima', 'Durango', 'Estado de México', 'Guanajuato', 'Guerrero', 'Hidalgo', 'Jalisco', 'Michoacán', 'Morelos', 'Nayarit', 'Nuevo León', 'Oaxaca', 'Puebla', 'Querétaro', 'Quintana Roo', 'San Luis Potosí', 'Sinaloa', 'Sonora', 'Tabasco', 'Tamaulipas', 'Tlaxcala', 'Veracruz', 'Yucatán', 'Zacatecas'];
+  const MOTIVOS_BAJA = ['Renuncia voluntaria', 'Despido justificado (art. 47 LFT)', 'Despido injustificado', 'Mutuo acuerdo', 'Terminación de contrato por tiempo determinado u obra'];
+  const lugarEmpresa = () => [S.config.ciudad, S.config.estado].filter(Boolean).join(', ');
   const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
   const MES_CORTO = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
-  const fdate = (d) => (d ? new Date(d + 'T00:00:00').toLocaleDateString('es-CO', { day: '2-digit', month: 'short', year: 'numeric' }) : '');
-  const flarga = (d) => (d ? new Date(d + 'T00:00:00').toLocaleDateString('es-CO', { day: 'numeric', month: 'long', year: 'numeric' }) : '________');
+  const fdate = (d) => (d ? new Date(d + 'T00:00:00').toLocaleDateString('es-MX', { day: '2-digit', month: 'short', year: 'numeric' }) : '');
+  const flarga = (d) => (d ? new Date(d + 'T00:00:00').toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric' }) : '________');
   const fperiodo = (p) => { const [y, m] = p.split('-'); return `${MESES[Number(m) - 1]} ${y}`; };
   const diasHasta = (d) => Math.round((new Date(d + 'T00:00:00') - new Date(hoy() + 'T00:00:00')) / 864e5);
-  const fts = (ms) => new Date(ms).toLocaleString('es-CO', { dateStyle: 'medium', timeStyle: 'short' });
+  const fts = (ms) => new Date(ms).toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short' });
   const sum = (arr, k) => arr.reduce((a, r) => a + (Number(typeof k === 'function' ? k(r) : r[k]) || 0), 0);
 
   const S = { schema: null, config: {}, cache: {}, opc: {}, yo: null, idle: null };
@@ -332,7 +336,7 @@
       <p class="small muted">Cree el acceso de su empresa. Con estos datos se ingresará al sistema.</p>
       <form id="f-inst" autocomplete="off">
         <label>Razón social<input name="razon_social" value="IMPULSO CAPITAL CIUDADANO S.A.S." required></label>
-        <label>Número de empresa (NIT)<input name="numero" required placeholder="Ej.: 901234567-8" inputmode="text"></label>
+        <label>Número de empresa (RFC)<input name="numero" required placeholder="Ej.: ICC250101AB1" autocapitalize="characters"></label>
         <label>Contraseña<input name="clave" type="password" required autocomplete="new-password" minlength="10"></label>
         <label>Repita la contraseña<input name="clave2" type="password" required autocomplete="new-password"></label>
         <label>Código de instalación<input name="codigo" required inputmode="numeric" placeholder="6 dígitos que aparecen en la consola del servidor"></label>
@@ -359,7 +363,7 @@
       ${cabeceraAuth('Sistema de gestión empresarial')}
       ${aviso ? `<div class="alerta info">${esc(aviso)}</div>` : ''}
       <form id="f-login">
-        <label>Número de empresa<input name="numero" required autocomplete="organization" placeholder="NIT de la empresa"></label>
+        <label>Número de empresa<input name="numero" required autocomplete="organization" placeholder="RFC de la empresa" autocapitalize="characters"></label>
         <label>Usuario<input name="usuario" autocomplete="username" placeholder="Vacío = administrador principal" autocapitalize="none" spellcheck="false"></label>
         <label>Contraseña<input name="clave" type="password" required autocomplete="current-password"></label>
         <label class="check"><input type="checkbox" id="ver"> Mostrar contraseña</label>
@@ -510,7 +514,7 @@
   let refresco = null;
   // Búsqueda global
   function buscarTodo() {
-    const m = modal('Buscar en todo el sistema', `<input type="search" id="bq" placeholder="Nombre, cédula, NIT, número de cobro, contrato…" autocomplete="off"><div id="br" style="margin-top:12px"><p class="small muted">Escriba al menos 2 letras. Solo aparecen los módulos a los que tiene acceso.</p></div>`);
+    const m = modal('Buscar en todo el sistema', `<input type="search" id="bq" placeholder="Nombre, CURP, RFC, número de cobro, contrato…" autocomplete="off"><div id="br" style="margin-top:12px"><p class="small muted">Escriba al menos 2 letras. Solo aparecen los módulos a los que tiene acceso.</p></div>`);
     const inp = $('#bq', m.el), out = $('#br', m.el);
     let t, ultimo = '';
     inp.addEventListener('input', () => {
@@ -645,8 +649,10 @@
       d1: peso('d1'), d7: peso('d7'), enLinea: ultM && ultM.en_linea && clave ? ultM.datos[clave] : null, clave, ultM,
       disponibilidad: m24.length ? m24.filter((x) => x.en_linea).length / m24.length : NaN };
   }
-  // Convierte a pesos: COP tal cual, USD con la TRM; otras monedas no se suman
-  const aCOP = (v, moneda, trm) => (moneda === 'COP' ? v : moneda === 'USD' && trm ? v * trm : null);
+  // Convierte a pesos mexicanos: MXN tal cual, USD con el tipo de cambio configurado; otras monedas no se suman
+  const aCOP = (v, moneda, trm) => (moneda === 'MXN' ? v : moneda === 'USD' && trm ? v * trm : null);
+  // Busca la cuenta del catálogo por su código (4102, 6113…)
+  const cta = (codigo) => def('movimientos').fields.find((f) => f.k === 'categoria').options.find((o) => o.startsWith(codigo + ' ')) || codigo;
   const porMoneda = (rows, k) => { const o = {}; for (const r of rows) o[r.moneda] = (o[r.moneda] || 0) + (Number(r[k]) || 0); return o; };
   const fmtMonedas = (o) => Object.entries(o).filter(([, v]) => Math.abs(v) > 0.004).map(([m, v]) => `${esc(m)} ${NUM.format(Math.round(v * 100) / 100)}`).join(' · ') || '—';
   function resumenTienda(t, n) {
@@ -741,7 +747,7 @@
           <p class="small muted">Pase el cursor sobre una barra para ver el valor. El detalle por cuenta está en Contabilidad → Estado de resultados.</p></div>` : ''}
         <div class="card"><h2>⚠️ Alertas y vencimientos</h2>
           ${alertas.length ? `<ul class="lista">${alertas.slice(0, 12).map((a) => `<li><a href="${a[2]}">${esc(a[1])}</a></li>`).join('')}</ul>` : '<p class="muted">Todo al día. No hay vencimientos en los próximos 30 días.</p>'}
-          ${cumple.length ? `<h3 style="margin-top:16px">🎂 Cumpleaños del mes</h3><ul class="lista">${cumple.map((e) => `<li><span>${esc(e.nombres)} ${esc(e.apellidos)}</span><span class="muted">${esc(new Date(e.fecha_nacimiento + 'T00:00:00').toLocaleDateString('es-CO', { day: 'numeric', month: 'long' }))}</span></li>`).join('')}</ul>` : ''}
+          ${cumple.length ? `<h3 style="margin-top:16px">🎂 Cumpleaños del mes</h3><ul class="lista">${cumple.map((e) => `<li><span>${esc(e.nombres)} ${esc(e.apellidos)}</span><span class="muted">${esc(new Date(e.fecha_nacimiento + 'T00:00:00').toLocaleDateString('es-MX', { day: 'numeric', month: 'long' }))}</span></li>`).join('')}</ul>` : ''}
         </div>
       </div>
       <div class="cols-2">
@@ -807,22 +813,23 @@
   // Libro diario a doble partida (para importar en el programa del contador)
   async function exportarDiario(rows, etiqueta) {
     const ter = (id) => (S.opc.terceros || []).find((t) => t.id === id) || {};
-    const caja = (r) => (r.medio_pago === 'Efectivo' ? ['110505', 'Caja general'] : ['111005', 'Bancos']);
-    const cta = (cat) => { const m = String(cat || '').match(/^(\d+)\s+(.*)$/); return m ? [m[1], m[2]] : ['', cat || '']; };
+    // [cuenta propia, nombre, código agrupador SAT (nivel mayor)]
+    const caja = (r) => (r.medio_pago === 'Efectivo' ? ['1101', 'Caja', '101'] : ['1102', 'Bancos', '102']);
+    const cta = (cat) => { const m = String(cat || '').match(/^(\d+)\s+(.*)$/); const c = m ? m[1] : ''; return [c, m ? m[2] : cat || '', c === '4201' ? '702' : c.startsWith('4') ? '401' : c === '7010' ? '701' : '601']; };
     const out = [];
     for (const r of [...rows].sort((a, b) => (a.fecha || '').localeCompare(b.fecha || ''))) {
       const t = ter(r.tercero_id), v = Number(r.valor) || 0, iva = Number(r.iva) || 0, ret = Number(r.retencion) || 0, neto = v + iva - ret;
       const comp = r.comprobante || `MOV-${r.id}`;
-      const L = (c, d, cr) => out.push([r.fecha, comp, c[0], c[1], t.identificacion || '', t.nombre || '', r.descripcion, d ? Math.round(d * 100) / 100 : '', cr ? Math.round(cr * 100) / 100 : '']);
+      const L = (c, d, cr) => out.push([r.fecha, comp, c[0], c[1], c[2], t.identificacion || '', t.nombre || '', r.descripcion, d ? Math.round(d * 100) / 100 : '', cr ? Math.round(cr * 100) / 100 : '']);
       if (r.tipo === 'Ingreso') {
-        L(caja(r), neto, 0); if (ret) L(['135515', 'Retención en la fuente (anticipo)'], ret, 0);
-        L(cta(r.categoria), 0, v); if (iva) L(['240805', 'IVA generado'], 0, iva);
+        L(caja(r), neto, 0); if (ret) L(['1130', 'Impuestos retenidos por clientes (a favor)', '113'], ret, 0);
+        L(cta(r.categoria), 0, v); if (iva) L(['2080', 'IVA trasladado cobrado', '208'], 0, iva);
       } else {
-        L(cta(r.categoria), v, 0); if (iva) L(['240810', 'IVA descontable'], iva, 0);
-        if (ret) L(['236540', 'Retención en la fuente por pagar'], 0, ret); L(caja(r), 0, neto);
+        L(cta(r.categoria), v, 0); if (iva) L(['1180', 'IVA acreditable pagado', '118'], iva, 0);
+        if (ret) L(['2160', 'Impuestos retenidos por pagar (ISR / IVA)', '216'], 0, ret); L(caja(r), 0, neto);
       }
     }
-    csv(`libro-diario-${etiqueta || 'todo'}.csv`, ['Fecha', 'Comprobante', 'Cuenta', 'Nombre de la cuenta', 'NIT tercero', 'Tercero', 'Descripción', 'Débito', 'Crédito'], out);
+    csv(`libro-diario-${etiqueta || 'todo'}.csv`, ['Fecha', 'Póliza', 'Cuenta', 'Nombre de la cuenta', 'Código agrupador SAT', 'RFC tercero', 'Tercero', 'Concepto', 'Cargo', 'Abono'], out);
     toast(`Exportadas ${out.length} líneas (débitos = créditos). Revíselas con su contador.`);
   }
 
@@ -844,7 +851,7 @@
         <div class="card"><h2>Entradas y salidas por semana</h2>${graficoBarras(w.map((x) => x.desde), [{ nombre: 'Entradas', clase: 's1', valores: w.map((x) => x.entradas) }, { nombre: 'Salidas', clase: 's2', valores: w.map((x) => x.salidas) }], { titulo: 'Entradas y salidas de caja por semana', etiqueta: (x) => `${Number(x.slice(8))}/${Number(x.slice(5, 7))}`, periodo: (x) => `Semana del ${fdate(x)}`, cadaN: w.length > 13 ? 2 : 0 })}</div>
         <div class="tabla-wrap"><table><thead><tr><th>Semana</th><th class="num">Saldo inicial</th><th class="num">Entradas</th><th class="num">Salidas</th><th class="num">Saldo final</th><th></th></tr></thead><tbody>
         ${w.map((x, i) => `<tr><td>${esc(fdate(x.desde))} – ${esc(fdate(x.hasta))}</td><td class="num">${money(x.inicial)}</td><td class="num" style="color:var(--ok)">${money(x.entradas)}</td><td class="num" style="color:var(--bad)">${money(x.salidas)}</td><td class="num"><b style="color:var(--${x.final >= 0 ? 'text' : 'bad'})">${money(x.final)}</b></td><td>${x.items.length ? `<button class="sm" data-sem="${i}">Detalle (${x.items.length})</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
-        <p class="small muted">Seguro: cobros y cuentas por pagar registrados, prima y cesantías pendientes, nómina (según la última liquidada) y PILA. Estimado: promedio de los últimos 3 meses de ingresos de plataformas y de gastos habituales. Es una guía para decidir, no una garantía.</p>`;
+        <p class="small muted">Seguro: cobros y cuentas por pagar registrados, aguinaldo, prima vacacional y PTU pendientes, nómina (según la última liquidada), cuotas IMSS e INFONAVIT, ISR retenido e ISN (día 17 del mes siguiente). Estimado: promedio de los últimos 3 meses de ingresos de plataformas y de gastos habituales. Es una guía para decidir, no una garantía.</p>`;
       $$('[data-sem]', el).forEach((b) => b.addEventListener('click', () => {
         const x = w[Number(b.dataset.sem)];
         modal(`Semana del ${fdate(x.desde)}`, `<div class="tabla-wrap"><table><thead><tr><th>Fecha</th><th>Concepto</th><th class="num">Valor</th></tr></thead><tbody>${x.items.map((i) => `<tr><td>${esc(fdate(i.fecha))}${i.vencido ? ' <span class="badge bad">vencido</span>' : ''}</td><td>${esc(i.concepto)} ${i.clase === 'estimado' ? '<span class="badge">estimado</span>' : ''}</td><td class="num" style="color:var(--${i.tipo === 'entrada' ? 'ok' : 'bad'})">${i.tipo === 'entrada' ? '+' : '−'} ${money(i.valor)}</td></tr>`).join('')}</tbody></table></div>`);
@@ -952,19 +959,19 @@
     fila.push(campo.trim()); if (fila.some((x) => x)) filas.push(fila);
     return filas;
   }
-  const PALABRAS = [[/google|play/i, '4136 Compras dentro de la app', '5165 Comisiones de tiendas (Play/App Store)'], [/unity/i, '4170 Publicidad in-app (Ads)', '5195 Publicidad y marketing'],
-    [/n[oó]mina|salario/i, null, '5105 Gastos de personal (nómina)'], [/pila|aportes|seguridad social/i, null, '5105 Gastos de personal (nómina)'], [/dian|impuesto|ica|predial/i, null, '5115 Impuestos y tasas'],
-    [/arriendo|arrendamiento/i, null, '5120 Arrendamientos'], [/claro|movistar|tigo|etb|internet|energ|codensa|epm|acueducto|hosting|aws|digitalocean|hetzner/i, null, '5135 Servicios (internet, energía, hosting)'],
-    [/meta|facebook|tiktok|ads|publicidad/i, null, '5195 Publicidad y marketing'], [/cuota de manejo|comisi[oó]n|4x1000|gmf|intereses/i, '4210 Ingresos financieros', '5305 Gastos financieros y bancarios'],
-    [/adobe|microsoft|apple|steam|software|licencia|asset/i, null, '5160 Software, licencias y assets']];
-  const esTransferenciaStripe = (desc, tipo) => tipo === 'Ingreso' && /stripe/i.test(desc);
-  const adivinar = (desc, tipo) => { for (const [re, ci, cg] of PALABRAS) if (re.test(desc)) { const c = tipo === 'Ingreso' ? ci : cg; if (c) return c; } return tipo === 'Ingreso' ? '4250 Otros ingresos' : '5196 Diversos'; };
+  const PALABRAS = [[/google|play/i, '4102', '6112'], [/unity/i, '4103', '6113'], [/stripe/i, '4102', '7010'],
+    [/n[oó]mina|sueldo|salario/i, null, '6101'], [/imss|infonavit|sua\b|sipare|afore|sar\b/i, null, '6102'], [/impuesto sobre n[oó]mina|\bisn\b|finanzas|tesorer[ií]a/i, null, '6103'],
+    [/\bsat\b|isr|iva|impuesto|predial|tenencia|derechos/i, null, '6105'], [/renta|arrendamiento/i, null, '6106'],
+    [/telmex|totalplay|izzi|megacable|telcel|at&t|internet|\bcfe\b|luz|agua|hosting|aws|digitalocean|hetzner|google cloud|azure/i, null, '6108'],
+    [/meta|facebook|tiktok|ads|publicidad/i, null, '6113'], [/comisi[oó]n|anualidad|manejo de cuenta|intereses|iva comisi/i, '4201', '7010'],
+    [/adobe|microsoft|apple|steam|software|licencia|asset|github|figma/i, null, '6111'], [/notar|abogad|legal/i, null, '6109'], [/honorarios|contador|asesor/i, null, '6104']];
+  const adivinar = (desc, tipo) => { for (const [re, ci, cg] of PALABRAS) if (re.test(desc)) { const c = tipo === 'Ingreso' ? ci : cg; if (c) return cta(c); } return tipo === 'Ingreso' ? cta('4299') : cta('6199'); };
 
   async function importarBanco(el) {
     await cargar('movimientos');
     const ed = puede('contabilidad', 'editar');
     el.innerHTML = `<div class="card"><h2>🏦 Importar extracto bancario</h2>
-      <p>Descargue el extracto de su banca en línea en formato <b>CSV o Excel guardado como CSV</b> (Bancolombia, Davivienda, BBVA, Nequi… todos lo permiten). El sistema compara cada línea con el Libro: lo que coincide se marca como <b>conciliado</b> y lo que falta se puede crear con un clic.</p>
+      <p>Descargue el extracto de su banca en línea en formato <b>CSV o Excel guardado como CSV</b> (BBVA, Banorte, Santander, Banamex, HSBC, Nu, Mercado Pago… todos lo permiten). El sistema compara cada línea con el Libro: lo que coincide se marca como <b>conciliado</b> y lo que falta se puede crear con un clic.</p>
       <div class="toolbar"><input type="file" id="ext" accept=".csv,.txt,text/csv"><label class="check small"><input type="checkbox" id="cab" checked> La primera fila son títulos</label></div><div id="map"></div><div id="prev"></div></div>`;
     let filas = [];
     const f = $('#ext', el);
@@ -1066,7 +1073,7 @@
       const { a, ing, gas } = calc();
       const ti = tot(ing), tg = tot(gas), ut = ti.map((v, i) => v - tg[i]);
       const fila = (nom, v, cls = '') => `<tr class="${cls}"><td>${esc(nom)}</td>${v.map((x) => `<td class="num">${x ? money(x) : '—'}</td>`).join('')}<td class="num"><b>${money(v.reduce((s, x) => s + x, 0))}</b></td></tr>`;
-      const html = `<h2>Estado de resultados ${esc(a)}</h2><p class="muted small">${esc(S.config.razon_social)} · NIT ${esc(S.config.nit)} · Base: movimientos registrados (criterio de caja)</p>
+      const html = `<h2>Estado de resultados ${esc(a)}</h2><p class="muted small">${esc(S.config.razon_social)} · RFC ${esc(S.config.nit)} · Base: movimientos registrados (criterio de caja)</p>
         <div class="tabla-wrap"><table><thead><tr><th>Cuenta</th>${MES_CORTO.map((m) => `<th class="num">${m}</th>`).join('')}<th class="num">Total</th></tr></thead><tbody>
         <tr><td colspan="14"><b>INGRESOS</b></td></tr>${ing.map(([c, v]) => fila(c, v)).join('') || '<tr><td colspan="14" class="muted">Sin ingresos</td></tr>'}
         ${fila('Total ingresos', ti)}
@@ -1092,9 +1099,9 @@
     const a = mesActual().slice(0, 4);
     const anios = [...new Set([a, ...S.cache.movimientos.map((m) => (m.fecha || '').slice(0, 4)).filter(Boolean)])].sort().reverse();
     el.innerHTML = `<div class="toolbar"><label class="check">Año <select id="anio">${anios.map((x) => `<option>${x}</option>`).join('')}</select></label>
-      <label class="check">Periodicidad <select id="per"><option value="2">Bimestral</option><option value="4">Cuatrimestral</option></select></label></div>
+      <label class="check">Periodo <select id="per"><option value="1">Mensual (declaración del día 17)</option><option value="3">Trimestral (resumen)</option></select></label></div>
       <div id="iv"></div>
-      <div class="alerta info">Referencia para preparar las declaraciones. La periodicidad del IVA depende de sus ingresos brutos del año anterior; confirme con su contador y con el calendario tributario de la DIAN. Los ingresos por publicidad y ventas en tiendas extranjeras (Google Play, Unity) pueden tener tratamiento especial de IVA y retención.</div>`;
+      <div class="alerta info">Referencia para los pagos provisionales ante el SAT. El IVA (16 %) se declara cada mes a más tardar el día 17 del mes siguiente, sobre flujo de efectivo (lo efectivamente cobrado menos lo pagado). La exportación de servicios y algunos ingresos de tiendas extranjeras (Google Play, Unity, Steam) pueden estar a tasa 0 %; confirme el tratamiento con su contador. Las retenciones de ISR e IVA hechas a personas físicas (honorarios, arrendamiento, fletes) se enteran en la misma fecha.</div>`;
     const pintar = () => {
       const an = $('#anio', el).value, p = Number($('#per', el).value);
       const rows = S.cache.movimientos.filter((m) => (m.fecha || '').startsWith(an));
@@ -1102,10 +1109,10 @@
         const ms = Array.from({ length: p }, (_, j) => i * p + j + 1);
         const r = rows.filter((m) => ms.includes(Number(m.fecha.slice(5, 7))));
         const g = sum(r.filter((m) => m.tipo === 'Ingreso'), 'iva'), d = sum(r.filter((m) => m.tipo === 'Gasto'), 'iva');
-        return { nom: `${MES_CORTO[ms[0] - 1]} – ${MES_CORTO[ms[ms.length - 1] - 1]}`, base: sum(r.filter((m) => m.tipo === 'Ingreso'), 'valor'), g, d,
+        return { nom: p === 1 ? MESES[ms[0] - 1] : `${MES_CORTO[ms[0] - 1]} – ${MES_CORTO[ms[ms.length - 1] - 1]}`, base: sum(r.filter((m) => m.tipo === 'Ingreso'), 'valor'), g, d,
           retIng: sum(r.filter((m) => m.tipo === 'Ingreso'), 'retencion'), retGas: sum(r.filter((m) => m.tipo === 'Gasto'), 'retencion') };
       });
-      $('#iv', el).innerHTML = `<div class="tabla-wrap"><table><thead><tr><th>Periodo</th><th class="num">Ingresos gravables</th><th class="num">IVA generado</th><th class="num">IVA descontable</th><th class="num">Saldo IVA a pagar</th><th class="num">Retenciones que le practicaron</th><th class="num">Retenciones practicadas a terceros</th></tr></thead>
+      $('#iv', el).innerHTML = `<div class="tabla-wrap"><table><thead><tr><th>Periodo</th><th class="num">Ingresos (base)</th><th class="num">IVA trasladado</th><th class="num">IVA acreditable</th><th class="num">IVA a cargo (− a favor)</th><th class="num">Retenciones que le hicieron</th><th class="num">Retenciones a terceros (a enterar)</th></tr></thead>
         <tbody>${per.map((x) => `<tr><td>${x.nom}</td><td class="num">${money(x.base)}</td><td class="num">${money(x.g)}</td><td class="num">${money(x.d)}</td><td class="num"><b>${money(x.g - x.d)}</b></td><td class="num">${money(x.retIng)}</td><td class="num">${money(x.retGas)}</td></tr>`).join('')}</tbody></table></div><br>`;
     };
     pintar();
@@ -1117,18 +1124,20 @@
   function docCobro(f) {
     const c = S.config, t = (S.opc.terceros || []).find((x) => x.id === f.tercero_id) || {};
     const iva = Math.round((Number(f.subtotal) || 0) * (Number(f.iva_pct) || 0)) / 100;
-    return `<div class="enc"><div><b style="font-size:16px">${esc(c.razon_social)}</b><br>NIT ${esc(c.nit)}<br>${esc(c.direccion)} ${esc(c.ciudad)}<br>${esc(c.telefono)} ${esc(c.email)}<br>${esc(c.regimen)}</div>
-      <div style="text-align:right"><b style="font-size:16px">CUENTA DE COBRO</b><br>N.º <b>${esc(f.numero)}</b><br>Fecha: ${esc(flarga(f.fecha))}<br>${f.vencimiento ? `Vence: ${esc(flarga(f.vencimiento))}` : ''}</div></div>
-      <p><b>Cliente:</b> ${esc(t.nombre)}<br><b>${esc(t.tipo_doc || 'NIT')}:</b> ${esc(t.identificacion)}<br>${t.direccion ? `<b>Dirección:</b> ${esc(t.direccion)} ${esc(t.ciudad)}<br>` : ''}${t.email ? `<b>Correo:</b> ${esc(t.email)}` : ''}</p>
-      <table><thead><tr><th>Concepto</th><th style="width:160px;text-align:right">Valor</th></tr></thead>
+    const rfcRec = t.identificacion || (String(t.tipo_doc || '').startsWith('Extranjero') ? 'XEXX010101000' : 'XAXX010101000');
+    return `<div class="enc"><div><b style="font-size:16px">${esc(c.razon_social)}</b><br>RFC ${esc(c.nit)}<br>Régimen fiscal: ${esc(c.regimen)}<br>${esc(c.direccion)} ${esc(lugarEmpresa())}${c.codigo_postal ? ` · C.P. ${esc(c.codigo_postal)}` : ''}<br>${esc(c.telefono)} ${esc(c.email)}</div>
+      <div style="text-align:right"><b style="font-size:16px">NOTA DE COBRO</b><br><span style="font-size:11px">Prefactura · no es un CFDI</span><br>Folio <b>${esc(f.numero)}</b><br>Fecha: ${esc(flarga(f.fecha))}<br>${f.vencimiento ? `Vence: ${esc(flarga(f.vencimiento))}` : ''}${f.folio_fiscal ? `<br><span style="font-size:10px">Folio fiscal (UUID): ${esc(f.folio_fiscal)}</span>` : ''}</div></div>
+      <p><b>Receptor:</b> ${esc(t.nombre)}<br><b>RFC:</b> ${esc(rfcRec)}${t.regimen_fiscal ? ` · <b>Régimen fiscal:</b> ${esc(t.regimen_fiscal)}` : ''}${t.codigo_postal ? ` · <b>C.P.:</b> ${esc(t.codigo_postal)}` : ''}<br>${t.direccion ? `<b>Domicilio:</b> ${esc(t.direccion)} ${esc(t.ciudad)}<br>` : ''}${t.email ? `<b>Correo:</b> ${esc(t.email)}` : ''}</p>
+      <p style="font-size:12px">${f.uso_cfdi ? `<b>Uso del CFDI:</b> ${esc(f.uso_cfdi)} · ` : ''}${f.metodo_pago ? `<b>Método de pago:</b> ${esc(f.metodo_pago)} · ` : ''}${f.forma_pago ? `<b>Forma de pago:</b> ${esc(f.forma_pago)} · ` : ''}<b>Moneda:</b> MXN</p>
+      <table><thead><tr><th>Concepto</th><th style="width:160px;text-align:right">Importe</th></tr></thead>
       <tbody><tr><td style="white-space:pre-wrap">${esc(f.concepto)}</td><td style="text-align:right">${money(f.subtotal)}</td></tr></tbody>
       <tfoot><tr><td style="text-align:right">Subtotal</td><td style="text-align:right">${money(f.subtotal)}</td></tr>
-      <tr><td style="text-align:right">IVA ${esc(f.iva_pct || 0)} %</td><td style="text-align:right">${money(iva)}</td></tr>
-      ${f.retencion ? `<tr><td style="text-align:right">Retenciones</td><td style="text-align:right">− ${money(f.retencion)}</td></tr>` : ''}
-      <tr><td style="text-align:right"><b>TOTAL A PAGAR</b></td><td style="text-align:right"><b>${money(f.total)}</b></td></tr></tfoot></table>
+      <tr><td style="text-align:right">IVA trasladado ${esc(f.iva_pct || 0)} %</td><td style="text-align:right">${money(iva)}</td></tr>
+      ${f.retencion ? `<tr><td style="text-align:right">Retenciones (ISR / IVA)</td><td style="text-align:right">− ${money(f.retencion)}</td></tr>` : ''}
+      <tr><td style="text-align:right"><b>TOTAL</b></td><td style="text-align:right"><b>${money(f.total)}</b></td></tr></tfoot></table>
       ${f.notas ? `<p><b>Observaciones:</b> ${esc(f.notas)}</p>` : ''}
       <div class="firmas"><div>${esc(c.representante || 'Representante legal')}<br>${esc(c.razon_social)}</div><div>Recibido por el cliente</div></div>
-      <p style="font-size:11px;color:#555;margin-top:30px">Documento de cobro interno. Si la operación exige factura electrónica de venta, debe expedirse a través del sistema de facturación de la DIAN o de un proveedor tecnológico autorizado.</p>`;
+      <p style="font-size:11px;color:#555;margin-top:30px">Documento interno de cobro sin validez fiscal. El comprobante fiscal (CFDI 4.0) debe timbrarse con un Proveedor Autorizado de Certificación (PAC) o en el portal del SAT; después anote su folio fiscal (UUID) en este cobro.</p>`;
   }
   VISTAS.facturas = async (el) => {
     await vistaRecurso(el, 'facturas', {
@@ -1140,7 +1149,7 @@
           <div class="alerta info small">Al marcar un cobro como <b>Pagada</b>, el ingreso se registra automáticamente en Contabilidad.</div>`;
       },
       acciones: [
-        { label: '🖨️', fn: (f) => vistaPrevia(`Cuenta de cobro ${f.numero}`, docCobro(f)) },
+        { label: '🖨️', fn: (f) => vistaPrevia(`Nota de cobro ${f.numero}`, docCobro(f)) },
         { label: '✔ Pagada', edita: true, si: (f) => f.estado === 'Pendiente', fn: async (f, re) => { try { await api('PUT', `/api/r/facturas/${f.id}`, { estado: 'Pagada', fecha_pago: hoy() }); toast('Cobro pagado y registrado en contabilidad'); re(); } catch (e) { fallo(e); } } },
       ],
     });
@@ -1156,21 +1165,22 @@
   };
   function generarObligaciones(re) {
     const y = new Date().getFullYear();
+    const OPC = [['sat', 'SAT: pagos provisionales de ISR, IVA y retenciones (día 17), DIOT y declaración anual (31 de marzo)'], ['imss', 'IMSS, INFONAVIT e impuesto sobre nómina: cuotas mensuales, bimestrales (RCV e INFONAVIT) y prima de riesgo'], ['prestaciones', 'Prestaciones: PTU (30 de mayo) y aguinaldo (20 de diciembre)'], ['contabilidad', 'Contabilidad electrónica: balanza de comprobación mensual']];
     const m = modal('Calendario de obligaciones', '<div class="cargando">…</div>', { pie: '<button data-cerrar>Cancelar</button><button class="primary" id="ob-ok">Crear tareas</button>' });
     const cuerpo = $('.body', m.el);
     const pintar = async (anio) => {
       let o;
       try { o = await api('GET', `/api/obligaciones?anio=${anio}`); } catch (e) { return fallo(e); }
       cuerpo.innerHTML = `<label style="max-width:160px"><span>Año</span><select id="ob-anio">${[y, y + 1].map((a) => `<option ${a === anio ? 'selected' : ''}>${a}</option>`).join('')}</select></label>
-        <p class="small">${o.nit ? `NIT ${esc(o.nit)} → la PILA se paga el <b>${o.diaPila}.º día hábil</b> de cada mes (Decreto 1990 de 2016).` : '⚠️ Escriba el NIT en Configuración → Datos de la empresa para calcular las fechas de la PILA.'}</p>
-        ${[['pila', 'PILA de cada mes (12 tareas, sin festivos ni fines de semana)'], ['camara', 'Renovación de la matrícula mercantil (31 de marzo)'], ['prestaciones', 'Intereses de cesantías, cesantías y primas'], ['dotacion', 'Entregas de dotación (si hay empleados que ganan hasta 2 SMMLV)']].map(([k, l]) => `<label class="check"><input type="checkbox" name="${k}" checked> ${l}</label>`).join('')}
+        <p class="small">Las fechas que caen en sábado, domingo o día inhábil se recorren al siguiente día hábil (art. 12 del Código Fiscal). ${o.estado ? `El impuesto sobre nómina de <b>${esc(o.estado)}</b> se programa el día 17; verifique el plazo de su estado.` : '⚠️ Indique el estado en Configuración → Datos de la empresa: el impuesto sobre nómina es estatal.'}</p>
+        ${OPC.map(([k, l]) => `<label class="check"><input type="checkbox" name="${k}" checked> ${l}</label>`).join('')}
         <div class="tabla-wrap" style="margin-top:12px;max-height:240px;overflow:auto"><table><thead><tr><th>Fecha</th><th>Tarea</th></tr></thead><tbody>${o.propuestas.map((x) => `<tr><td>${esc(fdate(x.fecha_limite))}</td><td>${esc(x.titulo)}</td></tr>`).join('')}</tbody></table></div>
-        <div class="alerta info small" style="margin-top:12px">Las fechas de la <b>DIAN</b> (retención en la fuente, IVA, renta, exógena) cambian cada año según el último dígito del NIT. Créelas como tareas con la fecha del calendario tributario oficial y elija «Se repite» para no tener que crearlas cada vez.</div>`;
+        <div class="alerta info small" style="margin-top:12px">Si su empresa tiene otras obligaciones (declaraciones informativas, dictamen, avisos al SAT o al IMSS), créelas como tareas y elija «Se repite» para no tener que capturarlas cada vez.</div>`;
       $('#ob-anio', cuerpo).addEventListener('change', (e) => pintar(Number(e.target.value)));
     };
     pintar(y);
     $('#ob-ok', m.el).addEventListener('click', async () => {
-      const incluir = Object.fromEntries(['pila', 'camara', 'prestaciones', 'dotacion'].map((k) => [k, !!cuerpo.querySelector(`[name=${k}]`)?.checked]));
+      const incluir = Object.fromEntries(OPC.map(([k]) => [k, !!cuerpo.querySelector(`[name=${k}]`)?.checked]));
       try { const r = await api('POST', '/api/obligaciones/generar', { anio: Number($('#ob-anio', cuerpo).value), incluir }); m.cerrar(); toast(`${r.creadas} tarea(s) creadas${r.creadas ? '' : ' (ya existían)'}`); re(); } catch (e) { fallo(e); }
     });
   }
@@ -1221,13 +1231,14 @@
 
   // ───────────────────────── Empleados ─────────────────────────
   function certificadoLaboral(e) {
-    const c = S.config, retirado = e.estado === 'Retirado';
-    return `<div class="enc"><div><b style="font-size:16px">${esc(c.razon_social)}</b><br>NIT ${esc(c.nit)}</div><div style="text-align:right">${esc(c.ciudad)}<br>${esc(flarga(hoy()))}</div></div>
-      <h1>CERTIFICADO LABORAL</h1><br>
-      <p>${esc(c.razon_social)}, identificada con NIT ${esc(c.nit)}, <b>CERTIFICA</b> que:</p>
-      <p><b>${esc(e.nombres)} ${esc(e.apellidos)}</b>, identificado(a) con ${esc(e.tipo_doc)} N.º ${esc(e.documento)}, ${retirado ? 'laboró' : 'labora'} en nuestra empresa desde el ${esc(flarga(e.fecha_ingreso))}${retirado && e.fecha_retiro ? ` hasta el ${esc(flarga(e.fecha_retiro))}` : ''}, desempeñando el cargo de <b>${esc(e.cargo)}</b>${e.area ? ` en el área de ${esc(e.area)}` : ''}, mediante contrato ${e.tipo_contrato === 'Prestación de servicios' ? 'de prestación de servicios' : `de trabajo a ${esc(String(e.tipo_contrato || '').toLowerCase())}`}, ${retirado ? 'con una asignación' : 'con una asignación actual'} mensual de <b>${money(e.salario)}</b>${e.salario_integral ? ' (salario integral)' : ''}.</p>
-      <p>La presente certificación se expide a solicitud del interesado(a) en ${esc(c.ciudad || '________')}, el ${esc(flarga(hoy()))}.</p>
-      <br><br><br><div style="width:300px;border-top:1px solid #111;padding-top:6px">${esc(c.representante || 'Representante legal')}<br>${esc(c.representante_doc ? 'C.C. ' + c.representante_doc : '')}<br>${esc(c.razon_social)}<br>${esc(c.telefono)} · ${esc(c.email)}</div>`;
+    const c = S.config, retirado = e.estado === 'Retirado', honor = e.tipo_contrato === HONOR, lugar = lugarEmpresa() || '________';
+    const contrato = honor ? '' : e.tipo_contrato === ASIM ? ', bajo el régimen de asimilados a salarios' : e.tipo_contrato ? `, con contrato por ${esc(String(e.tipo_contrato).toLowerCase().replace(/^por /, ''))}` : '';
+    return `<div class="enc"><div><b style="font-size:16px">${esc(c.razon_social)}</b><br>RFC ${esc(c.nit)}${c.registro_patronal ? `<br>Registro patronal IMSS ${esc(c.registro_patronal)}` : ''}</div><div style="text-align:right">${esc(lugar)}<br>${esc(flarga(hoy()))}</div></div>
+      <h1>CONSTANCIA ${honor ? 'DE PRESTACIÓN DE SERVICIOS' : 'LABORAL'}</h1><br>
+      <p><b>A QUIEN CORRESPONDA:</b></p>
+      <p>${esc(c.razon_social)}, con RFC ${esc(c.nit)}, <b>HACE CONSTAR</b> que <b>${esc(e.nombres)} ${esc(e.apellidos)}</b>${e.documento ? `, con CURP ${esc(e.documento)}` : ''}${e.nss && !honor ? ` y número de seguridad social ${esc(e.nss)}` : ''}, ${honor ? `${retirado ? 'prestó' : 'presta'} servicios profesionales independientes a esta empresa` : `${retirado ? 'laboró' : 'labora'} en esta empresa`} desde el ${esc(flarga(e.fecha_ingreso))}${retirado && e.fecha_retiro ? ` hasta el ${esc(flarga(e.fecha_retiro))}` : ''}, ${honor ? 'en actividades de' : 'en el puesto de'} <b>${esc(e.cargo)}</b>${e.area ? ` en el área de ${esc(e.area)}` : ''}${contrato}, ${honor ? 'con honorarios' : 'con un salario'} mensual${retirado ? '' : ' actual'} de <b>${money(e.salario)}</b>${honor ? ' más IVA' : ' brutos'}.</p>
+      <p>Se extiende la presente a petición del interesado(a), para los fines que a su derecho convengan, en ${esc(lugar)}, el ${esc(flarga(hoy()))}.</p>
+      <p style="margin-top:28px">A T E N T A M E N T E</p><br><br><div style="width:300px;border-top:1px solid #111;padding-top:6px">${esc(c.representante || 'Representante legal')}<br>Representante legal<br>${esc(c.razon_social)}<br>${esc(c.telefono)} · ${esc(c.email)}</div>`;
   }
   VISTAS.empleados = async (el, [sub = 'lista']) => {
     el.innerHTML = tabs(el, 'empleados', [['lista', 'Empleados'], ['vacaciones', '🏖️ Vacaciones'], ['horas', '⏱️ Horas']], sub) + '<div id="ev"></div>';
@@ -1249,9 +1260,9 @@
     const s = await api('GET', '/api/laboral/saldos');
     const pend = s.saldos.reduce((a, x) => a + x.solicitudes, 0);
     el.innerHTML = `<div class="card"><h2>Saldo de vacaciones</h2>
-      <p class="small muted">15 días hábiles por cada año trabajado (art. 186 CST). Se descuentan los registros aprobados o disfrutados. No cuentan domingos ni festivos${s.sabadoHabil ? '' : ' ni sábados'} (cámbielo en Configuración → Parámetros de nómina).</p>
+      <p class="small muted">Art. 76 LFT (reforma de 2023): 12 días el primer año, 2 más por año hasta 20 al quinto, y después 2 más cada 5 años. Se descuentan los registros aprobados o disfrutados. No cuentan domingos ni días de descanso obligatorio (art. 74)${s.sabadoHabil ? '' : ' ni sábados'} (cámbielo en Configuración → Parámetros de nómina). Al aprobar vacaciones se calcula la prima vacacional en Nómina → Prestaciones.</p>
       ${s.saldos.length ? `<div class="tabla-wrap"><table><thead><tr><th>Empleado</th><th>Ingreso</th><th class="num">Días ganados</th><th class="num">Tomados</th><th class="num">Pendientes</th><th>Solicitudes</th></tr></thead><tbody>
-      ${s.saldos.map((x) => `<tr><td><b>${esc(x.nombre)}</b></td><td>${esc(fdate(x.ingreso))}</td><td class="num">${numf(x.ganados)}</td><td class="num">${numf(x.usados)}</td><td class="num"><b>${numf(x.pendientes)}</b>${x.pendientes > 30 ? ' <span class="badge warn" title="Puede acumular hasta 2 periodos (art. 190 CST)">acumuladas</span>' : ''}</td><td>${x.solicitudes ? `<span class="badge warn">${x.solicitudes} por aprobar</span>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No hay empleados de nómina activos.</p>'}</div>
+      ${s.saldos.map((x) => `<tr><td><b>${esc(x.nombre)}</b></td><td>${esc(fdate(x.ingreso))}</td><td class="num">${numf(x.ganados)}</td><td class="num">${numf(x.usados)}</td><td class="num"><b>${numf(x.pendientes)}</b>${x.pendientes > (x.diasAnioEnCurso || 12) ? ' <span class="badge warn" title="Deben disfrutarse dentro de los 6 meses siguientes a cada aniversario (art. 81 LFT)">acumuladas</span>' : ''}</td><td>${x.solicitudes ? `<span class="badge warn">${x.solicitudes} por aprobar</span>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No hay empleados de nómina activos.</p>'}</div>
       ${pend ? `<div class="alerta warn">Hay ${pend} solicitud(es) de vacaciones esperando aprobación.</div>` : ''}
       <div id="vreg"></div>`;
     await vistaRecurso($('#vreg', el), 'vacaciones', {
@@ -1264,14 +1275,14 @@
   const vistaEmpleados = (el) => vistaRecurso(el, 'empleados', {
     resumen: (rows) => {
       const a = rows.filter((e) => e.estado !== 'Retirado');
-      const nomina = a.filter((e) => e.tipo_contrato !== 'Prestación de servicios');
-      return `<div class="kpis">${kpi('Activos', String(a.length))}${kpi('En nómina', String(nomina.length), `Salarios: ${money(sum(nomina, 'salario'))}`)}${kpi('Contratistas', String(a.length - nomina.length), `Honorarios: ${money(sum(a.filter((e) => e.tipo_contrato === 'Prestación de servicios'), 'salario'))}`)}</div>`;
+      const nomina = a.filter((e) => e.tipo_contrato !== HONOR);
+      return `<div class="kpis">${kpi('Activos', String(a.length))}${kpi('En nómina', String(nomina.length), `Salarios: ${money(sum(nomina, 'salario'))}`)}${kpi('Por honorarios', String(a.length - nomina.length), `Honorarios: ${money(sum(a.filter((e) => e.tipo_contrato === HONOR), 'salario'))}`)}</div>`;
     },
     extraCols: [{ label: 'Antigüedad', html: (e) => { if (!e.fecha_ingreso) return ''; const d = -diasHasta(e.fecha_ingreso); return d < 0 ? 'Próximo ingreso' : d < 365 ? `${Math.floor(d / 30)} mes(es)` : `${NUM.format(Math.floor(d / 36.5) / 10)} años`; } }],
     acciones: [
-      { label: '📄 Certificado', fn: (e) => vistaPrevia('Certificado laboral', certificadoLaboral(e)) },
+      { label: '📄 Constancia', fn: (e) => vistaPrevia('Constancia laboral', certificadoLaboral(e)) },
       { label: '👤 Usuario', si: () => S.yo.admin, fn: (e) => { location.hash = '#/usuarios'; setTimeout(() => formUsuario(null, () => router(), e), 400); } },
-      { label: '📝 Contrato', si: () => puede('contratos', 'editar'), fn: (e) => { location.hash = '#/contratos'; setTimeout(() => abrirFormulario('contratos', null, () => router(), { tipo: e.tipo_contrato === 'Prestación de servicios' ? 'Prestación de servicios' : 'Laboral', empleado_id: e.id, titulo: `Contrato ${e.nombres} ${e.apellidos}`, contraparte: `${e.nombres} ${e.apellidos}`, fecha_inicio: e.fecha_ingreso, valor: e.salario, periodicidad: 'Mensual', estado: 'Borrador' }), 400); } },
+      { label: '📝 Contrato', si: () => puede('contratos', 'editar'), fn: (e) => { location.hash = '#/contratos'; setTimeout(() => abrirFormulario('contratos', null, () => router(), { tipo: e.tipo_contrato === HONOR ? 'Servicios profesionales (honorarios)' : 'Laboral', empleado_id: e.id, titulo: `Contrato ${e.nombres} ${e.apellidos}`, contraparte: `${e.nombres} ${e.apellidos}`, fecha_inicio: e.fecha_ingreso, valor: e.salario, periodicidad: 'Mensual', estado: 'Borrador' }), 400); } },
     ],
   });
 
@@ -1279,129 +1290,159 @@
   VISTAS.nomina = async (el, [pid]) => {
     if (pid && /^\d+$/.test(pid)) return detalleNomina(el, Number(pid));
     const sub = pid || 'mensual';
-    el.innerHTML = tabs(el, 'nomina', [['mensual', 'Nómina mensual'], ['prestaciones', '💼 Prima y cesantías'], ['liquidacion', '📄 Liquidación final']], sub) + '<div id="nv"></div>';
+    el.innerHTML = tabs(el, 'nomina', [['mensual', 'Nómina mensual'], ['prestaciones', '💼 Aguinaldo, PTU y prestaciones'], ['liquidacion', '📄 Finiquito / liquidación']], sub) + '<div id="nv"></div>';
     const nv = $('#nv', el);
     if (sub === 'prestaciones') return vistaPrestaciones(nv);
     if (sub === 'liquidacion') return vistaLiquidacion(nv);
     return nominaMensual(nv);
   };
+  const ETQ_PREST = { desde: 'Desde', hasta: 'Hasta', diasTrabajados: 'Días trabajados en el año', diasAguinaldo: 'Días de aguinaldo', dias: 'Días', sd: 'Salario diario', porcentaje: 'Prima (%)', salarios: 'Salarios del año', calculado: 'Calculado (antes del tope)', utilidad: 'Renta gravable de la empresa', total: 'PTU total a repartir', exento: 'Parte exenta de ISR' };
+  const MON_PREST = ['sd', 'salarios', 'calculado', 'utilidad', 'total', 'exento'];
   async function vistaPrestaciones(el) {
-    const y = new Date().getFullYear(), ed = puede('nomina', 'editar');
-    el.innerHTML = `${ed ? `<div class="card"><h2>Calcular prestaciones</h2>
-      <div class="toolbar"><label class="check">Año <input type="number" id="pa" value="${y}" min="2000" max="2100" style="width:100px"></label>
-        <button id="g-p1">Prima 1.er semestre (paga hasta 30 jun)</button><button id="g-p2">Prima 2.º semestre (paga hasta 20 dic)</button><button id="g-c">Cesantías e intereses del año</button></div>
-      <p class="small muted">Se calcula para cada empleado de nómina con salario + auxilio de transporte (si aplica) y los días trabajados (base 360). Los intereses (12 % anual) se pagan al empleado antes del 31 de enero; las cesantías se consignan al fondo antes del 14 de febrero. Si vuelve a calcular, se actualizan los registros pendientes.</p></div>` : ''}
+    const y = new Date().getFullYear(), ed = puede('nomina', 'editar'), c = S.config;
+    el.innerHTML = `${ed ? `<div class="cols-2"><div class="card"><h2>🎄 Aguinaldo</h2>
+      <p class="small muted">${esc(c.aguinaldo_dias || 15)} días de salario como mínimo (art. 87 LFT), proporcional al tiempo trabajado en el año. Se paga a más tardar el <b>20 de diciembre</b>. Exento de ISR hasta 30 UMA (${money(30 * (Number(c.uma) || 0))}).</p>
+      <div class="toolbar"><label class="check">Año <input type="number" id="pa" value="${y}" min="2000" max="2100" style="width:100px"></label><button class="primary" id="g-ag">Calcular aguinaldo</button></div>
+      <p class="small muted">Si vuelve a calcular, se actualizan los registros pendientes. La prima vacacional se calcula sola al aprobar cada periodo de vacaciones.</p></div>
+      <div class="card"><h2>📈 PTU (reparto de utilidades)</h2>
+      <p class="small muted">10 % de la renta gravable de la declaración anual (art. 117 LFT): la mitad según días trabajados y la mitad según salarios. Tope por trabajador: 3 meses de salario o el promedio de los últimos 3 años (art. 127). Solo para quien trabajó al menos 60 días. Se paga a más tardar el <b>30 de mayo</b> del año siguiente.</p>
+      <form class="toolbar" id="fptu"><label class="check">Ejercicio <input type="number" name="anio" value="${y - 1}" min="2000" max="2100" style="width:100px"></label><label class="check">Renta gravable <input type="number" name="utilidad" min="0" step="any" required style="width:170px" placeholder="De la declaración anual"></label><button type="submit">Calcular</button></form><div id="ptu-res"></div></div></div>` : ''}
       <div id="plist"></div>`;
     const gen = async (body) => { try { const r = await api('POST', '/api/laboral/generar', body); toast(`${r.creadas} registro(s) calculados`); vistaPrestaciones(el); } catch (e) { fallo(e); } };
-    $('#g-p1', el)?.addEventListener('click', () => gen({ tipo: 'prima', anio: $('#pa', el).value, semestre: 1 }));
-    $('#g-p2', el)?.addEventListener('click', () => gen({ tipo: 'prima', anio: $('#pa', el).value, semestre: 2 }));
-    $('#g-c', el)?.addEventListener('click', () => gen({ tipo: 'cesantias', anio: $('#pa', el).value }));
+    $('#g-ag', el)?.addEventListener('click', () => gen({ tipo: 'aguinaldo', anio: $('#pa', el).value }));
+    const fp = $('#fptu', el);
+    fp?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const body = { anio: fp.anio.value, utilidad: fp.utilidad.value };
+      try {
+        const r = await api('GET', '/api/laboral/ptu?' + new URLSearchParams(body));
+        $('#ptu-res', el).innerHTML = `<p>PTU a repartir: <b>${money(r.total)}</b> · a pagar con topes: <b>${money(r.repartido)}</b></p>
+          ${r.trabajadores.length ? `<div class="tabla-wrap"><table><thead><tr><th>Trabajador</th><th class="num">Días</th><th class="num">Salarios del año</th><th class="num">Calculado</th><th class="num">A pagar</th></tr></thead><tbody>${r.trabajadores.map((x) => `<tr><td>${esc(x.nombre)}</td><td class="num">${x.dias}</td><td class="num">${money(x.salarios)}</td><td class="num">${money(x.calculado)}</td><td class="num"><b>${money(x.valor)}</b>${x.topado ? ' <span class="badge warn" title="Limitado a 3 meses de salario (art. 127 fr. VIII LFT)">tope</span>' : ''}</td></tr>`).join('')}</tbody></table></div>
+          <div class="toolbar" style="margin-top:8px"><button class="primary" id="ptu-ok">💾 Registrar PTU como pendiente de pago</button></div>` : '<p class="muted">Ningún trabajador cumple los 60 días en el ejercicio.</p>'}
+          <p class="small muted">No participan los directores, administradores y gerentes generales (art. 127 fr. I) ni los prestadores por honorarios. La PTU está exenta de ISR hasta 15 UMA.</p>`;
+        $('#ptu-ok', el)?.addEventListener('click', async () => { try { const s2 = await api('POST', '/api/laboral/ptu', body); toast(`${s2.creadas} registro(s) de PTU por ${money(s2.repartido)}`); vistaPrestaciones(el); } catch (err) { fallo(err); } });
+      } catch (err) { fallo(err); }
+    });
     await vistaRecurso($('#plist', el), 'prestaciones', {
       sinNuevo: true,
       resumen: (rows) => { const p = rows.filter((x) => x.estado === 'Pendiente'); return `<div class="kpis">${kpi('Pendiente por pagar', money(sum(p, 'valor')), `${p.length} registro(s)`)}${kpi('Próximo vencimiento', p.length ? esc(fdate(p.map((x) => x.fecha).sort()[0])) : '—')}</div><div class="alerta info small">Al marcar un registro como <b>Pagada</b> se registra el gasto en Contabilidad.</div>`; },
       acciones: [
         { label: '✔ Pagada', edita: true, si: (x) => x.estado === 'Pendiente', fn: async (x, re) => { try { await api('PUT', `/api/r/prestaciones/${x.id}`, { estado: 'Pagada' }); toast('Pago registrado en Contabilidad'); re(); } catch (e) { fallo(e); } } },
-        { label: '🔍', fn: (x) => { let d = {}; try { d = JSON.parse(x.detalle || '{}'); } catch { /* sin detalle */ } modal(`${x.tipo} ${x.periodo}`, `<p><b>${esc(refLabel('empleados', x.empleado_id))}</b></p><div class="tabla-wrap"><table><tbody>${d.conceptos ? d.conceptos.map((c) => `<tr><td>${esc(c.concepto)}</td><td class="num">${money(c.valor)}</td></tr>`).join('') : `<tr><td>Desde</td><td>${esc(fdate(d.desde))}</td></tr><tr><td>Hasta</td><td>${esc(fdate(d.hasta))}</td></tr><tr><td>Días</td><td class="num">${esc(d.dias)}</td></tr><tr><td>Base (salario + auxilio)</td><td class="num">${money(d.base)}</td></tr>`}<tr><td><b>Valor</b></td><td class="num"><b>${money(x.valor)}</b></td></tr></tbody></table></div>`, { tam: 'sm' }); } },
+        { label: '🔍', fn: (x) => {
+          let d = {}; try { d = JSON.parse(x.detalle || '{}'); } catch { /* sin detalle */ }
+          const filas = d.conceptos ? d.conceptos.map((k) => `<tr><td>${esc(k.concepto)}</td><td class="num">${money(k.valor)}</td></tr>`).join('')
+            : Object.entries(ETQ_PREST).filter(([k]) => d[k] !== undefined && d[k] !== null && d[k] !== '').map(([k, l]) => `<tr><td>${l}</td><td class="num">${MON_PREST.includes(k) ? money(d[k]) : /^(desde|hasta)$/.test(k) ? esc(fdate(d[k])) : esc(d[k])}</td></tr>`).join('');
+          modal(`${x.tipo} ${x.periodo}`, `<p><b>${esc(refLabel('empleados', x.empleado_id))}</b></p><div class="tabla-wrap"><table><tbody>${filas}<tr><td><b>Valor</b></td><td class="num"><b>${money(x.valor)}</b></td></tr></tbody></table></div>`, { tam: 'sm' });
+        } },
       ],
     });
   }
   async function vistaLiquidacion(el) {
     await cargarOpc('nomina', 'empleados');
     const emps = S.opc.empleados || [];
-    el.innerHTML = `<div class="card"><h2>Liquidación de contrato</h2>
+    el.innerHTML = `<div class="card"><h2>Finiquito y liquidación</h2>
+      <p class="small muted"><b>Finiquito</b>: lo que se debe al terminar cualquier relación de trabajo (aguinaldo y vacaciones proporcionales, prima vacacional y, si procede, prima de antigüedad). <b>Liquidación</b>: además, la indemnización por despido injustificado (arts. 48 y 50 LFT).</p>
       <form class="form-grid" id="fl">
-        <label><span>Empleado <span class="req">*</span></span><select name="empleado_id">${emps.map((e) => `<option value="${e.id}">${esc(titulo('empleados', e))}</option>`).join('')}</select></label>
-        <label><span>Fecha de retiro <span class="req">*</span></span><input type="date" name="fecha" value="${hoy()}"></label>
-        <label><span>Motivo</span><select name="motivo">${['Renuncia voluntaria', 'Terminación con justa causa', 'Terminación sin justa causa', 'Mutuo acuerdo', 'Vencimiento del término'].map((m) => `<option>${m}</option>`).join('')}</select></label>
-        <label><span>Fecha pactada de fin del contrato (solo término fijo u obra)</span><input type="date" name="fecha_fin"></label>
+        <label><span>Trabajador <span class="req">*</span></span><select name="empleado_id">${emps.map((e) => `<option value="${e.id}">${esc(titulo('empleados', e))}</option>`).join('')}</select></label>
+        <label><span>Fecha de baja <span class="req">*</span></span><input type="date" name="fecha" value="${hoy()}"></label>
+        <label><span>Motivo</span><select name="motivo">${MOTIVOS_BAJA.map((m) => `<option>${m}</option>`).join('')}</select></label>
         <div class="wide toolbar"><button class="primary" type="submit">Calcular</button></div></form></div><div id="lres"></div>`;
     const f = $('#fl', el);
     f.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const q = new URLSearchParams({ empleado_id: f.empleado_id.value, fecha: f.fecha.value, motivo: f.motivo.value, fecha_fin: f.fecha_fin.value });
+      const datos = { empleado_id: f.empleado_id.value, fecha: f.fecha.value, motivo: f.motivo.value };
       try {
-        const l = await api('GET', '/api/laboral/liquidacion?' + q);
+        const l = await api('GET', '/api/laboral/liquidacion?' + new URLSearchParams(datos));
         const doc = docLiquidacion(l);
         $('#lres', el).innerHTML = `<div class="card"><div class="preview"><div class="doc">${doc}</div></div>
-          <div class="toolbar" style="margin-top:12px"><button id="l-imp">🖨️ Imprimir / PDF</button>${puede('nomina', 'editar') ? '<label class="check small"><input type="checkbox" id="l-ret" checked> Marcar al empleado como retirado</label><button class="primary" id="l-save">💾 Registrar liquidación</button>' : ''}</div>
-          <p class="small muted">Herramienta de apoyo: revise los valores con su contador antes de pagar. ${esc(l.nota)}</p></div>`;
+          <div class="toolbar" style="margin-top:12px"><button id="l-imp">🖨️ Imprimir / PDF</button>${puede('nomina', 'editar') ? `<label class="check small"><input type="checkbox" id="l-ret" checked> Marcar al trabajador como dado de baja</label><button class="primary" id="l-save">💾 Registrar ${esc(l.tipo.toLowerCase())}</button>` : ''}</div>
+          <p class="small muted">Herramienta de apoyo: revise los valores con su contador o abogado antes de pagar. Recuerde presentar el aviso de baja ante el IMSS (IDSE) dentro de los 5 días hábiles siguientes.</p></div>`;
         $('#l-imp', el).addEventListener('click', () => imprimir(doc));
         $('#l-save', el)?.addEventListener('click', async () => {
-          if (!(await confirmar(`¿Registrar la liquidación de ${l.empleado.nombre} por ${money(l.total)}? Quedará como pendiente de pago en «Prima y cesantías».`, { ok: 'Registrar', peligro: false }))) return;
-          try { await api('POST', '/api/laboral/liquidacion', { empleado_id: f.empleado_id.value, fecha: f.fecha.value, motivo: f.motivo.value, fecha_fin: f.fecha_fin.value, retirar: $('#l-ret', el).checked }); toast('Liquidación registrada'); location.hash = '#/nomina/prestaciones'; } catch (err) { fallo(err); }
+          if (!(await confirmar(`¿Registrar el ${l.tipo.toLowerCase()} de ${l.empleado.nombre} por ${money(l.total)}? Quedará como pendiente de pago en «Aguinaldo, PTU y prestaciones».`, { ok: 'Registrar', peligro: false }))) return;
+          try { await api('POST', '/api/laboral/liquidacion', { ...datos, retirar: $('#l-ret', el).checked }); toast(`${l.tipo} registrado`); location.hash = '#/nomina/prestaciones'; } catch (err) { fallo(err); }
         });
       } catch (err) { fallo(err); }
     });
   }
   function docLiquidacion(l) {
-    const c = S.config;
-    return `<div class="enc"><div><b style="font-size:16px">${esc(c.razon_social)}</b><br>NIT ${esc(c.nit)}</div><div style="text-align:right"><b>LIQUIDACIÓN DE CONTRATO DE TRABAJO</b><br>${esc(flarga(l.fechaRetiro))}</div></div>
-      <table><tbody><tr><th>Trabajador</th><td>${esc(l.empleado.nombre)} · ${esc(l.empleado.tipo_doc || '')} ${esc(l.empleado.documento || '')}</td></tr><tr><th>Cargo</th><td>${esc(l.empleado.cargo || '')}</td></tr>
-      <tr><th>Contrato</th><td>${esc(l.empleado.tipo_contrato || '')}</td></tr><tr><th>Fecha de ingreso</th><td>${esc(flarga(l.empleado.ingreso))}</td></tr><tr><th>Fecha de retiro</th><td>${esc(flarga(l.fechaRetiro))}</td></tr>
-      <tr><th>Motivo</th><td>${esc(l.motivo)}</td></tr><tr><th>Salario / base de liquidación</th><td>${money(l.salario)} / ${money(l.base)}</td></tr></tbody></table><br>
-      <table><thead><tr><th>Concepto</th><th style="text-align:right">Valor</th></tr></thead><tbody>${l.conceptos.map((x) => `<tr><td>${esc(x.concepto)}</td><td style="text-align:right">${money(x.valor)}</td></tr>`).join('')}</tbody>
-      <tfoot><tr><td><b>TOTAL A PAGAR</b></td><td style="text-align:right"><b>${money(l.total)}</b></td></tr></tfoot></table>
+    const c = S.config, e = l.empleado;
+    const ttl = l.tipo === 'Liquidación' ? 'LIQUIDACIÓN POR TERMINACIÓN DE LA RELACIÓN DE TRABAJO' : 'FINIQUITO DE LA RELACIÓN DE TRABAJO';
+    const ids = [e.curp && `CURP ${e.curp}`, e.rfc && `RFC ${e.rfc}`, e.nss && `NSS ${e.nss}`].filter(Boolean).join(' · ');
+    return `<div class="enc"><div><b style="font-size:16px">${esc(c.razon_social)}</b><br>RFC ${esc(c.nit)}${c.registro_patronal ? `<br>Registro patronal ${esc(c.registro_patronal)}` : ''}</div><div style="text-align:right"><b>${ttl}</b><br>${esc(lugarEmpresa())}<br>${esc(flarga(l.fechaRetiro))}</div></div>
+      <table><tbody><tr><th>Trabajador</th><td>${esc(e.nombre)}</td></tr>${ids ? `<tr><th>Identificación</th><td>${esc(ids)}</td></tr>` : ''}<tr><th>Puesto</th><td>${esc(e.cargo || '')}</td></tr>
+      <tr><th>Contrato</th><td>${esc(e.tipo_contrato || '')}</td></tr><tr><th>Fecha de ingreso</th><td>${esc(flarga(e.ingreso))}</td></tr><tr><th>Fecha de baja</th><td>${esc(flarga(l.fechaRetiro))}</td></tr>
+      <tr><th>Antigüedad</th><td>${NUM.format(l.antiguedad)} años</td></tr><tr><th>Motivo</th><td>${esc(l.motivo)}</td></tr>
+      <tr><th>Salario mensual · diario · diario integrado</th><td>${money(l.salario)} · ${money(l.sd)} · ${money(l.sdi)}</td></tr></tbody></table><br>
+      <table><thead><tr><th>Concepto</th><th style="text-align:right">Importe</th></tr></thead><tbody>${l.conceptos.map((x) => `<tr><td>${esc(x.concepto)}</td><td style="text-align:right">${money(x.valor)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td><b>TOTAL (antes de ISR)</b></td><td style="text-align:right"><b>${money(l.total)}</b></td></tr></tfoot></table>
       ${l.notaIndem ? `<p style="font-size:12px">${esc(l.notaIndem)}</p>` : ''}<p style="font-size:12px">${esc(l.nota)}</p>
-      <p>El trabajador declara recibir a satisfacción las sumas aquí liquidadas.</p>
-      <div class="firmas"><div>${esc(c.representante || 'Representante legal')}<br>${esc(c.razon_social)}</div><div>${esc(l.empleado.nombre)}<br>${esc(l.empleado.tipo_doc || '')} ${esc(l.empleado.documento || '')}</div></div>`;
+      <p>EL TRABAJADOR manifiesta que recibe a su entera satisfacción las cantidades aquí señaladas, que no se le adeuda cantidad alguna por salarios, horas extra, vacaciones, aguinaldo, PTU ni otra prestación, y que no se reserva acción ni derecho alguno en contra de ${esc(c.razon_social)}. Para su plena validez, este convenio puede ratificarse ante el Centro de Conciliación o el Tribunal Laboral competente (art. 33 LFT).</p>
+      <div class="firmas"><div>${esc(c.representante || 'Representante legal')}<br>${esc(c.razon_social)}</div><div>${esc(e.nombre)}<br>${esc(e.curp ? 'CURP ' + e.curp : '')}</div></div>`;
   }
+  const perc = (c) => c.percepciones ?? c.devengado ?? 0;
+  const extrasDe = (c) => (c.extrasDobles || 0) + (c.extrasTriples || 0) + (c.primaDominical || 0) + (c.comisiones || 0) + (c.bonos || 0);
+  const otrasDe = (c) => (c.creditoInfonavit || 0) + (c.otrasDed || 0);
   async function nominaMensual(el) {
     const lista = await api('GET', '/api/nomina');
+    const c = S.config, sm = c.zona_frontera === '1' ? c.salario_minimo_frontera : c.salario_minimo;
     el.innerHTML = `
-      <div class="card"><h2>Liquidar nómina</h2>
+      <div class="card"><h2>Calcular nómina</h2>
         <div class="toolbar"><label class="check">Mes <input type="month" id="per" value="${mesActual()}"></label>
         ${puede('nomina', 'editar') ? '<button class="primary" id="gen">⚙️ Generar / recalcular</button>' : '<span class="badge info">👁️ Solo lectura</span>'}</div>
-        <p class="small muted">Incluye a los empleados activos que no son de prestación de servicios. Calcula salud y pensión (4 % + 4 %), fondo de solidaridad, auxilio de transporte, aportes del empleador, parafiscales y provisiones de prestaciones sociales con los parámetros de <a href="#/configuracion/nomina">Configuración → Parámetros de nómina</a> (SMMLV ${money(S.config.smmlv)}, auxilio ${money(S.config.aux_transporte)}).</p></div>
+        <p class="small muted">Incluye a los trabajadores activos con contrato laboral y a los asimilados a salarios (no a los de honorarios). Calcula el ISR con la tarifa del art. 96 de la LISR y el subsidio para el empleo, las cuotas obrero-patronales del IMSS por ramo, INFONAVIT (5 %), el impuesto sobre nómina (${esc(c.isn_tasa)} %) y las provisiones de aguinaldo y prima vacacional con los parámetros de <a href="#/configuracion/nomina">Configuración → Parámetros de nómina</a> (salario mínimo ${money(sm)} diarios, UMA ${money(c.uma)}).</p></div>
       <div class="card"><h2>Historial</h2>
-        ${lista.length ? `<div class="tabla-wrap"><table><thead><tr><th>Periodo</th><th>Estado</th><th class="num">Empleados</th><th class="num">Neto a pagar</th><th class="num">PILA</th><th class="num">Costo total empresa</th><th></th></tr></thead>
-        <tbody>${lista.map((p) => `<tr><td><b>${esc(fperiodo(p.periodo))}</b></td><td>${badge(p.estado)}</td><td class="num">${p.totales.empleados || 0}</td><td class="num">${money(p.totales.neto)}</td><td class="num">${money(p.totales.pila)}</td><td class="num">${money(p.totales.costoTotal)}</td><td class="acciones"><a class="btn" href="#/nomina/${p.id}">Ver detalle</a></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Todavía no ha liquidado ninguna nómina.</p>'}
+        ${lista.length ? `<div class="tabla-wrap"><table><thead><tr><th>Periodo</th><th>Estado</th><th class="num">Trabajadores</th><th class="num">Neto a pagar</th><th class="num">IMSS + INFONAVIT</th><th class="num">ISR retenido</th><th class="num">Costo total empresa</th><th></th></tr></thead>
+        <tbody>${lista.map((p) => `<tr><td><b>${esc(fperiodo(p.periodo))}</b></td><td>${badge(p.estado)}</td><td class="num">${p.totales.empleados || 0}</td><td class="num">${money(p.totales.neto)}</td><td class="num">${money(p.totales.pila)}</td><td class="num">${money(p.totales.isrRetenido)}</td><td class="num">${money(p.totales.costoTotal)}</td><td class="acciones"><a class="btn" href="#/nomina/${p.id}">Ver detalle</a></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Todavía no ha calculado ninguna nómina.</p>'}
       </div>`;
     $('#gen', el)?.addEventListener('click', async () => {
       try { const p = await api('POST', '/api/nomina', { periodo: $('#per', el).value }); toast('Nómina calculada'); location.hash = `#/nomina/${p.id}`; } catch (e) { fallo(e); }
     });
-  };
+  }
 
   async function detalleNomina(el, pid) {
     const p = await api('GET', `/api/nomina/${pid}`);
     const t = p.totales, ed = puede('nomina', 'editar'), pagada = p.estado === 'Pagada' || !ed;
     const nom = (d) => `${d.empleado.nombres || ''} ${d.empleado.apellidos || ''}`;
+    const tot = (fn) => sum(p.detalle, (d) => fn(d.calculo));
     el.innerHTML = `
       <div class="toolbar"><a class="btn" href="#/nomina">← Volver</a><h1 style="margin:0">Nómina ${esc(fperiodo(p.periodo))}</h1>${badge(p.estado)}<span class="grow"></span>
         ${!ed ? '<span class="badge info">👁️ Solo lectura</span>' : pagada ? '<button id="reabrir">↩️ Reabrir</button>' : '<button id="recalc">🔄 Recalcular</button><button class="primary" id="pagar">✔ Marcar como pagada</button>'}
         <button id="imp">🖨️ Resumen</button><button id="exp">⬇️ Exportar</button>${pagada ? '' : '<button class="danger" id="del">🗑️</button>'}</div>
-      ${!ed ? '' : pagada ? `<div class="alerta info">Pagada el ${esc(fts(Date.parse(p.pagado)))}. Se registraron en Contabilidad el pago neto y la PILA. Reábrala para hacer cambios.</div>` : '<div class="alerta warn">Borrador: registre horas extra, comisiones, incapacidades (días) y deducciones con el botón «Novedades» de cada empleado.</div>'}
+      ${!ed ? '' : pagada ? `<div class="alerta info">Pagada el ${esc(fts(Date.parse(p.pagado)))}. Se registraron en Contabilidad el neto, el ISR retenido, las cuotas del IMSS e INFONAVIT y el impuesto sobre nómina. Reábrala para hacer cambios.</div>` : '<div class="alerta warn">Borrador: registre horas extra, domingos trabajados, comisiones, faltas o incapacidades (días) y descuentos con el botón «Incidencias» de cada trabajador. Timbre los recibos (CFDI de nómina) con su PAC.</div>'}
       <div class="kpis">
-        ${kpi('Total devengado', money(t.devengado), `${t.empleados} empleado(s)`)}
-        ${kpi('Deducciones', money(t.deducciones))}
-        ${kpi('Neto a pagar', money(t.neto), 'Transferir a empleados', 'ok')}
-        ${kpi('Aportes empresa', money(t.aportes), 'Salud, pensión, ARL, caja, ICBF, SENA')}
-        ${kpi('Total PILA', money(t.pila), 'Aportes empleado + empresa')}
-        ${kpi('Provisiones', money(t.provisiones), 'Cesantías, intereses, prima, vacaciones')}
+        ${kpi('Percepciones', money(perc(t)), `${t.empleados} trabajador(es)`)}
+        ${kpi('Deducciones', money(t.deducciones), 'ISR, IMSS obrero y descuentos')}
+        ${kpi('Neto a pagar', money(t.neto), 'Transferir a los trabajadores', 'ok')}
+        ${kpi('ISR retenido', money(t.isrRetenido), 'Enterar al SAT el día 17')}
+        ${kpi('IMSS + INFONAVIT', money(t.pila), 'Cuotas obrero-patronales (SUA)')}
+        ${kpi('Impuesto sobre nómina', money(t.isn), `Estatal ${esc(S.config.isn_tasa)} %`)}
+        ${kpi('Provisiones', money(t.provisiones), 'Aguinaldo y prima vacacional')}
         ${kpi('Costo total empresa', money(t.costoTotal))}
       </div>
-      <div class="tabla-wrap">${p.detalle.length ? `<table><thead><tr><th>Empleado</th><th class="num">Días</th><th class="num">Básico</th><th class="num">Extras y comisiones</th><th class="num">Aux. transp.</th><th class="num">Devengado</th><th class="num">Salud + pensión + FSP</th><th class="num">Otras deducc.</th><th class="num">Neto</th><th class="num">Aportes empresa</th><th class="num">Provisiones</th><th class="num">Costo total</th><th></th></tr></thead>
-        <tbody>${p.detalle.map((d) => { const c = d.calculo; return `<tr data-id="${d.id}"><td><b>${esc(nom(d))}</b><br><span class="small muted">${esc(d.empleado.cargo)}</span>${d.novedades.nota ? `<br><span class="small muted">📌 ${esc(d.novedades.nota)}</span>` : ''}</td>
-          <td class="num">${c.dias}</td><td class="num">${money(c.basico)}</td><td class="num">${money(c.extras + c.comisiones + c.bonificacion)}</td><td class="num">${money(c.auxTransporte)}</td><td class="num">${money(c.devengado)}</td>
-          <td class="num">${money(c.salud + c.pension + c.fsp)}</td><td class="num">${money(c.retencion + c.otrasDed)}</td><td class="num"><b>${money(c.neto)}</b></td><td class="num">${money(c.aportes)}</td><td class="num">${money(c.provisiones)}</td><td class="num">${money(c.costoTotal)}</td>
-          <td class="acciones">${pagada ? '' : '<button class="sm" data-a="nov">Novedades</button> '}<button class="sm" data-a="desp">🧾 Desprendible</button>${pagada ? '' : ' <button class="sm danger" data-a="quitar" title="Quitar de esta nómina">✕</button>'}</td></tr>`; }).join('')}</tbody>
-        <tfoot><tr><td>Totales</td><td></td><td class="num">${money(sum(p.detalle, (d) => d.calculo.basico))}</td><td class="num">${money(sum(p.detalle, (d) => d.calculo.extras + d.calculo.comisiones + d.calculo.bonificacion))}</td><td class="num">${money(sum(p.detalle, (d) => d.calculo.auxTransporte))}</td><td class="num">${money(t.devengado)}</td><td class="num">${money(sum(p.detalle, (d) => d.calculo.salud + d.calculo.pension + d.calculo.fsp))}</td><td class="num">${money(sum(p.detalle, (d) => d.calculo.retencion + d.calculo.otrasDed))}</td><td class="num">${money(t.neto)}</td><td class="num">${money(t.aportes)}</td><td class="num">${money(t.provisiones)}</td><td class="num">${money(t.costoTotal)}</td><td></td></tr></tfoot></table>`
-        : '<div class="vacio">No hay empleados en esta nómina. Registre empleados activos y pulse «Recalcular».</div>'}</div>
-      <p class="small muted">Herramienta de apoyo. Verifique los valores con su contador antes de pagar la planilla PILA. Los contratistas de prestación de servicios no se incluyen en nómina.</p>`;
+      <div class="tabla-wrap">${p.detalle.length ? `<table><thead><tr><th>Trabajador</th><th class="num">Días</th><th class="num">Sueldo</th><th class="num">Extras, domingos, comisiones y bonos</th><th class="num">Percepciones</th><th class="num">ISR retenido</th><th class="num">IMSS obrero</th><th class="num">Otras deducc.</th><th class="num">Neto</th><th class="num">Cuotas patronales</th><th class="num">ISN</th><th class="num">Provisiones</th><th class="num">Costo total</th><th></th></tr></thead>
+        <tbody>${p.detalle.map((d) => { const c = d.calculo; return `<tr data-id="${d.id}"><td><b>${esc(nom(d))}</b><br><span class="small muted">${esc(d.empleado.cargo)}${c.asimilado ? ' · asimilado' : ''}</span>${d.novedades.nota ? `<br><span class="small muted">📌 ${esc(d.novedades.nota)}</span>` : ''}</td>
+          <td class="num">${c.dias}</td><td class="num">${money(c.sueldo)}</td><td class="num">${money(extrasDe(c))}</td><td class="num">${money(perc(c))}</td>
+          <td class="num">${money(c.isrRetenido)}</td><td class="num">${money(c.imssObrero)}</td><td class="num">${money(otrasDe(c))}</td><td class="num"><b>${money(c.neto)}</b></td><td class="num">${money(c.cuotasPatron)}</td><td class="num">${money(c.isn)}</td><td class="num">${money(c.provisiones)}</td><td class="num">${money(c.costoTotal)}</td>
+          <td class="acciones">${pagada ? '' : '<button class="sm" data-a="nov">Incidencias</button> '}<button class="sm" data-a="desp">🧾 Recibo</button>${pagada ? '' : ' <button class="sm danger" data-a="quitar" title="Quitar de esta nómina">✕</button>'}</td></tr>`; }).join('')}</tbody>
+        <tfoot><tr><td>Totales</td><td></td><td class="num">${money(tot((c) => c.sueldo))}</td><td class="num">${money(tot(extrasDe))}</td><td class="num">${money(perc(t))}</td><td class="num">${money(t.isrRetenido)}</td><td class="num">${money(t.imssObrero)}</td><td class="num">${money(tot(otrasDe))}</td><td class="num">${money(t.neto)}</td><td class="num">${money(t.cuotasPatron)}</td><td class="num">${money(t.isn)}</td><td class="num">${money(t.provisiones)}</td><td class="num">${money(t.costoTotal)}</td><td></td></tr></tfoot></table>`
+        : '<div class="vacio">No hay trabajadores en esta nómina. Registre empleados activos y pulse «Recalcular».</div>'}</div>
+      <p class="small muted">Herramienta de apoyo. Verifique los valores con su contador antes de pagar. Las cuotas del IMSS se calculan sobre el salario base de cotización (SBC) con el factor de integración de prestaciones mínimas; si paga prestaciones superiores, ajústelo con su contador. Los prestadores por honorarios no se incluyen en nómina.</p>`;
 
     const re = () => detalleNomina(el, pid);
     const accion = async (fn, msg) => { try { await fn(); if (msg) toast(msg); re(); } catch (e) { fallo(e); } };
     $('#recalc', el)?.addEventListener('click', () => accion(() => api('POST', '/api/nomina', { periodo: p.periodo }), 'Recalculada'));
-    $('#pagar', el)?.addEventListener('click', async () => { if (await confirmar(`¿Marcar la nómina de ${fperiodo(p.periodo)} como pagada? Se registrarán ${money(t.neto)} (neto) y ${money(t.pila)} (PILA) como gastos en Contabilidad.`, { ok: 'Marcar pagada', peligro: false })) accion(() => api('POST', `/api/nomina/${pid}/pagar`, {}), 'Nómina pagada'); });
+    $('#pagar', el)?.addEventListener('click', async () => { if (await confirmar(`¿Marcar la nómina de ${fperiodo(p.periodo)} como pagada? Se registrarán como gastos en Contabilidad ${money(t.neto)} (neto), ${money(t.isrRetenido)} (ISR retenido), ${money(t.pila)} (IMSS e INFONAVIT) y ${money(t.isn)} (impuesto sobre nómina).`, { ok: 'Marcar pagada', peligro: false })) accion(() => api('POST', `/api/nomina/${pid}/pagar`, {}), 'Nómina pagada'); });
     $('#reabrir', el)?.addEventListener('click', async () => { if (await confirmar('¿Reabrir la nómina? Se eliminarán los gastos que se registraron automáticamente en Contabilidad.', { ok: 'Reabrir' })) accion(() => api('POST', `/api/nomina/${pid}/reabrir`, {}), 'Nómina reabierta'); });
     $('#del', el)?.addEventListener('click', async () => { if (await confirmar('¿Eliminar este borrador de nómina?')) { try { await api('DELETE', `/api/nomina/${pid}`); location.hash = '#/nomina'; } catch (e) { fallo(e); } } });
     $('#imp', el).addEventListener('click', () => imprimir(resumenNomina(p)));
     $('#exp', el).addEventListener('click', () => csv(`nomina-${p.periodo}.csv`,
-      ['Empleado', 'Documento', 'Cargo', 'Días', 'Básico', 'Horas extra', 'Comisiones', 'Bonificación', 'Aux. transporte', 'Devengado', 'IBC', 'Salud', 'Pensión', 'FSP', 'Retención', 'Otras deducciones', 'Neto', 'Salud empresa', 'Pensión empresa', 'ARL', 'Caja', 'ICBF', 'SENA', 'Cesantías', 'Intereses', 'Prima', 'Vacaciones', 'Costo total', 'Banco', 'Cuenta'],
-      p.detalle.map((d) => { const c = d.calculo, a = c.aportesEmpresa, pr = c.provisionesDet; return [nom(d), d.empleado.documento, d.empleado.cargo, c.dias, c.basico, c.extras, c.comisiones, c.bonificacion, c.auxTransporte, c.devengado, c.ibc, c.salud, c.pension, c.fsp, c.retencion, c.otrasDed, c.neto, a.salud, a.pension, a.arl, a.caja, a.icbf, a.sena, pr.cesantias, pr.intereses, pr.prima, pr.vacaciones, c.costoTotal, d.empleado.banco, d.empleado.numero_cuenta]; })));
+      ['Trabajador', 'CURP', 'RFC', 'NSS', 'Puesto', 'Días', 'Salario diario', 'SBC', 'Sueldo', 'Horas extra dobles', 'Horas extra triples', 'Prima dominical', 'Comisiones', 'Bonos', 'Percepciones', 'Base gravable ISR', 'ISR según tarifa', 'Subsidio para el empleo', 'ISR retenido', 'IMSS obrero', 'Crédito INFONAVIT', 'Otras deducciones', 'Neto', 'IMSS patronal', 'INFONAVIT 5 %', 'ISN', 'Provisión aguinaldo', 'Provisión prima vacacional', 'Costo total', 'Banco', 'CLABE'],
+      p.detalle.map((d) => { const c = d.calculo, pr = c.provisionesDet || {}, inf = (c.patron && c.patron.infonavit) || 0; return [nom(d), d.empleado.documento, d.empleado.rfc, d.empleado.nss, d.empleado.cargo, c.dias, c.sd, c.sbc, c.sueldo, c.extrasDobles, c.extrasTriples, c.primaDominical, c.comisiones, c.bonos, perc(c), c.gravable, c.isr, c.subsidio, c.isrRetenido, c.imssObrero, c.creditoInfonavit, c.otrasDed, c.neto, Math.round(((c.cuotasPatron || 0) - inf) * 100) / 100, inf, c.isn, pr.aguinaldo, pr.primaVacacional, c.costoTotal, d.empleado.banco, d.empleado.numero_cuenta]; })));
     $('.tabla-wrap', el).addEventListener('click', (e) => {
       const b = e.target.closest('[data-a]'); if (!b) return;
       const d = p.detalle.find((x) => x.id === Number(b.closest('tr').dataset.id));
-      if (b.dataset.a === 'desp') vistaPrevia(`Desprendible · ${nom(d)}`, desprendible(p, d));
+      if (b.dataset.a === 'desp') vistaPrevia(`Recibo de nómina · ${nom(d)}`, desprendible(p, d));
       else if (b.dataset.a === 'quitar') confirmar(`¿Quitar a ${nom(d)} de esta nómina?`, { ok: 'Quitar' }).then((ok) => ok && accion(() => api('DELETE', `/api/nomina/${pid}/detalle/${d.id}`)));
       else novedades(p, d, re);
     });
@@ -1410,50 +1451,51 @@
   function novedades(p, d, re) {
     const n = d.novedades;
     const inp = (k, l, extra = '') => `<label>${l}<input type="number" min="0" step="any" name="${k}" value="${esc(n[k] ?? '')}" ${extra}></label>`;
-    const m = modal(`Novedades · ${d.empleado.nombres} ${d.empleado.apellidos}`, `<form class="form-grid" id="fn">
-      ${inp('dias', 'Días laborados (vacío = automático)', 'max="30" placeholder="' + d.calculo.dias + '"')}
-      ${inp('he_diurnas', 'Horas extra diurnas (×1,25)')}
-      ${inp('he_nocturnas', 'Horas extra nocturnas (×1,75)')}
-      ${inp('recargo_nocturno', 'Horas con recargo nocturno (×0,35)')}
-      ${inp('horas_dominicales', `Horas dominicales / festivas (recargo ×${esc(S.config.recargo_dominical)})`)}
-      ${inp('comisiones', 'Comisiones (salariales)')}
-      ${inp('bonificacion', 'Bonificación no salarial')}
-      ${inp('retencion', 'Retención en la fuente (vacío = automática)', `placeholder="Automática: ${d.calculo.retencionAuto ? money(d.calculo.retencion) : '—'}"`)}
-      ${inp('otras_deducciones', 'Otras deducciones (préstamos, libranzas)')}
-      <label class="check"><input type="checkbox" name="sin_aux" ${n.sin_aux ? 'checked' : ''}> No pagar auxilio de transporte (teletrabajo / vive cerca)</label>
-      <label class="wide">Nota<input name="nota" value="${esc(n.nota || '')}" maxlength="300" placeholder="Ej.: 3 días de incapacidad"></label></form>`,
+    const m = modal(`Incidencias · ${d.empleado.nombres} ${d.empleado.apellidos}`, `<form class="form-grid" id="fn">
+      ${inp('dias', 'Días pagados (vacío = automático; reste faltas e incapacidades)', 'max="31" placeholder="' + d.calculo.dias + '"')}
+      ${inp('he_dobles', 'Horas extra dobles (hasta 9 a la semana, ×2)')}
+      ${inp('he_triples', 'Horas extra triples (más de 9 a la semana, ×3)')}
+      ${inp('domingos', 'Domingos trabajados (prima dominical 25 %, art. 71)')}
+      ${inp('comisiones', 'Comisiones')}
+      ${inp('bonos', 'Bonos y premios (gravados)')}
+      ${inp('credito_infonavit', 'Descuento por crédito INFONAVIT (según aviso de retención)')}
+      ${inp('otras_deducciones', 'Otras deducciones (préstamos, FONACOT, pensión alimenticia)')}
+      <label class="wide">Nota<input name="nota" value="${esc(n.nota || '')}" maxlength="300" placeholder="Ej.: 3 días de incapacidad por enfermedad general"></label></form>
+      <p class="small muted">Los días de incapacidad los paga el IMSS a partir del 4.º día (enfermedad general); no se incluyen en la nómina. Si el trabajador labora en un día de descanso obligatorio (art. 75), regístrelo como bono: corresponde salario doble adicional.</p>`,
       { pie: '<button data-cerrar>Cancelar</button><button class="primary" id="fn-ok">Guardar y recalcular</button>' });
     $('#fn-ok', m.el).addEventListener('click', async () => {
       const f = $('#fn', m.el), body = {};
       for (const el of f.elements) if (el.name) body[el.name] = el.type === 'checkbox' ? el.checked : el.value;
-      try { await api('PUT', `/api/nomina/${p.id}/detalle/${d.id}`, body); m.cerrar(); toast('Novedades guardadas'); re(); } catch (e) { fallo(e); }
+      try { await api('PUT', `/api/nomina/${p.id}/detalle/${d.id}`, body); m.cerrar(); toast('Incidencias guardadas'); re(); } catch (e) { fallo(e); }
     });
   }
 
   function desprendible(p, d) {
     const c = d.calculo, e = d.empleado, cf = S.config;
     const fila = (l, v) => (v ? `<tr><td>${esc(l)}</td><td style="text-align:right">${money(v)}</td></tr>` : '');
-    return `<div class="enc"><div><b style="font-size:16px">${esc(cf.razon_social)}</b><br>NIT ${esc(cf.nit)}</div><div style="text-align:right"><b>COMPROBANTE DE PAGO DE NÓMINA</b><br>Periodo: ${esc(fperiodo(p.periodo))}</div></div>
-      <p><b>Empleado:</b> ${esc(e.nombres)} ${esc(e.apellidos)} · ${esc(e.tipo_doc)} ${esc(e.documento)}<br><b>Cargo:</b> ${esc(e.cargo)} · <b>Salario:</b> ${money(e.salario)} · <b>Días:</b> ${c.dias}<br>
-      <b>EPS:</b> ${esc(e.eps || '—')} · <b>Pensión:</b> ${esc(e.afp || '—')} · <b>Pago a:</b> ${esc(e.banco || '—')} ${esc(e.numero_cuenta || '')}</p>
+    const ids = [e.documento && `CURP ${e.documento}`, e.rfc && `RFC ${e.rfc}`, e.nss && `NSS ${e.nss}`].filter(Boolean).join(' · ');
+    return `<div class="enc"><div><b style="font-size:16px">${esc(cf.razon_social)}</b><br>RFC ${esc(cf.nit)}${cf.registro_patronal ? `<br>Registro patronal ${esc(cf.registro_patronal)}` : ''}</div><div style="text-align:right"><b>RECIBO DE NÓMINA</b><br>Periodo: ${esc(fperiodo(p.periodo))}<br>Días pagados: ${esc(c.dias)}</div></div>
+      <p><b>Trabajador:</b> ${esc(e.nombres)} ${esc(e.apellidos)}${ids ? ` · ${esc(ids)}` : ''}<br><b>Puesto:</b> ${esc(e.cargo)} · <b>Salario diario:</b> ${money(c.sd)}${c.sbc ? ` · <b>SBC:</b> ${money(c.sbc)}` : ''}${c.asimilado ? ' · Asimilado a salarios' : ''}<br>
+      <b>Pago a:</b> ${esc(e.banco || '—')} ${esc(e.numero_cuenta || '')}</p>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
-        <table><thead><tr><th>Devengos</th><th style="text-align:right">Valor</th></tr></thead><tbody>
-          ${fila('Salario básico', c.basico)}${fila('Horas extra y recargos', c.extras)}${fila('Comisiones', c.comisiones)}${fila('Auxilio de transporte', c.auxTransporte)}${fila('Bonificación no salarial', c.bonificacion)}
-          </tbody><tfoot><tr><td><b>Total devengado</b></td><td style="text-align:right"><b>${money(c.devengado)}</b></td></tr></tfoot></table>
-        <table><thead><tr><th>Deducciones</th><th style="text-align:right">Valor</th></tr></thead><tbody>
-          ${fila('Salud (4 %)', c.salud)}${fila('Pensión (4 %)', c.pension)}${fila(`Fondo de solidaridad (${NUM.format(c.fspPct * 100)} %)`, c.fsp)}${fila(c.retencionAuto ? 'Retención en la fuente (procedimiento 1)' : 'Retención en la fuente', c.retencion)}${fila('Otras deducciones', c.otrasDed)}
+        <table><thead><tr><th>Percepciones</th><th style="text-align:right">Importe</th></tr></thead><tbody>
+          ${fila('Sueldo', c.sueldo)}${fila('Horas extra dobles', c.extrasDobles)}${fila('Horas extra triples', c.extrasTriples)}${fila('Prima dominical', c.primaDominical)}${fila('Comisiones', c.comisiones)}${fila('Bonos y premios', c.bonos)}
+          </tbody><tfoot><tr><td><b>Total percepciones</b></td><td style="text-align:right"><b>${money(perc(c))}</b></td></tr></tfoot></table>
+        <table><thead><tr><th>Deducciones</th><th style="text-align:right">Importe</th></tr></thead><tbody>
+          ${fila(c.subsidio ? `ISR (${money(c.isr)} − subsidio para el empleo ${money(c.subsidio)})` : 'ISR', c.isrRetenido)}${fila('Cuotas IMSS (trabajador)', c.imssObrero)}${fila('Crédito INFONAVIT', c.creditoInfonavit)}${fila('Otras deducciones', c.otrasDed)}
           </tbody><tfoot><tr><td><b>Total deducciones</b></td><td style="text-align:right"><b>${money(c.deducciones)}</b></td></tr></tfoot></table></div>
       <p style="font-size:16px;text-align:right;margin-top:14px"><b>NETO A PAGAR: ${money(c.neto)}</b></p>
-      ${d.novedades.nota ? `<p><b>Nota:</b> ${esc(d.novedades.nota)}</p>` : ''}
-      <div class="firmas"><div>${esc(cf.razon_social)}</div><div>Recibí conforme: ${esc(e.nombres)} ${esc(e.apellidos)}</div></div>`;
+      ${d.novedades && d.novedades.nota ? `<p><b>Nota:</b> ${esc(d.novedades.nota)}</p>` : ''}
+      <div class="firmas"><div>${esc(cf.razon_social)}</div><div>Recibí de conformidad: ${esc(e.nombres)} ${esc(e.apellidos)}</div></div>
+      <p style="font-size:11px;color:#555;margin-top:20px">Representación impresa sin validez fiscal. El comprobante fiscal es el CFDI de nómina timbrado por el PAC de la empresa.</p>`;
   }
   function resumenNomina(p) {
     const t = p.totales;
-    return `<div class="enc"><div><b style="font-size:16px">${esc(S.config.razon_social)}</b><br>NIT ${esc(S.config.nit)}</div><div style="text-align:right"><b>RESUMEN DE NÓMINA</b><br>${esc(fperiodo(p.periodo))} · ${esc(p.estado)}</div></div>
-      <table><thead><tr><th>Empleado</th><th>Documento</th><th style="text-align:right">Devengado</th><th style="text-align:right">Deducciones</th><th style="text-align:right">Neto</th><th>Cuenta</th></tr></thead>
-      <tbody>${p.detalle.map((d) => `<tr><td>${esc(d.empleado.nombres)} ${esc(d.empleado.apellidos)}</td><td>${esc(d.empleado.documento)}</td><td style="text-align:right">${money(d.calculo.devengado)}</td><td style="text-align:right">${money(d.calculo.deducciones)}</td><td style="text-align:right">${money(d.calculo.neto)}</td><td>${esc(d.empleado.banco || '')} ${esc(d.empleado.numero_cuenta || '')}</td></tr>`).join('')}</tbody>
-      <tfoot><tr><td colspan="2">Totales</td><td style="text-align:right">${money(t.devengado)}</td><td style="text-align:right">${money(t.deducciones)}</td><td style="text-align:right">${money(t.neto)}</td><td></td></tr></tfoot></table>
-      <br><table><tbody><tr><td>Aportes a cargo de la empresa</td><td style="text-align:right">${money(t.aportes)}</td></tr><tr><td>Total planilla PILA</td><td style="text-align:right">${money(t.pila)}</td></tr><tr><td>Provisiones de prestaciones sociales</td><td style="text-align:right">${money(t.provisiones)}</td></tr><tr><td><b>Costo total para la empresa</b></td><td style="text-align:right"><b>${money(t.costoTotal)}</b></td></tr></tbody></table>`;
+    return `<div class="enc"><div><b style="font-size:16px">${esc(S.config.razon_social)}</b><br>RFC ${esc(S.config.nit)}</div><div style="text-align:right"><b>RESUMEN DE NÓMINA</b><br>${esc(fperiodo(p.periodo))} · ${esc(p.estado)}</div></div>
+      <table><thead><tr><th>Trabajador</th><th>RFC</th><th style="text-align:right">Percepciones</th><th style="text-align:right">Deducciones</th><th style="text-align:right">Neto</th><th>Cuenta</th></tr></thead>
+      <tbody>${p.detalle.map((d) => `<tr><td>${esc(d.empleado.nombres)} ${esc(d.empleado.apellidos)}</td><td>${esc(d.empleado.rfc || '')}</td><td style="text-align:right">${money(perc(d.calculo))}</td><td style="text-align:right">${money(d.calculo.deducciones)}</td><td style="text-align:right">${money(d.calculo.neto)}</td><td>${esc(d.empleado.banco || '')} ${esc(d.empleado.numero_cuenta || '')}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td colspan="2">Totales</td><td style="text-align:right">${money(perc(t))}</td><td style="text-align:right">${money(t.deducciones)}</td><td style="text-align:right">${money(t.neto)}</td><td></td></tr></tfoot></table>
+      <br><table><tbody><tr><td>ISR retenido (enterar al SAT)</td><td style="text-align:right">${money(t.isrRetenido)}</td></tr><tr><td>Cuotas IMSS e INFONAVIT (trabajador + patrón)</td><td style="text-align:right">${money(t.pila)}</td></tr><tr><td>Impuesto sobre nómina (estatal)</td><td style="text-align:right">${money(t.isn)}</td></tr><tr><td>Provisiones de aguinaldo y prima vacacional</td><td style="text-align:right">${money(t.provisiones)}</td></tr><tr><td><b>Costo total para la empresa</b></td><td style="text-align:right"><b>${money(t.costoTotal)}</b></td></tr></tbody></table>`;
   }
 
   // ───────────────────────── Portal del empleado ─────────────────────────
@@ -1492,11 +1534,11 @@
         <p style="margin:12px 0 4px"><b>Esta semana: ${numf(sum(semana, 'horas'))} h</b></p>
         ${d.horas.length ? `<ul class="lista">${d.horas.slice(0, 15).map((h) => `<li><span>${esc(fdate(h.fecha))} · <b>${numf(h.horas)} h</b> · ${esc(h.juego || 'Trabajo general')} <span class="small muted">${esc(h.actividad || '')}${h.nota ? ' — ' + esc(h.nota) : ''}</span></span>${h.fecha >= diasAtras(6) ? `<button class="sm link" data-borrar-hora="${h.id}">Borrar</button>` : ''}</li>`).join('')}</ul>` : ''}</div>
       <div class="cols-2">
-        <div class="card"><h2>🧾 Mis desprendibles de pago</h2>${d.nominas.length ? `<ul class="lista">${d.nominas.map((n, i) => `<li><span><b>${esc(fperiodo(n.periodo))}</b> · neto ${money(n.detalle.calculo.neto)}</span><button class="sm" data-desp="${i}">Ver / imprimir</button></li>`).join('')}</ul>` : '<p class="muted">Aún no hay nóminas pagadas.</p>'}
-          ${d.prestaciones.length ? `<h3 style="margin-top:16px">Prima, cesantías y otros</h3><ul class="lista">${d.prestaciones.map((x) => `<li><span>${esc(x.tipo)} ${esc(x.periodo)}</span><span>${money(x.valor)} ${badge(x.estado)}</span></li>`).join('')}</ul>` : ''}</div>
+        <div class="card"><h2>🧾 Mis recibos de nómina</h2>${d.nominas.length ? `<ul class="lista">${d.nominas.map((n, i) => `<li><span><b>${esc(fperiodo(n.periodo))}</b> · neto ${money(n.detalle.calculo.neto)}</span><button class="sm" data-desp="${i}">Ver / imprimir</button></li>`).join('')}</ul>` : '<p class="muted">Aún no hay nóminas pagadas.</p>'}
+          ${d.prestaciones.length ? `<h3 style="margin-top:16px">Aguinaldo, PTU y otras prestaciones</h3><ul class="lista">${d.prestaciones.map((x) => `<li><span>${esc(x.tipo)} ${esc(x.periodo)}</span><span>${money(x.valor)} ${badge(x.estado)}</span></li>`).join('')}</ul>` : ''}</div>
         <div class="card"><h2>📄 Mis datos</h2>
-          <div class="toolbar"><button id="cert">📄 Certificado laboral</button><button id="editar">✏️ Actualizar contacto</button><button id="cuenta">🏦 Cambiar cuenta bancaria</button></div>
-          <ul class="lista">${[['Documento', `${e.tipo_doc || ''} ${e.documento || ''}`], ['Contrato', e.tipo_contrato], ['Correo', e.email], ['Teléfono', e.telefono], ['Dirección', [e.direccion, e.ciudad].filter(Boolean).join(', ')], ['Contacto de emergencia', e.contacto_emergencia], ['EPS', e.eps], ['Pensión', e.afp], ['Cesantías', e.cesantias], ['Cuenta de nómina', [e.banco, e.tipo_cuenta, e.numero_cuenta].filter(Boolean).join(' · ')]].map(([k, x]) => `<li><span class="muted">${esc(k)}</span><span>${esc(x || '—')}</span></li>`).join('')}</ul></div>
+          <div class="toolbar"><button id="cert">📄 Constancia laboral</button><button id="editar">✏️ Actualizar contacto</button><button id="cuenta">🏦 Cambiar cuenta bancaria</button></div>
+          <ul class="lista">${[['CURP', e.documento], ['RFC', e.rfc], ['NSS (IMSS)', e.nss], ['Contrato', e.tipo_contrato], ['Correo', e.email], ['Teléfono', e.telefono], ['Dirección', [e.direccion, e.ciudad].filter(Boolean).join(', ')], ['Contacto de emergencia', e.contacto_emergencia], ['AFORE', e.afore], ['Cuenta de nómina', [e.banco, e.tipo_cuenta, e.numero_cuenta].filter(Boolean).join(' · ')]].map(([k, x]) => `<li><span class="muted">${esc(k)}</span><span>${esc(x || '—')}</span></li>`).join('')}</ul></div>
       </div></div>`;
     const re = () => VISTAS.portal(el);
     const fv = $('#fv', el);
@@ -1524,7 +1566,7 @@
         if (b.dataset.borrarHora) { await api('DELETE', `/api/portal/horas/${b.dataset.borrarHora}`); re(); return; }
         if (b.dataset.cancelar) { if (await confirmar('¿Cancelar esta solicitud de vacaciones?', { ok: 'Cancelar solicitud' })) { await api('DELETE', `/api/portal/vacaciones/${b.dataset.cancelar}`); re(); } }
         else if (b.dataset.hecha) { await api('PUT', `/api/portal/tareas/${b.dataset.hecha}`, { estado: 'Hecha' }); toast('¡Tarea completada!'); re(); }
-        else { const n = d.nominas[Number(b.dataset.desp)]; vistaPrevia(`Desprendible ${fperiodo(n.periodo)}`, desprendible({ periodo: n.periodo }, n.detalle)); }
+        else { const n = d.nominas[Number(b.dataset.desp)]; vistaPrevia(`Recibo de nómina ${fperiodo(n.periodo)}`, desprendible({ periodo: n.periodo }, n.detalle)); }
       } catch (err) { fallo(err); }
     });
     $('#fh', el).addEventListener('submit', async (ev) => {
@@ -1532,7 +1574,7 @@
       const f = ev.target;
       try { await api('POST', '/api/portal/horas', { fecha: f.fecha.value, juego_id: f.juego_id.value || null, horas: f.horas.value, actividad: f.actividad.value, nota: f.nota.value }); toast('Horas registradas'); re(); } catch (err) { fallo(err); }
     });
-    $('#cert', el).addEventListener('click', () => vistaPrevia('Certificado laboral', certificadoLaboral(e)));
+    $('#cert', el).addEventListener('click', () => vistaPrevia('Constancia laboral', certificadoLaboral(e)));
     $('#editar', el).addEventListener('click', () => {
       const m = modal('Actualizar mis datos de contacto', `<form class="form-grid" id="fd">${[['telefono', 'Teléfono', 'tel'], ['email', 'Correo', 'email'], ['direccion', 'Dirección', 'text'], ['ciudad', 'Ciudad', 'text'], ['contacto_emergencia', 'Contacto de emergencia (nombre y teléfono)', 'text']].map(([k, l, t]) => `<label class="${k === 'contacto_emergencia' ? 'wide' : ''}"><span>${l}</span><input type="${t}" name="${k}" value="${esc(e[k] || '')}" maxlength="300"></label>`).join('')}</form>`,
         { pie: '<button data-cerrar>Cancelar</button><button class="primary" id="fd-ok">Guardar</button>' });
@@ -1556,64 +1598,80 @@
 
   // ───────────────────────── Contratos ─────────────────────────
   function plantillaContrato(k) {
-    const c = S.config;
+    const c = S.config, lugar = lugarEmpresa() || '________';
     const e = (S.opc.empleados || []).find((x) => x.id === k.empleado_id);
     const t = (S.opc.terceros || []).find((x) => x.id === k.tercero_id);
-    const parte = e ? { nombre: `${e.nombres} ${e.apellidos}`, doc: `${e.tipo_doc} N.º ${e.documento}`, dir: `${e.direccion || ''} ${e.ciudad || ''}`.trim() }
-      : t ? { nombre: t.nombre, doc: `${t.tipo_doc || 'NIT'} N.º ${t.identificacion || '________'}`, dir: `${t.direccion || ''} ${t.ciudad || ''}`.trim() }
-      : { nombre: k.contraparte || '________________', doc: 'identificación N.º ________', dir: '' };
-    const empresa = `<b>${esc(c.razon_social)}</b>, sociedad identificada con NIT ${esc(c.nit || '________')}, representada legalmente por ${esc(c.representante || '________________')}${c.representante_doc ? `, identificado(a) con C.C. ${esc(c.representante_doc)}` : ''}`;
-    const enc = `<div class="enc"><div><b>${esc(c.razon_social)}</b><br>NIT ${esc(c.nit)}</div><div style="text-align:right">${esc(c.ciudad)}<br>${esc(flarga(k.fecha_inicio))}</div></div>`;
+    const parte = e ? { nombre: `${e.nombres} ${e.apellidos}`, doc: [e.documento && `CURP ${e.documento}`, e.rfc && `RFC ${e.rfc}`].filter(Boolean).join(' y ') || 'CURP ________', nss: e.nss, dir: [e.direccion, e.ciudad, e.codigo_postal && `C.P. ${e.codigo_postal}`].filter(Boolean).join(', ') }
+      : t ? { nombre: t.nombre, doc: `RFC ${t.identificacion || '________'}`, dir: [t.direccion, t.ciudad, t.codigo_postal && `C.P. ${t.codigo_postal}`].filter(Boolean).join(', ') }
+      : { nombre: k.contraparte || '________________', doc: 'RFC ________', dir: '' };
+    const empresa = `<b>${esc(c.razon_social)}</b>, sociedad mexicana con RFC ${esc(c.nit || '________')}, representada por ${esc(c.representante || '________________')}${c.representante_doc ? `, quien se identifica con ${esc(c.representante_doc)}` : ''}${c.direccion ? `, con domicilio en ${esc(c.direccion)}, ${esc(lugar)}` : ''}`;
+    const contraparte = `<b>${esc(parte.nombre)}</b>, con ${esc(parte.doc)}${parte.nss ? `, número de seguridad social ${esc(parte.nss)}` : ''}${parte.dir ? `, con domicilio en ${esc(parte.dir)}` : ''}`;
+    const enc = `<div class="enc"><div><b>${esc(c.razon_social)}</b><br>RFC ${esc(c.nit)}</div><div style="text-align:right">${esc(lugar)}<br>${esc(flarga(k.fecha_inicio))}</div></div>`;
     const firmas = (a, b) => `<div class="firmas"><div>${a}<br>${esc(c.representante || 'Representante legal')}<br>${esc(c.razon_social)}</div><div>${b}<br>${esc(parte.nombre)}<br>${esc(parte.doc)}</div></div>`;
-    const pi = `Las obras, códigos fuente, diseños, arte, música, personajes, niveles, documentación y demás creaciones que se produzcan en ejecución de este contrato, incluidos los videojuegos de la empresa, serán de propiedad exclusiva de ${esc(c.razon_social)}, a quien corresponden todos los derechos patrimoniales de autor, conforme a la Ley 23 de 1982 y la Ley 1450 de 2011 (art. 28) y normas concordantes, sin perjuicio de los derechos morales.`;
-    const conf = 'La información técnica, comercial, financiera, de usuarios, códigos, estrategias de lanzamiento y cualquier otra información de la empresa a la que se tenga acceso es confidencial y no podrá divulgarse ni usarse para fines distintos a este contrato, obligación que se mantendrá vigente durante el contrato y por cinco (5) años después de su terminación.';
+    const pi = `Las obras, programas de cómputo y su código fuente, diseños, arte, música, personajes, niveles, documentación y demás creaciones que se produzcan en ejecución de este contrato, incluidos los videojuegos de la empresa, se consideran realizadas por encargo y por cuenta de ${esc(c.razon_social)}, a quien corresponden en exclusiva todos los derechos patrimoniales, conforme a los artículos 83, 84 y 103 de la Ley Federal del Derecho de Autor y 163 de la Ley Federal del Trabajo, sin perjuicio de los derechos morales del autor.`;
+    const conf = 'La información técnica, comercial, financiera, de usuarios, códigos, estrategias de lanzamiento y cualquier otra información de la empresa a la que se tenga acceso es confidencial y constituye secreto industrial en términos de la Ley Federal de Protección a la Propiedad Industrial; no podrá divulgarse ni usarse para fines distintos a este contrato, obligación que se mantendrá vigente durante el contrato y por cinco (5) años después de su terminación.';
+    const jur = (t2) => `Para la interpretación y cumplimiento de este contrato las partes se someten a ${t2} de ${esc(lugar)}, renunciando a cualquier otro fuero que pudiera corresponderles.`;
 
     if (k.tipo === 'Laboral') {
-      const termino = e && e.tipo_contrato && e.tipo_contrato !== 'Prestación de servicios' ? e.tipo_contrato : 'Término indefinido';
-      return `${enc}<h1>CONTRATO INDIVIDUAL DE TRABAJO A ${esc(termino.toUpperCase())}</h1><br>
-        <p>Entre ${empresa}, quien en adelante se denominará <b>EL EMPLEADOR</b>, y <b>${esc(parte.nombre)}</b>, identificado(a) con ${esc(parte.doc)}, domiciliado(a) en ${esc(parte.dir || '________')}, quien en adelante se denominará <b>EL TRABAJADOR</b>, se celebra el presente contrato de trabajo, regido por el Código Sustantivo del Trabajo y las siguientes cláusulas:</p>
-        <p><b>PRIMERA. Objeto.</b> EL TRABAJADOR se obliga a prestar sus servicios personales en el cargo de <b>${esc(e ? e.cargo : '________')}</b>, ejecutando las funciones propias del cargo y las que le sean asignadas. ${k.objeto ? esc(k.objeto) : ''}</p>
-        <p><b>SEGUNDA. Salario.</b> EL EMPLEADOR pagará un salario mensual de <b>${money(k.valor || (e && e.salario))}</b>${e && e.salario_integral ? ', bajo la modalidad de salario integral (art. 132 CST)' : ''}, pagadero ${esc((k.periodicidad || 'mensual').toLowerCase())}mente mediante transferencia bancaria.</p>
-        <p><b>TERCERA. Duración.</b> El contrato inicia el ${esc(flarga(k.fecha_inicio))}${termino === 'Término fijo' ? ` y termina el ${esc(flarga(k.fecha_fin))}` : termino === 'Obra o labor' ? ' y durará hasta la terminación de la obra o labor contratada' : ' y es a término indefinido'}.</p>
-        <p><b>CUARTA. Período de prueba.</b> Las partes acuerdan un período de prueba de dos (2) meses${termino === 'Término fijo' ? ', sin exceder la quinta parte del término inicial pactado' : ''}.</p>
-        <p><b>QUINTA. Jornada.</b> La jornada será la máxima legal vigente, distribuida según las necesidades de la empresa. Podrá pactarse trabajo en casa o teletrabajo conforme a la ley.</p>
-        <p><b>SEXTA. Propiedad intelectual.</b> ${pi}</p>
-        <p><b>SÉPTIMA. Confidencialidad.</b> ${conf}</p>
-        <p><b>OCTAVA. Seguridad social.</b> EL EMPLEADOR afiliará a EL TRABAJADOR al Sistema de Seguridad Social Integral y a la caja de compensación familiar, y efectuará los aportes de ley.</p>
-        <p><b>NOVENA. Terminación.</b> El contrato podrá terminarse por las causas previstas en los artículos 61 y 62 del Código Sustantivo del Trabajo.</p>
-        <p>Para constancia se firma en ${esc(c.ciudad || '________')}, el ${esc(flarga(k.fecha_inicio))}.</p>${firmas('EL EMPLEADOR', 'EL TRABAJADOR')}`;
+      const tc = e && e.tipo_contrato && e.tipo_contrato !== HONOR && e.tipo_contrato !== ASIM ? e.tipo_contrato : 'Tiempo indeterminado';
+      const inicio = esc(flarga(k.fecha_inicio));
+      const duracion = {
+        'Tiempo determinado': `Este contrato es por tiempo determinado, del ${inicio} al ${esc(flarga(k.fecha_fin))}, en términos del artículo 37 de la LFT, en virtud de ________ (indique la causa que justifica la temporalidad). Si subsiste la materia del trabajo al vencer el término, la relación se prorrogará mientras subsista dicha circunstancia (art. 39 LFT).`,
+        'Obra determinada': `Este contrato es por obra determinada (art. 36 LFT), consistente en ${esc(k.objeto || '________')}, e inicia el ${inicio}; terminará al concluir la obra.`,
+        'Periodo de prueba': `Este contrato es por tiempo indeterminado e inicia el ${inicio}, con un periodo de prueba de treinta (30) días (art. 39-A LFT). Si al término del periodo, a juicio de EL PATRÓN y tomando en cuenta la opinión de la Comisión Mixta de Productividad, Capacitación y Adiestramiento, EL TRABAJADOR no acredita las competencias requeridas, se dará por terminada la relación sin responsabilidad para EL PATRÓN.`,
+        'Capacitación inicial': `Este contrato es de capacitación inicial (art. 39-B LFT) por un plazo de tres (3) meses a partir del ${inicio}, durante el cual EL TRABAJADOR adquirirá los conocimientos y habilidades necesarios para el puesto.`,
+        'Por temporada': `Este contrato es por temporada (art. 39-F LFT), para labores discontinuas que se requieren en ________, e inicia el ${inicio}.`,
+      }[tc] || `Este contrato es por tiempo indeterminado e inicia el ${inicio}.`;
+      return `${enc}<h1>CONTRATO INDIVIDUAL DE TRABAJO POR ${esc(tc.toUpperCase().replace(/^POR /, ''))}</h1><br>
+        <p>Contrato que celebran, por una parte, ${empresa}, a quien en lo sucesivo se le denominará <b>EL PATRÓN</b>, y por la otra ${contraparte}, a quien en lo sucesivo se le denominará <b>EL TRABAJADOR</b>, con fundamento en el artículo 25 de la Ley Federal del Trabajo (LFT) y al tenor de las siguientes cláusulas:</p>
+        <p><b>PRIMERA. Puesto.</b> EL TRABAJADOR prestará sus servicios personales subordinados en el puesto de <b>${esc(e ? e.cargo : '________')}</b>, realizando las actividades propias del puesto y las conexas que le sean asignadas. ${k.objeto && tc !== 'Obra determinada' ? esc(k.objeto) : ''}</p>
+        <p><b>SEGUNDA. Duración.</b> ${duracion}</p>
+        <p><b>TERCERA. Lugar y jornada.</b> Los servicios se prestarán en ${esc(c.direccion || '________')}, ${esc(lugar)}, o en modalidad de teletrabajo conforme al capítulo XII Bis de la LFT cuando así se acuerde por escrito. La jornada será de ${esc(c.horas_dia || 8)} horas diarias sin exceder los máximos legales (art. 61 LFT), con al menos un día de descanso semanal con goce de salario íntegro, preferentemente el domingo (art. 69 LFT).</p>
+        <p><b>CUARTA. Salario.</b> EL PATRÓN pagará a EL TRABAJADOR un salario mensual de <b>${money(k.valor || (e && e.salario))}</b>, pagadero ${esc((k.periodicidad || 'mensual').toLowerCase())}mente mediante transferencia electrónica, del cual se retendrán el ISR y las cuotas obreras del IMSS conforme a la ley. EL PATRÓN entregará el comprobante fiscal digital (CFDI) de cada pago.</p>
+        <p><b>QUINTA. Prestaciones.</b> EL TRABAJADOR disfrutará de vacaciones conforme al artículo 76 de la LFT (12 días el primer año, con los incrementos de ley), con una prima vacacional del ${esc(c.prima_vacacional || 25)} %; de un aguinaldo anual de ${esc(c.aguinaldo_dias || 15)} días de salario pagadero antes del 20 de diciembre (art. 87); de los días de descanso obligatorio del artículo 74; y de la participación en las utilidades de la empresa en términos de ley.</p>
+        <p><b>SEXTA. Seguridad social.</b> EL PATRÓN inscribirá a EL TRABAJADOR en el Instituto Mexicano del Seguro Social y en el INFONAVIT, y cubrirá las cuotas correspondientes.</p>
+        <p><b>SÉPTIMA. Capacitación.</b> EL TRABAJADOR será capacitado y adiestrado conforme a los planes y programas de la empresa (art. 153-A LFT).</p>
+        <p><b>OCTAVA. Propiedad intelectual.</b> ${pi}</p>
+        <p><b>NOVENA. Confidencialidad.</b> ${conf} Su incumplimiento podrá ser causa de rescisión en términos del artículo 47 fracción IX de la LFT.</p>
+        <p><b>DÉCIMA. Beneficiarios.</b> Para efectos del artículo 501 de la LFT, EL TRABAJADOR designa como beneficiario(s) a: ________________.</p>
+        <p><b>DÉCIMA PRIMERA. Legislación.</b> En lo no previsto se estará a lo dispuesto por la LFT. ${jur('los Tribunales Laborales competentes')}</p>
+        <p>Leído que fue el presente contrato y enteradas las partes de su contenido y alcance, lo firman por duplicado en ${esc(lugar)}, el ${inicio}.</p>${firmas('EL PATRÓN', 'EL TRABAJADOR')}`;
     }
-    if (k.tipo === 'Prestación de servicios') {
-      return `${enc}<h1>CONTRATO DE PRESTACIÓN DE SERVICIOS</h1><br>
-        <p>Entre ${empresa}, quien en adelante se denominará <b>EL CONTRATANTE</b>, y <b>${esc(parte.nombre)}</b>, identificado(a) con ${esc(parte.doc)}, quien en adelante se denominará <b>EL CONTRATISTA</b>, se celebra el presente contrato de prestación de servicios, regido por las normas civiles y comerciales y las siguientes cláusulas:</p>
-        <p><b>PRIMERA. Objeto.</b> EL CONTRATISTA se obliga a prestar, con plena autonomía técnica, administrativa y sin subordinación, los siguientes servicios: ${esc(k.objeto || '________________')}.</p>
-        <p><b>SEGUNDA. Valor y forma de pago.</b> El valor del contrato es de <b>${money(k.valor)}</b>, pagadero de forma ${esc((k.periodicidad || 'mensual').toLowerCase())}, previa presentación de la cuenta de cobro o factura y de la constancia de pago de los aportes a seguridad social.</p>
-        <p><b>TERCERA. Plazo.</b> Desde el ${esc(flarga(k.fecha_inicio))} hasta el ${esc(flarga(k.fecha_fin))}.</p>
-        <p><b>CUARTA. Independencia.</b> No existe relación laboral entre las partes. EL CONTRATISTA asume sus propios riesgos, herramientas y horarios, y es responsable de sus aportes a salud, pensión y riesgos laborales sobre el 40 % del valor mensual del contrato.</p>
-        <p><b>QUINTA. Cesión de derechos.</b> ${pi} EL CONTRATISTA cede a EL CONTRATANTE, de forma total, exclusiva y sin límite territorial, los derechos patrimoniales sobre los entregables, por el término máximo legal.</p>
+    if (k.tipo === 'Servicios profesionales (honorarios)') {
+      return `${enc}<h1>CONTRATO DE PRESTACIÓN DE SERVICIOS PROFESIONALES</h1><br>
+        <p>Contrato que celebran, por una parte, ${empresa}, a quien en lo sucesivo se le denominará <b>EL CLIENTE</b>, y por la otra ${contraparte}, a quien en lo sucesivo se le denominará <b>EL PRESTADOR</b>, con fundamento en los artículos 2606 a 2615 del Código Civil Federal y sus correlativos del Código Civil de ${esc(c.estado || 'la entidad')}, al tenor de las siguientes cláusulas:</p>
+        <p><b>PRIMERA. Objeto.</b> EL PRESTADOR se obliga a prestar, con plena autonomía técnica, con sus propios medios y sin subordinación, los siguientes servicios profesionales: ${esc(k.objeto || '________________')}.</p>
+        <p><b>SEGUNDA. Honorarios.</b> EL CLIENTE pagará honorarios por <b>${money(k.valor)}</b> más el IVA correspondiente, de forma ${esc((k.periodicidad || 'mensual').toLowerCase())}, contra la entrega del CFDI respectivo. Cuando EL PRESTADOR sea persona física, EL CLIENTE efectuará las retenciones de ISR e IVA que establezcan las leyes fiscales.</p>
+        <p><b>TERCERA. Vigencia.</b> Del ${esc(flarga(k.fecha_inicio))}${k.fecha_fin ? ` al ${esc(flarga(k.fecha_fin))}` : ' hasta la conclusión de los servicios'}.</p>
+        <p><b>CUARTA. Independencia.</b> Entre las partes no existe relación de trabajo. EL PRESTADOR no está sujeto a horario ni a la dirección de EL CLIENTE, determina la forma de realizar los servicios y es responsable de sus propias obligaciones fiscales y de seguridad social. Este contrato no tiene por objeto la subcontratación de personal, prohibida por el artículo 12 de la LFT.</p>
+        <p><b>QUINTA. Cesión de derechos.</b> ${pi} En lo que no quede comprendido en lo anterior, EL PRESTADOR transmite a EL CLIENTE los derechos patrimoniales sobre los entregables, en exclusiva y sin limitación territorial, por el plazo máximo que permita el artículo 33 de la Ley Federal del Derecho de Autor, contraprestación que queda incluida en los honorarios.</p>
         <p><b>SEXTA. Confidencialidad.</b> ${conf}</p>
-        <p><b>SÉPTIMA. Terminación.</b> Cualquiera de las partes podrá terminar el contrato con aviso escrito de quince (15) días, pagándose los servicios efectivamente prestados.</p>
-        <p>Para constancia se firma en ${esc(c.ciudad || '________')}, el ${esc(flarga(k.fecha_inicio))}.</p>${firmas('EL CONTRATANTE', 'EL CONTRATISTA')}`;
+        <p><b>SÉPTIMA. Terminación.</b> Cualquiera de las partes podrá dar por terminado este contrato con aviso escrito de quince (15) días naturales, pagándose los servicios efectivamente prestados.</p>
+        <p><b>OCTAVA. Jurisdicción.</b> ${jur('las leyes y los tribunales competentes')}</p>
+        <p>Leído que fue, lo firman por duplicado en ${esc(lugar)}, el ${esc(flarga(k.fecha_inicio))}.</p>${firmas('EL CLIENTE', 'EL PRESTADOR')}`;
     }
     if (k.tipo === 'Confidencialidad (NDA)') {
-      return `${enc}<h1>ACUERDO DE CONFIDENCIALIDAD</h1><br>
-        <p>Entre ${empresa} y <b>${esc(parte.nombre)}</b>, identificado(a) con ${esc(parte.doc)}, se celebra el presente acuerdo de confidencialidad:</p>
+      return `${enc}<h1>CONVENIO DE CONFIDENCIALIDAD</h1><br>
+        <p>Convenio que celebran ${empresa} y ${contraparte}, al tenor de las siguientes cláusulas:</p>
         <p><b>PRIMERA. Propósito.</b> ${esc(k.objeto || 'Las partes compartirán información para evaluar y/o ejecutar una relación comercial relacionada con el desarrollo, publicación o promoción de videojuegos.')}</p>
-        <p><b>SEGUNDA. Información confidencial.</b> Es toda información técnica, comercial, financiera, de diseño, códigos fuente, builds no publicadas, métricas, datos de usuarios y planes de negocio revelada por cualquier medio.</p>
+        <p><b>SEGUNDA. Información confidencial.</b> Es toda información técnica, comercial, financiera, de diseño, códigos fuente, versiones no publicadas, métricas, datos de usuarios y planes de negocio revelada por cualquier medio, la cual tiene el carácter de secreto industrial en términos de la Ley Federal de Protección a la Propiedad Industrial.</p>
         <p><b>TERCERA. Obligaciones.</b> La parte receptora usará la información solo para el propósito indicado, no la divulgará a terceros sin autorización escrita y la protegerá con al menos el mismo cuidado que su propia información.</p>
         <p><b>CUARTA. Exclusiones.</b> No es confidencial la información que sea de dominio público sin culpa de la receptora, que ya conociera legítimamente, o cuya revelación ordene una autoridad competente.</p>
-        <p><b>QUINTA. Duración.</b> Este acuerdo rige desde el ${esc(flarga(k.fecha_inicio))} y las obligaciones de confidencialidad se mantendrán durante cinco (5) años después de terminada la relación entre las partes.</p>
-        <p><b>SEXTA. Devolución.</b> Al terminar la relación o a solicitud de la parte reveladora, la receptora devolverá o destruirá la información recibida.</p>
-        <p>Para constancia se firma en ${esc(c.ciudad || '________')}, el ${esc(flarga(k.fecha_inicio))}.</p>${firmas(esc(c.razon_social), 'LA OTRA PARTE')}`;
+        <p><b>QUINTA. Datos personales.</b> Si se comparten datos personales de usuarios o empleados, la receptora los tratará conforme a la Ley Federal de Protección de Datos Personales en Posesión de los Particulares y solo para el propósito de este convenio.</p>
+        <p><b>SEXTA. Duración.</b> Este convenio rige desde el ${esc(flarga(k.fecha_inicio))} y las obligaciones de confidencialidad se mantendrán durante cinco (5) años después de terminada la relación entre las partes.</p>
+        <p><b>SÉPTIMA. Devolución y penalidad.</b> Al terminar la relación o a solicitud de la parte reveladora, la receptora devolverá o destruirá la información recibida. El incumplimiento obliga al pago de los daños y perjuicios que se causen, sin perjuicio de las acciones penales que procedan.</p>
+        <p><b>OCTAVA. Jurisdicción.</b> ${jur('las leyes federales y los tribunales competentes')}</p>
+        <p>Lo firman en ${esc(lugar)}, el ${esc(flarga(k.fecha_inicio))}.</p>${firmas(esc(c.razon_social), 'LA OTRA PARTE')}`;
     }
     return `${enc}<h1>${esc(String(k.titulo).toUpperCase())}</h1><br>
-      <p>Entre ${empresa}, y <b>${esc(parte.nombre)}</b>, identificado(a) con ${esc(parte.doc)}, se celebra el presente contrato de ${esc(k.tipo.toLowerCase())}, regido por las siguientes cláusulas:</p>
+      <p>Contrato que celebran ${empresa} y ${contraparte}, de ${esc(k.tipo.toLowerCase())}, al tenor de las siguientes cláusulas:</p>
       <p><b>PRIMERA. Objeto.</b> ${esc(k.objeto || '________________')}</p>
-      <p><b>SEGUNDA. Valor.</b> ${k.valor ? `${money(k.valor)}, con periodicidad ${esc((k.periodicidad || 'única').toLowerCase())}.` : 'Según lo acordado entre las partes.'}</p>
-      <p><b>TERCERA. Plazo.</b> Desde el ${esc(flarga(k.fecha_inicio))}${k.fecha_fin ? ` hasta el ${esc(flarga(k.fecha_fin))}` : ''}${k.renovacion_auto ? ', prorrogable automáticamente por periodos iguales salvo aviso en contrario con treinta (30) días de anticipación' : ''}.</p>
+      <p><b>SEGUNDA. Contraprestación.</b> ${k.valor ? `${money(k.valor)} más IVA, con periodicidad ${esc((k.periodicidad || 'única').toLowerCase())}, contra la entrega del CFDI correspondiente.` : 'Según lo acordado entre las partes.'}</p>
+      <p><b>TERCERA. Vigencia.</b> Desde el ${esc(flarga(k.fecha_inicio))}${k.fecha_fin ? ` hasta el ${esc(flarga(k.fecha_fin))}` : ''}${k.renovacion_auto ? ', prorrogable automáticamente por periodos iguales salvo aviso en contrario con treinta (30) días de anticipación' : ''}.</p>
       <p><b>CUARTA. Confidencialidad.</b> ${conf}</p>
-      <p><b>QUINTA. Propiedad intelectual.</b> Cada parte conserva la titularidad de sus marcas, juegos y demás derechos de propiedad intelectual; cualquier licencia o cesión deberá constar expresamente por escrito.</p>
-      <p>Para constancia se firma en ${esc(c.ciudad || '________')}, el ${esc(flarga(k.fecha_inicio))}.</p>${firmas(esc(c.razon_social), 'LA OTRA PARTE')}`;
+      <p><b>QUINTA. Propiedad intelectual.</b> Cada parte conserva la titularidad de sus marcas, juegos y demás derechos de propiedad intelectual; cualquier licencia o transmisión de derechos deberá constar expresamente por escrito (art. 30 de la Ley Federal del Derecho de Autor).</p>
+      <p><b>SEXTA. Jurisdicción.</b> ${jur('las leyes y los tribunales competentes')}</p>
+      <p>Lo firman en ${esc(lugar)}, el ${esc(flarga(k.fecha_inicio))}.</p>${firmas(esc(c.razon_social), 'LA OTRA PARTE')}`;
   }
   VISTAS.contratos = (el) => vistaRecurso(el, 'contratos', {
     resumen: (rows) => {
@@ -1748,7 +1806,7 @@
         ${filas.map((f) => `<tr><td><b>${esc(f.nombre)}</b></td><td class="num">${money(f.ingresos.unity)}</td><td class="num">${money(f.ingresos.play)}</td><td class="num">${money(f.ingresos.tienda)}</td><td class="num">${money(f.ingresos.manual)}</td>
           <td class="num">${money(f.costos.personal)}</td><td class="num">${money(f.costos.marketing)}</td><td class="num">${money(f.costos.directos)}</td><td class="num"><b style="color:var(--${f.utilidad >= 0 ? 'ok' : 'bad'})">${money(f.utilidad)}</b></td><td class="num">${f.margen === null ? '—' : pct(f.margen)}</td><td class="num">${numf(f.horas)}${f.costoHora ? `<br><span class="small muted">${money(f.costoHora)}/h</span>` : ''}</td></tr>`).join('')}</tbody></table></div>
         <div class="card" style="margin-top:18px"><h3>¿De dónde salen los números?</h3><ul class="small">
-          <li><b>Anuncios</b>: estadísticas de Unity por Game ID (USD × TRM ${esc(NUM.format(r.trm))}). <b>Google Play</b>: compras dentro de la app por paquete, antes de la comisión de Google. <b>Tienda</b>: ventas pagadas de la tienda del servidor.</li>
+          <li><b>Anuncios</b>: estadísticas de Unity por Game ID (USD × tipo de cambio ${esc(NUM.format(r.trm))}). <b>Google Play</b>: compras dentro de la app por paquete, antes de la comisión de Google. <b>Tienda</b>: ventas pagadas de la tienda del servidor.</li>
           <li><b>Otros ingresos y costos</b>: movimientos del Libro con el juego asignado (excepto los automáticos de Unity, Google Play, Stripe, nómina y publicidad, para no contarlos dos veces).</li>
           <li><b>Personal</b>: costo total de cada nómina liquidada (y honorarios de contratistas), repartido según las horas que cada persona registró en cada juego. <b>Marketing</b>: lo gastado en las campañas que empezaron en el periodo.</li></ul>
           ${puede('contabilidad', 'editar') ? `<label style="max-width:360px"><span>La tienda del servidor pertenece a</span><select id="tj"><option value="">— Sin asignar —</option>${S.cache.juegos.map((j) => `<option value="${j.id}" ${j.id === r.tienda_juego_id ? 'selected' : ''}>${esc(j.nombre)}</option>`).join('')}</select></label>` : ''}</div>`;
@@ -1792,7 +1850,7 @@
           ${kpi('Reembolsos', pct(r.tasaReemb), `${r.reemb.length} de ${r.v.length}`, r.tasaReemb > 0.05 ? 'bad' : '')}
         </div>
         <div class="card"><h2>Ingresos por día (en pesos)</h2>${graficoBarras(fechas, [{ nombre: 'Ingresos de la tienda', clase: 's1', valores: serie }], { titulo: 'Ingresos diarios de la tienda del juego', etiqueta: (x) => String(Number(x.slice(8))), periodo: fdate, cadaN: fechas.length > 31 ? Math.ceil(fechas.length / 15) : fechas.length > 14 ? 2 : 0 })}
-          <p class="small muted">USD convertidos con la TRM ${esc(NUM.format(t.trm))}. Esta pestaña es para analizar productos y jugadores; el dinero que entra a Contabilidad se toma de Stripe (y de Google Play), para no contarlo dos veces.</p></div>
+          <p class="small muted">USD convertidos a un tipo de cambio de ${esc(NUM.format(t.trm))}. Esta pestaña es para analizar productos y jugadores; el dinero que entra a Contabilidad se toma de Stripe (y de Google Play), para no contarlo dos veces.</p></div>
         <div class="cols-2">${tabla('🏆 Productos más vendidos', prods)}${tabla('Por categoría', cats, plats.length > 1 ? `<h3 style="margin-top:14px">Por plataforma</h3><ul class="lista">${plats.map(([k, g]) => `<li><span>${esc(k)}</span><span>${money(g.v)} · ${pct(g.v / (r.total || 1))}</span></li>`).join('')}</ul>` : '')}</div>
         ${t.saldo_virtual.vendida || t.consumos.length ? `<div class="card"><h2>💎 Economía de ${esc(MV)}</h2>
           <div class="kpis">${kpi(`${MV} vendidos`, NUM.format(vendidaPer), 'En el periodo')}${kpi(`${MV} gastados`, NUM.format(gastadaPer), 'En skins y objetos')}${kpi(`${MV} sin gastar (total)`, NUM.format(saldoMV), 'Contenido que la empresa aún debe entregar', saldoMV > 0 ? '' : 'ok')}</div>
@@ -1928,7 +1986,7 @@
     }
     const nombreJuego = (gid) => { const j = S.cache.juegos.find((x) => String(x.unity_game_id || '').trim() === gid); return j ? j.nombre : gid ? `Game ID ${gid}` : 'Sin identificar'; };
     el.innerHTML = `<div class="toolbar"><label class="check">Periodo <select id="dias"><option value="7">7 días</option><option value="30" selected>30 días</option><option value="90">90 días</option><option value="365">12 meses</option></select></label>
-      <span class="grow"></span><span class="small muted">Datos de ${esc(haceCuanto(d.ultima_sync))} · TRM ${esc(NUM.format(d.trm))}</span>${S.yo.admin ? '<button id="sync">🔄 Sincronizar ahora</button>' : ''}</div>
+      <span class="grow"></span><span class="small muted">Datos de ${esc(haceCuanto(d.ultima_sync))} · T. C. ${esc(NUM.format(d.trm))}</span>${S.yo.admin ? '<button id="sync">🔄 Sincronizar ahora</button>' : ''}</div>
       ${d.ultimo_error ? `<div class="alerta bad">Último error al sincronizar: ${esc(d.ultimo_error)}</div>` : ''}
       <div id="uv"></div>`;
     const pintar = () => {
@@ -1943,7 +2001,7 @@
       const relleno = (g) => (g.solicitudes ? pct(g.disponibles / g.solicitudes) : '—');
       $('#uv', el).innerHTML = `<div class="kpis">${kpi('Ingresos', usd(tot.usd), `≈ ${money(tot.usd * d.trm)}`, 'ok')}${kpi('Promedio diario', usd(tot.usd / n))}${kpi('Anuncios vistos', NUM.format(tot.vistas))}${kpi('eCPM', ecpm(tot), 'Ingreso por cada 1.000 anuncios vistos')}</div>
         <div class="card"><h2>Ingresos por día (US$)</h2>${graficoBarras(fechas, [{ nombre: 'Ingresos Unity Ads', clase: 's1', valores: porDia }], { titulo: 'Ingresos diarios de Unity Ads', etiqueta: (f) => String(Number(f.slice(8))), periodo: fdate, formato: usd, eje: (v) => 'US$ ' + NUM.format(Math.round(v * 100) / 100), cadaN: n > 31 ? Math.ceil(n / 15) : n > 14 ? 2 : 0 })}<p class="small muted">Pase el cursor sobre una barra para ver el valor. Unity reporta en dólares; el valor en pesos es aproximado con la TRM configurada.</p></div>
-        <div class="tabla-wrap"><table><thead><tr><th>Juego</th><th>Plataforma</th><th class="num">Ingresos (US$)</th><th class="num">≈ COP</th><th class="num">Vistas</th><th class="num">Inicios</th><th class="num">eCPM</th><th class="num">Tasa de relleno</th></tr></thead>
+        <div class="tabla-wrap"><table><thead><tr><th>Juego</th><th>Plataforma</th><th class="num">Ingresos (US$)</th><th class="num">≈ MXN</th><th class="num">Vistas</th><th class="num">Inicios</th><th class="num">eCPM</th><th class="num">Tasa de relleno</th></tr></thead>
         <tbody>${lista.map((g) => `<tr><td><b>${esc(nombreJuego(g.game_id))}</b></td><td>${esc(g.plataforma)}</td><td class="num">${usd(g.usd)}</td><td class="num">${money(g.usd * d.trm)}</td><td class="num">${NUM.format(g.vistas)}</td><td class="num">${NUM.format(g.inicios)}</td><td class="num">${ecpm(g)}</td><td class="num">${relleno(g)}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">Sin datos en este periodo.</td></tr>'}</tbody></table></div>
         ${lista.some((g) => !S.cache.juegos.some((j) => String(j.unity_game_id || '').trim() === g.game_id)) ? '<p class="small muted">Para ver el nombre del juego en vez del número, escriba su «Game ID de Unity» en Juegos → Portafolio → ✏️ Editar.</p>' : ''}`;
     };
@@ -2004,19 +2062,22 @@
     };
     if (sub === 'empresa') {
       cf.innerHTML = `<div class="card"><form class="form-grid" id="fc">
-        ${inp('razon_social', 'Razón social')}${inp('nit', 'NIT')}${inp('representante', 'Representante legal')}${inp('representante_doc', 'Cédula del representante')}
-        ${inp('direccion', 'Dirección')}${inp('ciudad', 'Ciudad')}${inp('telefono', 'Teléfono')}${inp('email', 'Correo', 'email')}
-        ${inp('actividad', 'Actividad económica')}<label>Régimen tributario<select name="regimen">${['Responsable de IVA', 'No responsable de IVA', 'Régimen Simple de Tributación (RST)'].map((o) => `<option ${o === c.regimen ? 'selected' : ''}>${o}</option>`).join('')}</select></label>
-        ${inp('prefijo_factura', 'Prefijo de cuentas de cobro')}${inp('sesion_minutos', 'Cerrar sesión tras (minutos sin uso)', 'number', 'min="5" max="480"')}
+        ${inp('razon_social', 'Razón social')}${inp('nit', 'RFC de la empresa (también es el número de empresa para entrar)', 'text', 'maxlength="13" spellcheck="false"')}${inp('representante', 'Representante legal')}${inp('representante_doc', 'Identificación del representante (INE / poder notarial)')}
+        ${inp('direccion', 'Domicilio fiscal (calle, número, colonia)')}${inp('ciudad', 'Municipio o alcaldía')}<label>Estado<select name="estado"><option value="">—</option>${ESTADOS_MX.map((o) => `<option ${o === c.estado ? 'selected' : ''}>${o}</option>`).join('')}</select></label>${inp('codigo_postal', 'Código postal', 'text', 'maxlength="5" inputmode="numeric"')}
+        ${inp('telefono', 'Teléfono')}${inp('email', 'Correo', 'email')}
+        ${inp('actividad', 'Actividad económica')}<label>Régimen fiscal<select name="regimen">${[...new Set([c.regimen, ...def('terceros').fields.find((f) => f.k === 'regimen_fiscal').options])].filter(Boolean).map((o) => `<option ${o === c.regimen ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>
+        ${inp('registro_patronal', 'Registro patronal ante el IMSS')}${inp('prefijo_factura', 'Serie de las notas de cobro')}${inp('sesion_minutos', 'Cerrar sesión tras (minutos sin uso)', 'number', 'min="5" max="480"')}
         <div class="wide"><button class="primary" type="submit">Guardar</button></div></form></div>`;
     } else if (sub === 'nomina') {
-      cf.innerHTML = `<div class="card"><div class="alerta warn">Actualice estos valores cada año según el decreto del Gobierno Nacional. Los valores por defecto corresponden a 2026; verifíquelos con su contador.</div>
+      cf.innerHTML = `<div class="card"><div class="alerta warn">Actualice estos valores cada año: salario mínimo (CONASAMI, vigente desde el 1 de enero), UMA (INEGI, desde el 1 de febrero), prima de riesgo de trabajo (desde marzo, según su determinación anual) y la tasa del impuesto sobre nómina de su estado. Los valores por defecto corresponden a 2026; verifíquelos con su contador.</div>
         <form class="form-grid" id="fc">
-        ${inp('smmlv', 'Salario mínimo mensual (SMMLV)', 'number')}${inp('aux_transporte', 'Auxilio de transporte', 'number')}
-        ${inp('horas_mes', 'Horas laborales al mes (jornada 42 h/sem = 210)', 'number')}${inp('recargo_dominical', 'Recargo dominical / festivo (0,90 = 90 %)', 'number', 'step="0.05"')}
-        ${inp('uvt', 'Valor de la UVT del año (retención en la fuente)', 'number')}
-        <label class="check"><input type="checkbox" name="sabado_habil" ${c.sabado_habil === '1' ? 'checked' : ''}> El sábado es día laboral (cuenta como hábil en vacaciones)</label>
-        <label class="check wide"><input type="checkbox" name="exoneracion_aportes" ${c.exoneracion_aportes === '1' ? 'checked' : ''}> Exoneración de salud (8,5 %), ICBF y SENA para empleados que ganan menos de 10 SMMLV (art. 114-1 Estatuto Tributario — aplica a sociedades como las S.A.S.)</label>
+        ${inp('salario_minimo', 'Salario mínimo diario general', 'number', 'step="0.01"')}${inp('salario_minimo_frontera', 'Salario mínimo diario de la Zona Libre de la Frontera Norte', 'number', 'step="0.01"')}
+        <label class="check wide"><input type="checkbox" name="zona_frontera" ${c.zona_frontera === '1' ? 'checked' : ''}> La empresa opera en la Zona Libre de la Frontera Norte (aplica el salario mínimo de la frontera)</label>
+        ${inp('uma', 'Valor diario de la UMA', 'number', 'step="0.01"')}${inp('prima_riesgo', 'Prima de riesgo de trabajo del IMSS (%)', 'number', 'step="0.00001"')}
+        ${inp('isn_tasa', 'Impuesto sobre nómina de su estado (%)', 'number', 'step="0.01"')}${inp('subsidio_mensual', 'Subsidio para el empleo (mensual)', 'number', 'step="0.01"')}
+        ${inp('subsidio_tope', 'Ingreso mensual máximo para recibir subsidio', 'number', 'step="0.01"')}${inp('horas_dia', 'Horas de la jornada diaria', 'number', 'min="1" max="12"')}
+        ${inp('aguinaldo_dias', 'Días de aguinaldo (mínimo legal 15)', 'number', 'min="15"')}${inp('prima_vacacional', 'Prima vacacional (%, mínimo legal 25)', 'number', 'min="25"')}
+        <label class="check wide"><input type="checkbox" name="sabado_habil" ${c.sabado_habil === '1' ? 'checked' : ''}> El sábado es día laboral (cuenta como día de vacaciones)</label>
         <div class="wide"><button class="primary" type="submit">Guardar</button></div></form></div>`;
     } else if (sub === 'respaldo') {
       return vistaRespaldos(cf);
@@ -2254,7 +2315,7 @@ app.get('/estado', (req, res) => {
       <form class="form-grid" id="fi" autocomplete="off">
         <label><span>Organization core ID <span class="req">*</span></span><input name="unity_org_id" value="${esc(u.org_id)}" placeholder="Ej.: 1234567890123" spellcheck="false"></label>
         <label><span>Clave de «Monetization Stats API» ${u.clave_configurada ? '<span class="badge ok">guardada</span>' : '<span class="req">*</span>'}</span><input name="unity_clave" type="password" autocomplete="new-password" spellcheck="false" placeholder="${u.clave_configurada ? 'Déjelo vacío para conservar la actual' : 'Pegue aquí la clave'}"></label>
-        <label><span>TRM (pesos por dólar)</span><input name="trm" type="number" step="any" min="1" value="${esc(u.trm)}"></label>
+        <label><span>Tipo de cambio (pesos por dólar)</span><input name="trm" type="number" step="any" min="1" value="${esc(u.trm)}"></label>
         <label class="check"><input type="checkbox" name="unity_contabilizar" ${u.contabilizar ? 'checked' : ''}> Registrar el ingreso estimado de cada mes en Contabilidad</label>
         <div class="wide toolbar"><button class="primary" type="submit">Guardar</button><button type="button" id="fi-sync" ${u.clave_configurada || u.org_id ? '' : 'disabled'}>🔄 Sincronizar ahora</button>${u.clave_configurada ? '<button type="button" class="danger" id="fi-borrar">Borrar clave</button>' : ''}</div>
       </form>
@@ -2404,7 +2465,7 @@ app.get('/estado', (req, res) => {
   function mostrarCredenciales(u, clave) {
     const m = modal('Datos de acceso', `<p>Entregue estos datos a <b>${esc(u.nombre)}</b> en persona o por un medio privado. Al entrar por primera vez el sistema le pedirá crear su propia contraseña.</p>
       <div class="tabla-wrap"><table><tbody>
-        <tr><th>Número de empresa</th><td><b>${esc(S.config.nit || '(el NIT de la empresa)')}</b></td></tr>
+        <tr><th>Número de empresa</th><td><b>${esc(S.config.nit || '(el RFC de la empresa)')}</b></td></tr>
         <tr><th>Usuario</th><td><b>${esc(u.usuario)}</b></td></tr>
         <tr><th>Contraseña temporal</th><td><b><code id="cred-clave">${esc(clave)}</code></b></td></tr>
       </tbody></table></div>

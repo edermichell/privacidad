@@ -1,4 +1,5 @@
 'use strict';
+const { HONORARIOS } = require('./schema');
 // Flujo de caja proyectado: parte del saldo real en bancos y suma lo que se sabe que va a entrar y salir.
 module.exports = function (ctx) {
   const { db, getConfig, estado, json, readBody, HttpError, exigir, log, hoy } = ctx;
@@ -27,9 +28,11 @@ module.exports = function (ctx) {
     // Nómina: la última liquidada (o la suma de salarios si no hay ninguna)
     const ult = db.prepare('SELECT * FROM nomina_periodos ORDER BY periodo DESC LIMIT 1').get();
     const t = ult ? JSON.parse(ult.totales || '{}') : null;
-    const netoMes = t && t.neto ? t.neto : db.prepare("SELECT COALESCE(SUM(salario), 0) s FROM empleados WHERE estado <> 'Retirado' AND COALESCE(tipo_contrato, '') <> 'Prestación de servicios'").get().s * 0.92;
-    const pilaMes = t && t.pila ? t.pila : netoMes * 0.25;
-    const honorarios = db.prepare("SELECT COALESCE(SUM(salario), 0) s FROM empleados WHERE estado <> 'Retirado' AND tipo_contrato = 'Prestación de servicios'").get().s;
+    const netoMes = t && t.neto ? t.neto : db.prepare("SELECT COALESCE(SUM(salario), 0) s FROM empleados WHERE estado <> 'Retirado' AND COALESCE(tipo_contrato, '') <> ?").get(HONORARIOS).s * 0.92;
+    const pilaMes = t && t.pila ? t.pila : netoMes * 0.30;        // cuotas IMSS + INFONAVIT
+    const isrMes = t && t.isrRetenido !== undefined ? t.isrRetenido : netoMes * 0.10;
+    const isnMes = t && t.isn !== undefined ? t.isn : netoMes * 0.03;
+    const honorarios = db.prepare("SELECT COALESCE(SUM(salario), 0) s FROM empleados WHERE estado <> 'Retirado' AND tipo_contrato = ?").get(HONORARIOS).s;
     // Mes por mes dentro del horizonte
     for (let d = new Date(h.slice(0, 7) + '-01T00:00:00Z'); d.toISOString().slice(0, 10) <= fin; d.setUTCMonth(d.getUTCMonth() + 1)) {
       const mes = d.toISOString().slice(0, 7);
@@ -37,7 +40,11 @@ module.exports = function (ctx) {
       const yaPagada = db.prepare("SELECT 1 FROM nomina_periodos WHERE periodo = ? AND estado = 'Pagada'").get(mes);
       if (!yaPagada && ultimo >= h) {
         add(ultimo, 'salida', `Nómina ${mes} (neto)`, netoMes, ult ? 'seguro' : 'estimado', 'nomina');
-        add(sumarDias(ultimo, 10), 'salida', `PILA ${mes} (seguridad social)`, pilaMes, ult ? 'seguro' : 'estimado', 'nomina');
+        // Se enteran a más tardar el día 17 del mes siguiente
+        const dia17 = sumarDias(ultimo, 17);
+        add(dia17, 'salida', `Cuotas IMSS e INFONAVIT ${mes}`, pilaMes, ult ? 'seguro' : 'estimado', 'nomina');
+        add(dia17, 'salida', `ISR retenido por salarios ${mes} (SAT)`, isrMes, ult ? 'seguro' : 'estimado', 'nomina');
+        add(dia17, 'salida', `Impuesto sobre nómina ${mes} (estatal)`, isnMes, ult ? 'seguro' : 'estimado', 'nomina');
       }
       if (honorarios && ultimo >= h) add(ultimo, 'salida', `Honorarios contratistas ${mes}`, honorarios, 'estimado', 'nomina');
     }

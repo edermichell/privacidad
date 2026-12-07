@@ -56,7 +56,7 @@ module.exports = function (ctx) {
 
   const existe = (t) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t);
   const masDias = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
-  const fmt = (n) => new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format(Number(n) || 0);
+  const fmt = (n) => new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(Number(n) || 0);
   const ya = (clave) => !!db.prepare('SELECT 1 FROM alertas_enviadas WHERE clave = ?').get(clave);
 
   function revisar() {
@@ -70,7 +70,7 @@ module.exports = function (ctx) {
       for (const x of db.prepare("SELECT c.*, t.nombre prov FROM cuentas_pagar c LEFT JOIN terceros t ON t.id = c.tercero_id WHERE c.estado = 'Pendiente' AND c.vencimiento <= ?").all(masDias(3))) add(`cxp:${x.id}:${x.vencimiento}`, `📥 Pagar ${fmt(x.total)} a ${x.prov || 'proveedor'} (${x.concepto}) — ${x.vencimiento < h ? 'VENCIDA' : 'vence'} ${x.vencimiento}`);
       for (const x of db.prepare("SELECT f.*, t.nombre cli FROM facturas f LEFT JOIN terceros t ON t.id = f.tercero_id WHERE f.estado = 'Pendiente' AND f.vencimiento < ?").all(h)) add(`cobro:${x.id}:${x.vencimiento}`, `🧾 Cobro ${x.numero} a ${x.cli || 'cliente'} por ${fmt(x.total)} está vencido desde ${x.vencimiento}`);
       for (const x of db.prepare("SELECT p.*, e.nombres FROM prestaciones p LEFT JOIN empleados e ON e.id = p.empleado_id WHERE p.estado = 'Pendiente' AND p.fecha <= ?").all(masDias(5))) add(`pre:${x.id}:${x.fecha}`, `💼 ${x.tipo} ${x.periodo} de ${x.nombres || ''}: ${fmt(x.valor)}, fecha límite ${x.fecha}`);
-      for (const x of db.prepare("SELECT * FROM tareas WHERE estado <> 'Hecha' AND fecha_limite IS NOT NULL AND fecha_limite <> '' AND fecha_limite <= CASE WHEN categoria LIKE 'Tributaria%' THEN ? ELSE ? END").all(masDias(5), masDias(1))) add(`tarea:${x.id}:${x.fecha_limite}`, `✅ Tarea «${x.titulo}» — ${x.fecha_limite < h ? 'ATRASADA' : 'límite'} ${x.fecha_limite}`);
+      for (const x of db.prepare("SELECT * FROM tareas WHERE estado <> 'Hecha' AND fecha_limite IS NOT NULL AND fecha_limite <> '' AND fecha_limite <= CASE WHEN categoria LIKE 'Fiscal%' THEN ? ELSE ? END").all(masDias(5), masDias(1))) add(`tarea:${x.id}:${x.fecha_limite}`, `✅ Tarea «${x.titulo}» — ${x.fecha_limite < h ? 'ATRASADA' : 'límite'} ${x.fecha_limite}`);
       if (items.length && (canales().telegram || canales().correo)) {
         const ins2 = db.prepare('INSERT OR IGNORE INTO alertas_enviadas (clave, fecha) VALUES (?, ?)');
         for (const [k] of items) ins2.run(k, ahora());

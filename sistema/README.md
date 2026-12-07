@@ -1,6 +1,7 @@
 # Sistema de gestión — IMPULSO CAPITAL CIUDADANO S.A.S.
 
 Programa para administrar la empresa desde el navegador: contabilidad, facturación y cobros, nómina, empleados, contratos, documentos, marketing, juegos, tareas y seguridad.
+Adaptado a **México** desde la versión 3.0: pesos mexicanos (MXN), RFC, CURP y NSS, IVA 16 %, ISR con la tarifa 2026 y subsidio para el empleo, cuotas IMSS e INFONAVIT, impuesto sobre nómina estatal y prestaciones de la Ley Federal del Trabajo.
 No necesita internet ni instalar librerías: todo se guarda en su propia computadora.
 
 ## Requisitos
@@ -23,7 +24,7 @@ Doble clic en **`activar-inicio-automatico.bat`**. El sistema queda funcionando 
 
 ### Primera vez
 1. La ventana negra del servidor muestra un **código de instalación** de 6 dígitos.
-2. En el navegador escriba la razón social, el **número de empresa (NIT)**, una **contraseña** (mínimo 10 caracteres, letras y números) y el código.
+2. En el navegador escriba la razón social, el **número de empresa (RFC de la sociedad)**, una **contraseña** (mínimo 10 caracteres, letras y números) y el código.
 3. Desde ese momento se ingresa siempre con **número de empresa + contraseña**.
 
 > El código de instalación evita que otra persona de su red configure el sistema antes que usted.
@@ -33,18 +34,18 @@ Doble clic en **`activar-inicio-automatico.bat`**. El sistema queda funcionando 
 | Módulo | Qué hace |
 |---|---|
 | **Panel principal** | Ingresos, gastos y utilidad del mes y del año, gráfico de 12 meses, cuentas por cobrar, alertas de vencimientos y cumpleaños. |
-| **Contabilidad** | Libro de ingresos y gastos con cuentas del PUC adaptadas a un estudio de videojuegos, con **soportes adjuntos** (foto o PDF). **Cuentas por pagar** a proveedores. **Banco**: importa el extracto CSV, concilia lo que ya está y crea lo que falta con categoría sugerida. **Presupuesto** mensual frente a lo real. Estado de resultados, IVA y retenciones. **Exportación del libro diario a doble partida** para el programa de su contador. |
-| **Facturación y cobros** | Cuentas de cobro numeradas automáticamente con IVA y retenciones; impresión/PDF. Al marcarlas como pagadas el ingreso pasa solo a Contabilidad. |
-| **Clientes y proveedores** | Directorio de terceros (clientes, proveedores, publishers, plataformas). |
-| **Empleados** | Hoja de vida laboral: datos, cargo, área, salario, EPS, pensión, ARL, cuenta bancaria. **Certificado laboral** listo para imprimir. **Vacaciones**: saldo de cada persona (15 días hábiles por año), solicitudes y aprobación; cuenta días hábiles sin domingos ni festivos de Colombia. |
-| **Nómina** | Liquidación mensual según la ley colombiana: salud y pensión, fondo de solidaridad, auxilio de transporte, horas extra, recargos, comisiones, deducciones, **retención en la fuente automática (procedimiento 1)**, aportes del empleador (ARL, caja, ICBF, SENA con exoneración art. 114-1 E.T.), provisiones. **Prima** semestral, **cesantías e intereses** anuales con sus fechas límite, y **liquidación final** con indemnización (art. 64 CST) imprimible. Desprendibles, resumen y exportación. Cada pago se registra en Contabilidad. |
-| **Mi portal** | Cada empleado ve solo lo suyo: desprendibles, certificado laboral, saldo y solicitud de vacaciones, sus tareas y sus datos. El cambio de cuenta bancaria se pide a RR. HH. (no es inmediato, para evitar desvíos de salario). |
-| **Contratos** | Control de contratos con alertas de vencimiento y **borradores automáticos**: laboral, prestación de servicios, confidencialidad (NDA) y genéricos, con cláusulas de propiedad intelectual para videojuegos. |
-| **Documentos** | Archivo digital (Cámara de Comercio, RUT, estatutos, contratos firmados, marcas…) con categorías, fechas de vencimiento y descarga. Máx. 15 MB por archivo. |
+| **Contabilidad** | Libro de ingresos y gastos con un catálogo de cuentas para un estudio de videojuegos, relacionado con el **código agrupador del SAT**, con **soportes adjuntos** (foto o PDF). **Cuentas por pagar** a proveedores. **Banco**: importa el extracto CSV, concilia lo que ya está y crea lo que falta con categoría sugerida. **Presupuesto** mensual frente a lo real. Estado de resultados, **IVA mensual** (trasladado, acreditable y a cargo) y retenciones. **Exportación del libro diario a doble partida** (pólizas con código agrupador y RFC del tercero) para el programa de su contador. |
+| **Facturación y cobros** | Notas de cobro (prefacturas) numeradas con IVA 16 %, 8 % o 0 %, retenciones y los datos del CFDI 4.0 (RFC y régimen fiscal del receptor, código postal, uso del CFDI, método y forma de pago, folio fiscal). Al marcarlas como pagadas el ingreso pasa solo a Contabilidad. El CFDI se timbra con su PAC o en el portal del SAT. |
+| **Clientes y proveedores** | Directorio de terceros con RFC, régimen fiscal y código postal (clientes, proveedores, publishers, plataformas). |
+| **Empleados** | Expediente: CURP, RFC, NSS, puesto, área, salario, AFORE y CLABE. **Constancia laboral** lista para imprimir. **Vacaciones** según la reforma de 2023 (12 días el primer año y los incrementos de ley), solicitudes y aprobación; cuenta los días sin domingos ni días de descanso obligatorio (art. 74 LFT). Al aprobarlas se calcula la prima vacacional. |
+| **Nómina** | Nómina mensual con **ISR** (tarifa del art. 96 LISR 2026 y subsidio para el empleo), **cuotas IMSS** por ramo sobre el salario base de cotización (con factor de integración y tope de 25 UMA), **INFONAVIT** 5 %, **impuesto sobre nómina** estatal, horas extra dobles y triples, prima dominical, comisiones, bonos, crédito INFONAVIT y otros descuentos, y provisiones de aguinaldo y prima vacacional. Incluye asimilados a salarios. **Aguinaldo**, **PTU** (10 % de la renta gravable con sus topes) y **finiquito / liquidación** (prima de antigüedad, 3 meses y 20 días por año) imprimibles. Recibos, resumen y exportación. Cada pago se registra en Contabilidad. |
+| **Mi portal** | Cada empleado ve solo lo suyo: recibos de nómina, constancia laboral, saldo y solicitud de vacaciones, sus tareas y sus datos. El cambio de cuenta bancaria se pide a RR. HH. (no es inmediato, para evitar desvíos de salario). |
+| **Contratos** | Control de contratos con alertas de vencimiento y **borradores automáticos** conforme a la ley mexicana: contrato individual de trabajo (tiempo indeterminado, determinado, obra, prueba, capacitación inicial o temporada, art. 25 LFT), prestación de servicios profesionales (Código Civil), convenio de confidencialidad y genéricos, con cláusulas de propiedad intelectual para videojuegos (arts. 83, 84 y 103 de la Ley Federal del Derecho de Autor). |
+| **Documentos** | Archivo digital (acta constitutiva y poderes, constancia de situación fiscal, e.firma, contratos firmados, marcas…) con categorías, fechas de vencimiento y descarga. Máx. 15 MB por archivo. |
 | **Juegos y proyectos** | Portafolio (Último Refugio ya viene registrado). **Jugadores** (Google Analytics/Firebase: activos, nuevos, retención día 1 y 7; servidor multijugador: jugadores en línea). **Google Play** (instalaciones, calificación, ventas y reseñas, con respuesta desde el sistema). **Unity Ads** (ingresos por anuncios). |
 | **Marketing** | Campañas con presupuesto, gasto, CTR, CPI y ROAS; calendario de contenido para redes sociales. |
-| **Tareas y obligaciones** | Pendientes con fecha límite (DIAN, PILA, Cámara de Comercio…), responsables y prioridad. |
-| **Configuración** | Datos de la empresa, parámetros de nómina del año (SMMLV, auxilio de transporte…), respaldo. |
+| **Tareas y obligaciones** | Pendientes con fecha límite (SAT, IMSS, INFONAVIT, asambleas…), responsables y prioridad. |
+| **Configuración** | Datos de la empresa, parámetros de nómina del año (salario mínimo, UMA, prima de riesgo, impuesto sobre nómina, subsidio…), respaldo. |
 | **Usuarios y permisos** | Un usuario por empleado, con rol y permisos por módulo. |
 | **Mi cuenta y seguridad** | Cambio de contraseña, sesiones abiertas y bitácora de accesos y cambios (con el usuario que los hizo). |
 
@@ -63,10 +64,10 @@ Doble clic en **`activar-inicio-automatico.bat`**. El sistema queda funcionando 
 El sistema puede descargar **cada hora** los ingresos por anuncios de tus juegos desde Unity Ads.
 
 1. En Unity Cloud Dashboard → **Monetization → Configuración → Gestión de API**, en **«Acceso a la API de Monetization Stats»**, pulsa **Crear** y copia la clave.
-2. En el sistema, como administrador: **Configuración → 🔌 Integraciones**. Pega la clave, escribe el **Organization core ID** y la **TRM** (pesos por dólar) y pulsa **Guardar**. El sistema prueba la conexión al instante.
+2. En el sistema, como administrador: **Configuración → 🔌 Integraciones**. Pega la clave, escribe el **Organization core ID** y el **tipo de cambio** (pesos por dólar) y pulsa **Guardar**. El sistema prueba la conexión al instante.
 3. Opcional: en **Juegos → Portafolio**, escribe el **Game ID de Unity** de cada juego para verlo por nombre.
 
-Resultado: el **Panel** muestra los ingresos de hoy, ayer, los últimos 7 días y el mes, y se refresca solo cada minuto. **Juegos → Ingresos Unity Ads** tiene el gráfico diario, las vistas, el eCPM y la tasa de relleno por juego y plataforma. Si lo dejas activado, cada mes se registra en Contabilidad el **ingreso estimado** (USD × TRM).
+Resultado: el **Panel** muestra los ingresos de hoy, ayer, los últimos 7 días y el mes, y se refresca solo cada minuto. **Juegos → Ingresos Unity Ads** tiene el gráfico diario, las vistas, el eCPM y la tasa de relleno por juego y plataforma. Si lo dejas activado, cada mes se registra en Contabilidad el **ingreso estimado** (USD × tipo de cambio).
 
 > La clave se guarda solo en tu computadora (en `data/`), nunca se muestra de nuevo, no llega al navegador de los demás usuarios y no se incluye en los respaldos. No la compartas por chat ni por correo.
 
@@ -93,18 +94,26 @@ Google puede tardar hasta 24 horas en activar los permisos de una cuenta nueva. 
 ## Ventas en línea: Stripe y la tienda del juego
 
 En **Configuración → 🔌 Integraciones → Ventas en línea**:
-- **Stripe**: cree en dashboard.stripe.com → Desarrolladores → Claves de API una **clave restringida** (`rk_live_…`) con permiso de **Lectura** solo en *Balance* y *Balance transactions*. No use la clave secreta `sk_`. El sistema lee cada 30 minutos los pagos, reembolsos, comisiones y transferencias, muestra el saldo disponible (**Contabilidad → 💳 Stripe**) y registra cada mes en Contabilidad las ventas netas de reembolsos y las comisiones (COP directo, USD con la TRM). Las transferencias de Stripe a su banco no se cuentan como ingreso.
+- **Stripe**: cree en dashboard.stripe.com → Desarrolladores → Claves de API una **clave restringida** (`rk_live_…`) con permiso de **Lectura** solo en *Balance* y *Balance transactions*. No use la clave secreta `sk_`. El sistema lee cada 30 minutos los pagos, reembolsos, comisiones y transferencias, muestra el saldo disponible (**Contabilidad → 💳 Stripe**) y registra cada mes en Contabilidad las ventas netas de reembolsos y las comisiones (MXN directo, USD con el tipo de cambio). Las transferencias de Stripe a su banco no se cuentan como ingreso.
 - **Tienda del servidor** (moneda virtual, skins, pases): su servidor publica una dirección que responde `{ "moneda_virtual": "...", "ventas": [...], "consumos": [...] }` (en la misma pantalla hay un ejemplo completo). Se consulta cada 15 minutos y **Juegos → 🛒 Tienda** muestra ingresos por día, productos más vendidos, compradores, ARPPU, ticket promedio, reembolsos, ventas por plataforma y la economía de la moneda virtual (vendida, gastada y saldo sin gastar, que es un ingreso diferido). El identificador del jugador se guarda cifrado.
 - La tienda es para analizar; el dinero que entra a Contabilidad se toma de Stripe y de Google Play, para no contarlo dos veces.
 
 ## Novedades 2.2
 
 - **Rentabilidad por juego** (Juegos → 💰 Rentabilidad): ingresos de anuncios, Google Play, tienda y otros, frente al costo del personal (la nómina repartida según las **horas** que cada persona registra en su portal), marketing y otros costos. Muestra resultado, margen y costo por hora, sin contar dos veces lo que ya entra por otras vías.
-- **Flujo de caja proyectado** (Contabilidad → 💧 Flujo de caja): escriba el saldo de hoy en bancos y verá, semana a semana, cobros, pagos, nómina, PILA, prima y cesantías, más estimados por promedio. Avisa si la caja quedaría en negativo.
-- **Calendario de obligaciones** (Tareas → 📅 Calendario): vista mensual y generador del año con la **PILA** en el día hábil que corresponde a su NIT (Decreto 1990 de 2016, sin festivos), renovación de la matrícula mercantil (31 de marzo), cesantías, intereses, primas y dotación. Las tareas pueden **repetirse** (mensual, bimestral… anual): al marcarlas hechas se crea la siguiente. Las fechas de la DIAN se ingresan desde el calendario tributario oficial.
+- **Flujo de caja proyectado** (Contabilidad → 💧 Flujo de caja): escriba el saldo de hoy en bancos y verá, semana a semana, cobros, pagos, nómina, cuotas IMSS e INFONAVIT, ISR retenido, impuesto sobre nómina y prestaciones, más estimados por promedio. Avisa si la caja quedaría en negativo.
+- **Calendario de obligaciones** (Tareas → 📅 Calendario): vista mensual y generador del año (ver «Obligaciones en México»). Las tareas pueden **repetirse** (mensual, bimestral… anual): al marcarlas hechas se crea la siguiente.
 - **Verificación en dos pasos** (Mi cuenta y seguridad): código de Google o Microsoft Authenticator además de la contraseña, con códigos de respaldo de un solo uso. Puede hacerse obligatoria para administradores. Si alguien pierde el celular, un administrador se la quita (📵); el administrador principal la quita con `npm run restablecer-clave`. Los respaldos no guardan estas semillas: tras restaurar hay que volver a activarla.
 - **Otras tiendas** (Juegos → 🏪 Otras tiendas): importe el CSV de Microsoft Store (Partner Center), Steam u otras; el sistema reconoce las columnas y compara con Google Play.
-- **Búsqueda global**: botón 🔍 o **Ctrl + K** para encontrar empleados, NIT, cobros, contratos o documentos en los módulos que cada persona puede ver.
+- **Búsqueda global**: botón 🔍 o **Ctrl + K** para encontrar empleados, RFC, cobros, contratos o documentos en los módulos que cada persona puede ver.
+
+## Versión 3.0: operación en México
+
+- **Moneda y fiscal:** todo en pesos mexicanos. El número de empresa es el RFC de la sociedad. IVA 16 % (también 8 % frontera y 0 %), régimen fiscal con la clave del SAT y código postal fiscal.
+- **Obligaciones en México** (Tareas → 📅 Calendario → Generar obligaciones): declaración mensual de ISR, IVA y retenciones (día 17), DIOT, balanza de la contabilidad electrónica, cuotas IMSS (mensuales) y RCV e INFONAVIT (bimestrales), impuesto sobre nómina, declaración anual (31 de marzo), PTU (30 de mayo), aguinaldo (20 de diciembre) y prima de riesgo (febrero). Si una fecha cae en fin de semana o día inhábil se recorre al siguiente día hábil (art. 12 CFF).
+- **Parámetros 2026** (Configuración → Parámetros de nómina): salario mínimo $315.04 diarios ($440.87 en la Zona Libre de la Frontera Norte), UMA $117.31, subsidio para el empleo $535.65 mensuales hasta $11,492.66, prima de riesgo 0.54355 % (clase I) e impuesto sobre nómina 3 %. **Actualícelos cada año** y ajuste la prima de riesgo y la tasa de su estado.
+- **Bases anteriores:** al iniciar, el sistema convierte las categorías, tipos de contrato, prestaciones y catálogos guardados con la versión anterior a sus equivalentes en México. Las nóminas ya pagadas conservan sus valores originales.
+- **CFDI:** el sistema prepara los datos (notas de cobro y recibos de nómina) pero no timbra; el timbrado se hace con su Proveedor Autorizado de Certificación (PAC) o en el portal del SAT.
 
 ## Componentes de terceros
 
@@ -172,15 +181,15 @@ La carpeta `data/` está excluida de git para que sus datos nunca se publiquen e
 
 ## Importante
 
-- Nómina e impuestos son herramientas de apoyo: **valide con su contador** antes de pagar la PILA o declarar. Actualice cada enero el SMMLV y el auxilio de transporte en Configuración.
-- Las cuentas de cobro no sustituyen la **factura electrónica** de la DIAN cuando sea obligatoria.
+- Nómina e impuestos son herramientas de apoyo: **valide con su contador** antes de pagar al IMSS o declarar ante el SAT. Actualice cada año el salario mínimo (enero), la UMA (febrero) y la prima de riesgo (marzo) en Configuración.
+- Las notas de cobro y los recibos impresos no sustituyen el **CFDI** timbrado.
 - Los borradores de contratos deben ser revisados por un abogado antes de firmarse.
 
 ## Para desarrolladores
 
 - `server.js`: servidor HTTP y API (sin dependencias, usa `node:sqlite`).
 - `schema.js`: definición de módulos; agregar un campo aquí lo agrega a la base de datos y a los formularios.
-- `nomina.js` y `laboral.js`: nómina, festivos, vacaciones, prestaciones, liquidación y retención.
+- `nomina.js` y `laboral.js`: nómina (ISR, IMSS, INFONAVIT, ISN), días de descanso obligatorio, vacaciones, aguinaldo, PTU, finiquito y liquidación.
 - `mod-*.js`: módulos (respaldo, laboral, contable, portal, alertas, analítica); `unity.js`, `googleplay.js`, `notificar.js`: integraciones; `mod-ventas.js`: Stripe y tienda del juego.
 - `scripts/`: restablecer clave, restaurar respaldo y actualizar.
 - `public/`: interfaz (HTML, CSS y JS sin frameworks).

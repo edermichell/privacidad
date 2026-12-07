@@ -1,4 +1,5 @@
 'use strict';
+const { CAT } = require('./schema');
 // Ventas en línea: Stripe (dinero real) y la tienda del servidor del juego (skins, moneda virtual).
 // Contabilidad: se registra lo que pasa por Stripe (ventas, reembolsos y comisiones). La tienda es analítica,
 // para no contar dos veces el mismo dinero.
@@ -69,14 +70,14 @@ module.exports = function (ctx) {
               const r = db.prepare(`SELECT moneda, SUM(CASE WHEN categoria IN ('charge', 'refund', 'dispute', 'dispute_reversal', 'payment', 'payment_refund') THEN bruto ELSE 0 END) ventas,
                 SUM(comision) + SUM(CASE WHEN categoria = 'fee' OR tipo = 'stripe_fee' THEN -bruto ELSE 0 END) comisiones FROM stripe_tx WHERE fecha LIKE ? GROUP BY moneda`).all(mes + '-%');
               for (const x of r) {
-                const factor = x.moneda === 'COP' ? 1 : x.moneda === 'USD' && trm > 0 ? trm : 0;
-                if (!factor) { avisos.push(`Stripe ${mes} en ${x.moneda}: no se registró en Contabilidad (solo COP y USD).`); continue; }
+                const factor = x.moneda === 'MXN' ? 1 : x.moneda === 'USD' && trm > 0 ? trm : 0;
+                if (!factor) { avisos.push(`Stripe ${mes} en ${x.moneda}: no se registró en Contabilidad (solo MXN y USD).`); continue; }
                 const [y, m] = mes.split('-').map(Number);
                 const fin = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10), fecha = fin < hoy() ? fin : hoy();
-                const nota = `Generado desde Stripe (${x.moneda}${factor !== 1 ? ` × TRM ${trm}` : ''}). Se actualiza solo mientras el mes esté abierto.`;
+                const nota = `Generado desde Stripe (${x.moneda}${factor !== 1 ? ` × tipo de cambio ${trm}` : ''}). Se actualiza solo mientras el mes esté abierto.`;
                 const upsert = (comp, datos) => { const ex = db.prepare("SELECT id FROM movimientos WHERE origen = 'stripe' AND comprobante = ?").get(comp); if (ex) actualizar('movimientos', ex.id, datos); else insertar('movimientos', { ...datos, comprobante: comp }); };
-                if (x.ventas) upsert(`STRIPE-${x.moneda}-${mes}`, { fecha, tipo: 'Ingreso', categoria: '4136 Compras dentro de la app', descripcion: `Stripe ${mes} — ventas menos reembolsos (${x.moneda} ${x.ventas.toFixed(2)})`, valor: Math.round(x.ventas * factor), medio_pago: 'Pasarela / Tienda (Play, Unity)', origen: 'stripe', notas: nota });
-                if (x.comisiones) upsert(`STRIPE-FEE-${x.moneda}-${mes}`, { fecha, tipo: 'Gasto', categoria: '5305 Gastos financieros y bancarios', descripcion: `Stripe ${mes} — comisiones (${x.moneda} ${x.comisiones.toFixed(2)})`, valor: Math.round(Math.abs(x.comisiones) * factor), medio_pago: 'Pasarela / Tienda (Play, Unity)', origen: 'stripe', notas: nota });
+                if (x.ventas) upsert(`STRIPE-${x.moneda}-${mes}`, { fecha, tipo: 'Ingreso', categoria: CAT.iap, descripcion: `Stripe ${mes} — ventas menos reembolsos (${x.moneda} ${x.ventas.toFixed(2)})`, valor: Math.round(x.ventas * factor), medio_pago: 'Pasarela / Tienda (Play, Unity)', origen: 'stripe', notas: nota });
+                if (x.comisiones) upsert(`STRIPE-FEE-${x.moneda}-${mes}`, { fecha, tipo: 'Gasto', categoria: CAT.financieros, descripcion: `Stripe ${mes} — comisiones (${x.moneda} ${x.comisiones.toFixed(2)})`, valor: Math.round(Math.abs(x.comisiones) * factor), medio_pago: 'Pasarela / Tienda (Play, Unity)', origen: 'stripe', notas: nota });
               }
             }
           }

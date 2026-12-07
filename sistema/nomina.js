@@ -1,122 +1,161 @@
 'use strict';
-// Cálculo de nómina mensual (Colombia). Todos los parámetros (SMMLV, auxilio de
-// transporte, horas del mes, exoneración de aportes) se ajustan en Configuración.
-// Es una herramienta de apoyo: valide siempre con su contador antes de pagar la PILA.
+// Nómina mensual en México (Ley Federal del Trabajo, Ley del Seguro Social, Ley del ISR).
+// Valores 2026 verificados: tarifa mensual del art. 96 LISR (Anexo 8 RMF 2026, DOF 28-dic-2025),
+// subsidio para el empleo (DOF 31-dic-2025), cuotas IMSS por ramo y cesantía y vejez patronal 2026.
+// Los parámetros que cambian cada año (salario mínimo, UMA, subsidio, prima de riesgo, ISN) se ajustan en Configuración.
+// Herramienta de apoyo: valide con su contador antes de timbrar la nómina y pagar al IMSS y al SAT.
 
-const { retencionFuente } = require('./laboral');
-const ARL = { 1: 0.00522, 2: 0.01044, 3: 0.02436, 4: 0.0435, 5: 0.0696 };
-const r = (n) => Math.round(Number(n) || 0);
-const num = (v, d = 0) => (Number.isFinite(Number(v)) && v !== '' && v !== null ? Number(v) : d);
+const { HONORARIOS, ASIMILADOS } = require('./schema');
+const { diasVacaciones, aniosCumplidos } = require('./laboral');
 
-function fspPct(ibc, smmlv) {
-  const v = ibc / smmlv;
-  if (v < 4) return 0;
-  if (v < 16) return 0.01;
-  if (v < 17) return 0.012;
-  if (v < 18) return 0.014;
-  if (v < 19) return 0.016;
-  if (v < 20) return 0.018;
-  return 0.02;
+const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+const num = (v, d = 0) => (v !== '' && v !== null && v !== undefined && Number.isFinite(Number(v)) ? Number(v) : d);
+
+// Tarifa mensual ISR 2026 (art. 96 LISR): [límite inferior, cuota fija, % sobre excedente]
+const TARIFA_ISR_2026 = [
+  [0.01, 0, 1.92], [844.60, 16.22, 6.40], [7168.52, 420.95, 10.88], [12598.03, 1011.68, 16.00], [14644.65, 1339.14, 17.92],
+  [17533.65, 1856.84, 21.36], [35362.84, 5665.16, 23.52], [55736.69, 10457.09, 30.00], [106410.51, 25659.23, 32.00],
+  [141880.67, 37009.69, 34.00], [425642.00, 133488.54, 35.00],
+];
+function isrTarifa(base) {
+  if (base <= 0) return 0;
+  let fila = TARIFA_ISR_2026[0];
+  for (const f of TARIFA_ISR_2026) if (base >= f[0]) fila = f;
+  return r2(fila[1] + (base - fila[0]) * fila[2] / 100);
 }
 
-// Días laborados del periodo (AAAA-MM) según fechas de ingreso y retiro, base 30.
+// Cesantía y vejez patronal 2026 según el salario base de cotización (reforma de 2020, tabla vigente en 2026)
+function tasaCyVPatronal(sbc, uma, sm) {
+  if (sbc <= sm) return 3.150;
+  const v = sbc / uma;
+  if (v <= 1.5) return 3.676;
+  if (v <= 2.0) return 4.851;
+  if (v <= 2.5) return 5.556;
+  if (v <= 3.0) return 6.026;
+  if (v <= 3.5) return 6.361;
+  if (v <= 4.0) return 6.613;
+  return 7.513;
+}
+
+// Días del mes que la persona estuvo contratada (calendario)
 function diasDelPeriodo(emp, periodo) {
   const [y, m] = periodo.split('-').map(Number);
   const ultimo = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  let desde = 1, hasta = 30;
+  let desde = 1, hasta = ultimo;
   if (emp.fecha_ingreso) {
     const [iy, im, id] = emp.fecha_ingreso.split('-').map(Number);
     if (iy > y || (iy === y && im > m)) return 0;
-    if (iy === y && im === m) desde = Math.min(id, 30);
+    if (iy === y && im === m) desde = id;
   }
   if (emp.fecha_retiro) {
     const [ry, rm, rd] = emp.fecha_retiro.split('-').map(Number);
     if (ry < y || (ry === y && rm < m)) return 0;
-    if (ry === y && rm === m) hasta = rd >= ultimo ? 30 : Math.min(rd, 30);
+    if (ry === y && rm === m) hasta = rd;
   }
   return Math.max(0, hasta - desde + 1);
 }
+const diasDelMes = (periodo) => { const [y, m] = periodo.split('-').map(Number); return new Date(Date.UTC(y, m, 0)).getUTCDate(); };
 
-function calcular(emp, nov, cfg) {
-  const smmlv = num(cfg.smmlv, 1);
-  const aux = num(cfg.aux_transporte);
-  const horasMes = num(cfg.horas_mes, 210) || 210;
-  const recDom = num(cfg.recargo_dominical, 0.9);
-  const exoneracion = String(cfg.exoneracion_aportes) === '1';
+function salarioMinimo(cfg) { return cfg.zona_frontera === '1' ? num(cfg.salario_minimo_frontera, 440.87) : num(cfg.salario_minimo, 315.04); }
 
-  const salario = num(emp.salario);
-  const integral = !!emp.salario_integral;
-  const dias = Math.max(0, Math.min(30, num(nov.dias, 30)));
-  const vh = salario / horasMes;
+// Factor de integración del SBC con las prestaciones mínimas de ley (aguinaldo y prima vacacional)
+function factorIntegracion(anioServicio, cfg) {
+  const vac = diasVacaciones(Math.max(1, anioServicio));
+  return (365 + num(cfg.aguinaldo_dias, 15) + vac * num(cfg.prima_vacacional, 25) / 100) / 365;
+}
 
-  const basico = r((salario * dias) / 30);
-  const extras = r(vh * (
-    1.25 * num(nov.he_diurnas) +
-    1.75 * num(nov.he_nocturnas) +
-    0.35 * num(nov.recargo_nocturno) +
-    recDom * num(nov.horas_dominicales)
-  ));
-  const comisiones = r(nov.comisiones);
-  const bonificacion = r(nov.bonificacion);          // no constitutiva de salario
-  const devSalarial = basico + extras + comisiones;
-  const auxTransporte = !integral && dias > 0 && salario <= 2 * smmlv && !nov.sin_aux ? r((aux * dias) / 30) : 0;
-  const devengado = devSalarial + auxTransporte + bonificacion;
+function calcular(emp, nov, cfg, periodo) {
+  periodo = periodo || new Date().toISOString().slice(0, 7);
+  const uma = num(cfg.uma, 117.31), sm = salarioMinimo(cfg);
+  const dMes = diasDelMes(periodo);
+  const dias = Math.max(0, Math.min(dMes, num(nov.dias, dMes)));
+  const asimilado = emp.tipo_contrato === ASIMILADOS;
+  const mensual = num(emp.salario);
+  const sd = mensual / 30;                                   // salario diario
+  const finMes = `${periodo}-${String(dMes).padStart(2, '0')}`;
+  const anio = aniosCumplidos(emp.fecha_ingreso, finMes) + 1; // año de servicio en curso
+  const factor = asimilado ? 1 : factorIntegracion(anio, cfg);
+  const sbc = Math.min(Math.max(sd * factor, sm), 25 * uma);  // salario base de cotización diario
 
-  let ibc = integral ? devSalarial * 0.7 : devSalarial;
-  if (dias > 0) ibc = Math.max(ibc, (smmlv * dias) / 30);
-  ibc = r(Math.min(ibc, 25 * smmlv));
+  // ─── Percepciones ───
+  const sueldo = r2(dias === dMes ? mensual : sd * dias);
+  const hora = sd / num(cfg.horas_dia, 8);
+  const extrasDobles = r2(hora * 2 * num(nov.he_dobles));
+  const extrasTriples = r2(hora * 3 * num(nov.he_triples));
+  const primaDominical = r2(sd * 0.25 * num(nov.domingos));
+  const comisiones = r2(nov.comisiones), bonos = r2(nov.bonos ?? nov.bonificacion);
+  const percepciones = r2(sueldo + extrasDobles + extrasTriples + primaDominical + comisiones + bonos);
 
-  const salud = r(ibc * 0.04);
-  const pension = r(ibc * 0.04);
-  const fsp = r(ibc * fspPct(ibc, smmlv));
-  // Retención en la fuente: automática (procedimiento 1) salvo que se escriba un valor en Novedades.
-  const manual = nov.retencion !== undefined && nov.retencion !== null && nov.retencion !== '';
-  const retDetalle = manual ? null : retencionFuente({ ingresos: devengado, aportesObligatorios: salud + pension + fsp, dependientes: !!emp.dependientes,
-    interesesVivienda: emp.intereses_vivienda, medicinaPrepagada: emp.medicina_prepagada, uvt: cfg.uvt });
-  const retencion = manual ? r(nov.retencion) : retDetalle.valor;
-  const otrasDed = r(nov.otras_deducciones);
-  const deducciones = salud + pension + fsp + retencion + otrasDed;
-  const neto = devengado - deducciones;
+  // Exentos de ISR (art. 93 LISR): 50 % de las horas extra dobles hasta 5 UMA por semana (todas si gana el mínimo) y prima dominical hasta 1 UMA por domingo
+  const ganaMinimo = sd <= sm + 0.01;
+  const exentoExtras = ganaMinimo ? extrasDobles : Math.min(extrasDobles * 0.5, 5 * uma * (dias / 7));
+  const exentoDominical = Math.min(primaDominical, uma * num(nov.domingos));
+  const gravable = r2(percepciones - exentoExtras - exentoDominical);
 
-  const exon = exoneracion && ibc < 10 * smmlv;
-  const ap = {
-    salud: exon ? 0 : r(ibc * 0.085),
-    pension: r(ibc * 0.12),
-    arl: r(ibc * (ARL[emp.riesgo_arl] || ARL[1])),
-    caja: r(ibc * 0.04),
-    icbf: exon ? 0 : r(ibc * 0.03),
-    sena: exon ? 0 : r(ibc * 0.02),
+  // ─── ISR con subsidio para el empleo ───
+  let isr = 0, subsidio = 0;
+  if (!(ganaMinimo && gravable <= sueldo + 0.01)) { // quien solo gana el salario mínimo no tiene retención (art. 96 LISR)
+    isr = isrTarifa(gravable);
+    if (!asimilado && gravable <= num(cfg.subsidio_tope, 11492.66)) subsidio = r2(num(cfg.subsidio_mensual, 535.65) * Math.min(dias, 30.4) / 30.4);
+  }
+  const isrRetenido = r2(Math.max(0, isr - subsidio));
+
+  // ─── IMSS (cuotas obrero-patronales por ramo) e INFONAVIT ───
+  const c = (pct, base = sbc) => r2(base * dias * pct / 100);
+  const excedente = Math.max(0, sbc - 3 * uma);
+  const patron = asimilado ? {} : {
+    riesgoTrabajo: c(num(cfg.prima_riesgo, 0.54355)),
+    cuotaFija: c(20.40, uma),
+    excedente: c(1.10, excedente),
+    prestacionesDinero: c(0.70),
+    gastosMedicos: c(1.05),
+    invalidezVida: c(1.75),
+    guarderias: c(1.00),
+    retiro: c(2.00),
+    cesantiaVejez: c(tasaCyVPatronal(sbc, uma, sm)),
+    infonavit: c(5.00),
   };
-  const aportes = Object.values(ap).reduce((a, b) => a + b, 0);
+  const obrero = asimilado ? {} : {
+    excedente: c(0.40, excedente), prestacionesDinero: c(0.25), gastosMedicos: c(0.375), invalidezVida: c(0.625), cesantiaVejez: c(1.125),
+  };
+  let imssObrero = r2(Object.values(obrero).reduce((a, b) => a + b, 0));
+  let cuotasPatron = r2(Object.values(patron).reduce((a, b) => a + b, 0));
+  if (ganaMinimo && !asimilado) { cuotasPatron = r2(cuotasPatron + imssObrero); imssObrero = 0; } // art. 36 LSS: el patrón paga la parte del trabajador de salario mínimo
+  const isn = r2(percepciones * num(cfg.isn_tasa, 3) / 100);
 
-  const basePrest = devSalarial + auxTransporte;
-  const pr = integral
-    ? { cesantias: 0, intereses: 0, prima: 0, vacaciones: r(basico * 0.0417) }
-    : {
-        cesantias: r(basePrest * 0.0833),
-        intereses: r(basePrest * 0.0833 * 0.12),
-        prima: r(basePrest * 0.0833),
-        vacaciones: r(basico * 0.0417),
-      };
-  const provisiones = Object.values(pr).reduce((a, b) => a + b, 0);
+  // ─── Deducciones y neto ───
+  const creditoInfonavit = r2(nov.credito_infonavit), otrasDed = r2(nov.otras_deducciones);
+  const deducciones = r2(isrRetenido + imssObrero + creditoInfonavit + otrasDed);
+  const neto = r2(percepciones - deducciones);
+
+  // ─── Provisiones (se pagan después: aguinaldo en diciembre, prima vacacional al tomar vacaciones) ───
+  const provisiones = asimilado ? { aguinaldo: 0, primaVacacional: 0 } : {
+    aguinaldo: r2(sd * num(cfg.aguinaldo_dias, 15) / 365 * dias),
+    primaVacacional: r2(sd * diasVacaciones(Math.max(1, anio)) / 365 * dias * num(cfg.prima_vacacional, 25) / 100),
+  };
+  const totalProv = r2(provisiones.aguinaldo + provisiones.primaVacacional);
+  const aportes = r2(cuotasPatron + isn);
 
   return {
-    dias, salario, integral, basico, extras, comisiones, bonificacion, auxTransporte,
-    devengado, ibc, salud, pension, fsp, fspPct: fspPct(ibc, smmlv), retencion, otrasDed,
-    retencionAuto: !manual, retDetalle, deducciones, neto, exonerado: exon, aportesEmpresa: ap, aportes, provisionesDet: pr,
-    provisiones, costoTotal: devengado + aportes + provisiones,
-    pila: salud + pension + fsp + aportes,
+    dias, diasMes: dMes, salario: mensual, sd: r2(sd), sbc: r2(sbc), factor: Math.round(factor * 10000) / 10000, asimilado,
+    sueldo, extrasDobles, extrasTriples, primaDominical, comisiones, bonos, percepciones, gravable,
+    isr, subsidio, isrRetenido, imssObrero, obrero, creditoInfonavit, otrasDed, deducciones, neto,
+    patron, cuotasPatron, isn, aportes, provisionesDet: provisiones, provisiones: totalProv,
+    costoTotal: r2(percepciones + aportes + totalProv),
+    cuotasImss: r2(imssObrero + cuotasPatron - (patron.infonavit || 0)), infonavit: patron.infonavit || 0,
+    pila: r2(imssObrero + cuotasPatron), // total a pagar al IMSS e INFONAVIT (obrero + patronal)
   };
 }
 
 function totales(detalles) {
-  const t = { empleados: 0, devengado: 0, deducciones: 0, neto: 0, aportes: 0, provisiones: 0, costoTotal: 0, pila: 0 };
+  const t = { empleados: 0, percepciones: 0, deducciones: 0, neto: 0, aportes: 0, provisiones: 0, costoTotal: 0, pila: 0, isrRetenido: 0, isn: 0, imssObrero: 0, cuotasPatron: 0 };
   for (const d of detalles) {
-    const c = d.calculo;
-    t.empleados++;
-    for (const k of Object.keys(t)) if (k !== 'empleados') t[k] += c[k] || 0;
+    const c = d.calculo; t.empleados++;
+    for (const k of Object.keys(t)) if (k !== 'empleados') t[k] = r2(t[k] + (c[k] || 0));
   }
+  t.devengado = t.percepciones; // compatibilidad con pantallas y reportes
   return t;
 }
+const esDeNomina = (e) => e.tipo_contrato !== HONORARIOS;
 
-module.exports = { calcular, totales, diasDelPeriodo };
+module.exports = { calcular, totales, diasDelPeriodo, diasDelMes, isrTarifa, tasaCyVPatronal, factorIntegracion, salarioMinimo, esDeNomina, TARIFA_ISR_2026 };

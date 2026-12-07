@@ -1,37 +1,26 @@
 'use strict';
-// Cálculos laborales de Colombia: festivos, días hábiles, vacaciones, prima, cesantías,
-// liquidación final y retención en la fuente (procedimiento 1).
-// Herramienta de apoyo: valide siempre con su contador.
+// Cálculos laborales de México (Ley Federal del Trabajo): días festivos, vacaciones (reforma 2023),
+// aguinaldo, prima vacacional, PTU, finiquito y liquidación. Herramienta de apoyo: valide con su contador o abogado laboral.
 
-const r = (n) => Math.round(Number(n) || 0);
+const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const iso = (d) => d.toISOString().slice(0, 10);
 const fecha = (s) => new Date(s + 'T00:00:00Z');
 const sumarDias = (d, n) => new Date(d.getTime() + n * 864e5);
+const num = (v, d = 0) => (v !== '' && v !== null && v !== undefined && Number.isFinite(Number(v)) ? Number(v) : d);
 
-// ─── Festivos de Colombia (Ley 51 de 1983, "Ley Emiliani") ───
-function pascua(y) {
-  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25);
-  const g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4;
-  const l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
-  const mes = Math.floor((h + l - 7 * m + 114) / 31), dia = ((h + l - 7 * m + 114) % 31) + 1;
-  return new Date(Date.UTC(y, mes - 1, dia));
-}
-const lunesSiguiente = (d) => { const w = d.getUTCDay(); return w === 1 ? d : sumarDias(d, (8 - w) % 7); };
+// ─── Días de descanso obligatorio (art. 74 LFT) — también son días inhábiles para el SAT (art. 12 CFF) ───
+const nEsimoLunes = (y, m, n) => { const d = new Date(Date.UTC(y, m - 1, 1)); const w = d.getUTCDay(); return new Date(Date.UTC(y, m - 1, 1 + ((8 - w) % 7) + (n - 1) * 7)); };
 const cacheFestivos = {};
 function festivos(y) {
   if (cacheFestivos[y]) return cacheFestivos[y];
   const f = (m, d) => new Date(Date.UTC(y, m - 1, d));
-  const p = pascua(y);
-  const lista = [
-    f(1, 1), f(5, 1), f(7, 20), f(8, 7), f(12, 8), f(12, 25),
-    ...[[1, 6], [3, 19], [6, 29], [8, 15], [10, 12], [11, 1], [11, 11]].map(([m, d]) => lunesSiguiente(f(m, d))),
-    sumarDias(p, -3), sumarDias(p, -2), sumarDias(p, 43), sumarDias(p, 64), sumarDias(p, 71),
-  ];
+  const lista = [f(1, 1), nEsimoLunes(y, 2, 1), nEsimoLunes(y, 3, 3), f(5, 1), f(9, 16), nEsimoLunes(y, 11, 3), f(12, 25)];
+  if ((y - 2024) % 6 === 0) lista.push(f(10, 1)); // transmisión del Poder Ejecutivo Federal (cada seis años)
   return (cacheFestivos[y] = new Set(lista.map(iso)));
 }
 const esFestivo = (s) => festivos(Number(s.slice(0, 4))).has(s);
 
-// Días hábiles entre dos fechas (incluidas). Domingos y festivos no cuentan; sábados según la empresa.
+// Días laborables entre dos fechas (incluidas): sin domingos ni festivos; sábados según la empresa.
 function diasHabiles(desde, hasta, sabadoHabil = false) {
   if (!desde || !hasta || hasta < desde) return 0;
   let n = 0;
@@ -43,102 +32,108 @@ function diasHabiles(desde, hasta, sabadoHabil = false) {
   return n;
 }
 
-// Días entre fechas con meses comerciales de 30 días (base 360), ambos extremos incluidos.
-function dias360(desde, hasta) {
-  if (!desde || !hasta || hasta < desde) return 0;
-  const [y1, m1, d1] = desde.split('-').map(Number), [y2, m2, d2] = hasta.split('-').map(Number);
-  const fin = (y, m, d) => (d === new Date(Date.UTC(y, m, 0)).getUTCDate() ? 30 : Math.min(d, 30));
-  return (y2 - y1) * 360 + (m2 - m1) * 30 + (fin(y2, m2, d2) - Math.min(d1, 30)) + 1;
+// Años completos de servicio a una fecha
+function aniosCumplidos(ingreso, corte) {
+  if (!ingreso || !corte || corte < ingreso) return 0;
+  const [y1, m1, d1] = ingreso.split('-').map(Number), [y2, m2, d2] = corte.split('-').map(Number);
+  let a = y2 - y1;
+  if (m2 < m1 || (m2 === m1 && d2 < d1)) a--;
+  return Math.max(0, a);
 }
-const mayor = (a, b) => (a > b ? a : b), menor = (a, b) => (a < b ? a : b);
+const diasEntre = (a, b) => Math.round((fecha(b) - fecha(a)) / 864e5) + 1;
 
-function basePrestaciones(emp, cfg) {
-  const smmlv = Number(cfg.smmlv) || 1, aux = Number(cfg.aux_transporte) || 0, sal = Number(emp.salario) || 0;
-  return sal + (!emp.salario_integral && sal <= 2 * smmlv ? aux : 0);
+// ─── Vacaciones (art. 76 LFT, reforma «vacaciones dignas» 2023) ───
+// Año de servicio n (1 = primer año): 12, 14, 16, 18, 20 y luego +2 por cada cinco años.
+function diasVacaciones(n) {
+  if (n < 1) return 0;
+  if (n <= 5) return 10 + 2 * n;
+  return 20 + 2 * Math.ceil((n - 5) / 5);
 }
-
-// ─── Vacaciones: 15 días hábiles por año trabajado ───
 function saldoVacaciones(emp, usados, corte) {
-  const dias = dias360(emp.fecha_ingreso, menor(corte, emp.fecha_retiro || corte));
-  const ganados = Math.round((dias * 15 / 360) * 100) / 100;
-  return { diasTrabajados: dias, ganados, usados, pendientes: Math.round((ganados - usados) * 100) / 100 };
+  const hasta = emp.fecha_retiro && emp.fecha_retiro < corte ? emp.fecha_retiro : corte;
+  const anios = aniosCumplidos(emp.fecha_ingreso, hasta);
+  let ganados = 0;
+  for (let k = 1; k <= anios; k++) ganados += diasVacaciones(k);
+  // Parte proporcional del año en curso (se paga solo si la relación termina)
+  const inicioAnio = (() => { const [y, m, d] = emp.fecha_ingreso.split('-').map(Number); return iso(new Date(Date.UTC(y + anios, m - 1, d))); })();
+  const proporcional = r2(diasVacaciones(anios + 1) * Math.min(1, Math.max(0, diasEntre(inicioAnio, hasta) - 1) / 365));
+  return { anios, ganados, usados, pendientes: r2(ganados - usados), proporcional, diasAnioEnCurso: diasVacaciones(anios + 1) };
 }
 
-// ─── Prima de servicios (semestral) ───
-function prima(emp, cfg, anio, semestre) {
-  if (emp.salario_integral) return { dias: 0, base: 0, valor: 0, nota: 'Salario integral: no causa prima.' };
-  const ini = semestre === 1 ? `${anio}-01-01` : `${anio}-07-01`, fin = semestre === 1 ? `${anio}-06-30` : `${anio}-12-31`;
-  const desde = mayor(ini, emp.fecha_ingreso || ini), hasta = menor(fin, emp.fecha_retiro || fin);
-  const dias = dias360(desde, hasta), base = basePrestaciones(emp, cfg);
-  return { desde, hasta, dias, base, valor: r((base * dias) / 360) };
-}
-
-// ─── Cesantías e intereses (anuales) ───
-function cesantias(emp, cfg, anio, corte) {
-  if (emp.salario_integral) return { dias: 0, base: 0, cesantias: 0, intereses: 0, nota: 'Salario integral: no causa cesantías.' };
+// ─── Aguinaldo (art. 87 LFT): mínimo 15 días, a más tardar el 20 de diciembre; proporcional si no trabajó todo el año ───
+function aguinaldo(emp, cfg, anio, corte) {
   const fin = corte || `${anio}-12-31`;
-  const desde = mayor(`${anio}-01-01`, emp.fecha_ingreso || `${anio}-01-01`), hasta = menor(fin, emp.fecha_retiro || fin);
-  const dias = dias360(desde, hasta), base = basePrestaciones(emp, cfg);
-  const ces = r((base * dias) / 360);
-  return { desde, hasta, dias, base, cesantias: ces, intereses: r((ces * dias * 0.12) / 360) };
+  const desde = emp.fecha_ingreso > `${anio}-01-01` ? emp.fecha_ingreso : `${anio}-01-01`;
+  const hasta = emp.fecha_retiro && emp.fecha_retiro < fin ? emp.fecha_retiro : fin;
+  if (hasta < desde) return { dias: 0, sd: 0, valor: 0 };
+  const diasTrab = diasEntre(desde, hasta), diasAnio = diasEntre(`${anio}-01-01`, `${anio}-12-31`);
+  const sd = num(emp.salario) / 30, diasAg = num(cfg.aguinaldo_dias, 15);
+  const valor = r2(sd * diasAg * Math.min(diasTrab, diasAnio) / diasAnio);
+  return { desde, hasta, diasTrabajados: diasTrab, diasAguinaldo: diasAg, sd: r2(sd), valor, exento: r2(30 * num(cfg.uma, 117.31)) };
 }
 
-// ─── Liquidación final ───
-const MOTIVOS = ['Renuncia voluntaria', 'Terminación con justa causa', 'Terminación sin justa causa', 'Mutuo acuerdo', 'Vencimiento del término'];
-function liquidacion(emp, cfg, { fechaRetiro, motivo, fechaFinContrato, vacacionesUsadas = 0 }) {
-  const sal = Number(emp.salario) || 0, smmlv = Number(cfg.smmlv) || 1;
-  const anio = Number(fechaRetiro.slice(0, 4)), sem = Number(fechaRetiro.slice(5, 7)) <= 6 ? 1 : 2;
+// ─── Prima vacacional (art. 80 LFT): mínimo 25 % del salario de los días de vacaciones ───
+function primaVacacional(emp, cfg, dias) {
+  const sd = num(emp.salario) / 30, pct = num(cfg.prima_vacacional, 25);
+  return { dias, sd: r2(sd), porcentaje: pct, valor: r2(sd * dias * pct / 100), exento: r2(15 * num(cfg.uma, 117.31)) };
+}
+
+// ─── PTU (arts. 117-131 LFT): 10 % de la renta gravable; 50 % según días trabajados y 50 % según salarios;
+// tope individual de 3 meses de salario (o el promedio de los 3 años anteriores, si es mayor). Se paga a más tardar el 30 de mayo. ───
+function ptu(empleados, utilidad, anio, promedios = {}) {
+  const total = r2(num(utilidad) * 0.10);
+  const lista = empleados.map((e) => {
+    const desde = e.fecha_ingreso > `${anio}-01-01` ? e.fecha_ingreso : `${anio}-01-01`;
+    const hasta = e.fecha_retiro && e.fecha_retiro < `${anio}-12-31` ? e.fecha_retiro : `${anio}-12-31`;
+    const dias = hasta >= desde ? diasEntre(desde, hasta) : 0;
+    return { id: e.id, nombre: `${e.nombres} ${e.apellidos}`, dias, salarios: r2(num(e.salario) / 30 * dias), salario: num(e.salario) };
+  }).filter((x) => x.dias >= 60); // los trabajadores eventuales necesitan al menos 60 días en el año
+  const sumDias = lista.reduce((a, x) => a + x.dias, 0), sumSal = lista.reduce((a, x) => a + x.salarios, 0);
+  for (const x of lista) {
+    const porDias = sumDias ? total / 2 * x.dias / sumDias : 0, porSal = sumSal ? total / 2 * x.salarios / sumSal : 0;
+    const tope = Math.max(x.salario * 3, num(promedios[x.id]));
+    x.calculado = r2(porDias + porSal);
+    x.valor = r2(Math.min(x.calculado, tope));
+    x.topado = x.valor < x.calculado;
+  }
+  return { utilidad: num(utilidad), total, repartido: r2(lista.reduce((a, x) => a + x.valor, 0)), trabajadores: lista };
+}
+
+// ─── Finiquito y liquidación ───
+const MOTIVOS = ['Renuncia voluntaria', 'Despido justificado (art. 47 LFT)', 'Despido injustificado', 'Mutuo acuerdo', 'Terminación de contrato por tiempo determinado u obra'];
+function liquidacion(emp, cfg, { fechaRetiro, motivo, vacacionesUsadas = 0 }) {
+  const sm = cfg.zona_frontera === '1' ? num(cfg.salario_minimo_frontera, 440.87) : num(cfg.salario_minimo, 315.04);
+  const sd = num(emp.salario) / 30;
   const e = { ...emp, fecha_retiro: fechaRetiro };
-  const c = cesantias(e, cfg, anio, fechaRetiro);
-  const p = prima(e, cfg, anio, sem);
-  const v = saldoVacaciones(e, vacacionesUsadas, fechaRetiro);
-  const vacaciones = r(Math.max(0, v.pendientes) * (sal / 30));
-  let indem = 0, notaIndem = '';
-  if (motivo === 'Terminación sin justa causa') {
-    const diario = sal / 30;
-    const tipo = emp.tipo_contrato || '';
-    if (tipo === 'Término fijo' || tipo === 'Obra o labor') {
-      const faltan = fechaFinContrato && fechaFinContrato > fechaRetiro ? dias360(iso(sumarDias(fecha(fechaRetiro), 1)), fechaFinContrato) : 0;
-      const dias = tipo === 'Obra o labor' ? Math.max(15, faltan) : faltan;
-      indem = r(diario * dias);
-      notaIndem = tipo === 'Obra o labor' ? `Salarios del tiempo faltante (mínimo 15 días): ${dias} días.` : `Salarios del tiempo faltante del contrato: ${dias} días.`;
-      if (!fechaFinContrato && tipo === 'Término fijo') notaIndem = 'Indique la fecha de terminación pactada del contrato para calcular la indemnización.';
-    } else {
-      const anios = dias360(emp.fecha_ingreso, fechaRetiro) / 360;
-      const [primero, siguientes] = sal < 10 * smmlv ? [30, 20] : [20, 15];
-      const dias = anios <= 1 ? primero : primero + (anios - 1) * siguientes;
-      indem = r(diario * dias);
-      notaIndem = `Art. 64 CST: ${primero} días por el primer año y ${siguientes} por cada año adicional (proporcional) = ${Math.round(dias * 100) / 100} días.`;
-    }
-  }
+  const anioExacto = (diasEntre(emp.fecha_ingreso, fechaRetiro)) / 365;
+  const anioServ = aniosCumplidos(emp.fecha_ingreso, fechaRetiro) + 1;
+  const factor = (365 + num(cfg.aguinaldo_dias, 15) + diasVacaciones(anioServ) * num(cfg.prima_vacacional, 25) / 100) / 365;
+  const sdi = sd * factor;
+  const ag = aguinaldo(e, cfg, Number(fechaRetiro.slice(0, 4)), fechaRetiro);
+  const vac = saldoVacaciones(e, vacacionesUsadas, fechaRetiro);
+  const diasVac = r2(Math.max(0, vac.pendientes) + vac.proporcional);
   const conceptos = [
-    { concepto: `Cesantías ${anio} (${c.dias} días)`, valor: c.cesantias },
-    { concepto: `Intereses sobre cesantías ${anio}`, valor: c.intereses },
-    { concepto: `Prima de servicios proporcional (${p.dias} días)`, valor: p.valor },
-    { concepto: `Vacaciones pendientes compensadas (${Math.max(0, v.pendientes)} días)`, valor: vacaciones },
+    { concepto: `Aguinaldo proporcional (${ag.diasTrabajados} días del año)`, valor: ag.valor },
+    { concepto: `Vacaciones no disfrutadas (${diasVac} días: ${Math.max(0, vac.pendientes)} pendientes + ${vac.proporcional} proporcionales)`, valor: r2(diasVac * sd) },
+    { concepto: `Prima vacacional (${num(cfg.prima_vacacional, 25)} %)`, valor: r2(diasVac * sd * num(cfg.prima_vacacional, 25) / 100) },
   ];
-  if (indem) conceptos.push({ concepto: 'Indemnización por terminación sin justa causa', valor: indem });
-  return { fechaRetiro, motivo, base: basePrestaciones(emp, cfg), salario: sal, cesantias: c, prima: p, vacaciones: v, notaIndem,
-    conceptos, total: conceptos.reduce((a, x) => a + x.valor, 0),
-    nota: 'No incluye el salario de los últimos días trabajados (se paga en la nómina del mes) ni cesantías de años anteriores, que se suponen consignadas al fondo.' };
-}
-
-// ─── Retención en la fuente, procedimiento 1 (art. 383 E.T.) ───
-const TABLA_383 = [[95, 0, 0], [150, 0.19, 0], [360, 0.28, 10], [640, 0.33, 69], [945, 0.35, 162], [2300, 0.37, 268], [Infinity, 0.39, 770]];
-function retencionFuente({ ingresos, aportesObligatorios, dependientes, interesesVivienda, medicinaPrepagada, uvt }) {
-  uvt = Number(uvt) || 0;
-  if (!uvt || ingresos <= 0) return { base: 0, baseUVT: 0, valor: 0 };
-  const neto = Math.max(0, ingresos - aportesObligatorios);
-  const ded = Math.min(dependientes ? ingresos * 0.1 : 0, 32 * uvt) + Math.min(Number(interesesVivienda) || 0, 100 * uvt) + Math.min(Number(medicinaPrepagada) || 0, 16 * uvt);
-  const exenta = Math.min(0.25 * Math.max(0, neto - ded), (790 / 12) * uvt);
-  const totalDed = Math.min(ded + exenta, 0.4 * neto, (1340 / 12) * uvt);
-  const base = Math.max(0, neto - totalDed), bu = base / uvt;
-  let prev = 0, ret = 0;
-  for (const [hasta, tasa, fijo] of TABLA_383) {
-    if (bu <= hasta) { ret = tasa ? ((bu - prev) * tasa + fijo) * uvt : 0; break; }
-    prev = hasta;
+  const notas = [];
+  const despido = /Despido/.test(motivo);
+  if (despido || (motivo === 'Renuncia voluntaria' && anioExacto >= 15)) {
+    const base = Math.min(sd, 2 * sm);
+    conceptos.push({ concepto: `Prima de antigüedad (art. 162 LFT: 12 días por año × ${r2(anioExacto)} años, salario topado a 2 salarios mínimos)`, valor: r2(12 * anioExacto * base) });
   }
-  return { neto: r(neto), deducciones: r(ded), exenta: r(exenta), base: r(base), baseUVT: Math.round(bu * 100) / 100, valor: Math.round(ret / 1000) * 1000 };
+  if (motivo === 'Despido injustificado') {
+    conceptos.push({ concepto: 'Indemnización constitucional (3 meses de salario integrado, art. 48 y 50 LFT)', valor: r2(90 * sdi) });
+    conceptos.push({ concepto: `20 días de salario integrado por año de servicio (art. 50 fr. II LFT, × ${r2(anioExacto)} años)`, valor: r2(20 * anioExacto * sdi) });
+    notas.push('Los 20 días por año proceden cuando el patrón se niega a reinstalar o en los casos del art. 49 LFT; revíselo con su abogado. No incluye salarios caídos.');
+  }
+  if (motivo === 'Renuncia voluntaria' && anioExacto < 15) notas.push('Por renuncia con menos de 15 años de servicio no se paga prima de antigüedad.');
+  return {
+    fechaRetiro, motivo, salario: num(emp.salario), sd: r2(sd), sdi: r2(sdi), antiguedad: r2(anioExacto), conceptos,
+    total: r2(conceptos.reduce((a, x) => a + x.valor, 0)), aguinaldo: ag, vacaciones: vac, notaIndem: notas.join(' '),
+    nota: 'No incluye el salario de los últimos días trabajados (va en la nómina del periodo). El ISR del finiquito se calcula al timbrar el CFDI (partes exentas: aguinaldo 30 UMA, prima vacacional 15 UMA, indemnizaciones 90 UMA por año; art. 93 y 95 LISR).',
+  };
 }
 
-module.exports = { festivos, esFestivo, diasHabiles, dias360, saldoVacaciones, prima, cesantias, liquidacion, retencionFuente, MOTIVOS, basePrestaciones };
+module.exports = { festivos, esFestivo, diasHabiles, aniosCumplidos, diasVacaciones, saldoVacaciones, aguinaldo, primaVacacional, ptu, liquidacion, MOTIVOS };

@@ -1,10 +1,11 @@
 'use strict';
+const { HONORARIOS } = require('./schema');
 // Portal del empleado: cada persona ve SOLO su propia información.
 module.exports = function (ctx) {
   const { db, json, readBody, HttpError, tx, insertar, actualizar, obtener, log, hoy } = ctx;
-  const CAMPOS = ['id', 'nombres', 'apellidos', 'tipo_doc', 'documento', 'cargo', 'area', 'email', 'telefono', 'direccion', 'ciudad', 'fecha_ingreso', 'fecha_retiro',
-    'tipo_contrato', 'salario', 'salario_integral', 'eps', 'afp', 'cesantias', 'arl', 'caja', 'banco', 'tipo_cuenta', 'numero_cuenta', 'contacto_emergencia', 'estado'];
-  const EDITABLES = ['telefono', 'email', 'direccion', 'ciudad', 'contacto_emergencia'];
+  const CAMPOS = ['id', 'nombres', 'apellidos', 'documento', 'rfc', 'nss', 'cargo', 'area', 'email', 'telefono', 'direccion', 'ciudad', 'codigo_postal', 'fecha_ingreso', 'fecha_retiro',
+    'tipo_contrato', 'salario', 'afore', 'banco', 'tipo_cuenta', 'numero_cuenta', 'contacto_emergencia', 'estado'];
+  const EDITABLES = ['telefono', 'email', 'direccion', 'ciudad', 'codigo_postal', 'contacto_emergencia'];
   const enmascarar = (c) => (c ? `•••• ${String(c).slice(-4)}` : '');
 
   function miEmpleado(yo) {
@@ -27,7 +28,7 @@ module.exports = function (ctx) {
         .map((r) => ({ id: r.pid, periodo: r.periodo, estado: r.estado, detalle: { empleado: JSON.parse(r.empleado || '{}'), novedades: JSON.parse(r.novedades || '{}'), calculo: JSON.parse(r.calculo || '{}') } }));
       return json(res, 200, {
         empleado: datos,
-        vacaciones: { saldo: e.tipo_contrato === 'Prestación de servicios' ? null : laboral.saldo(e), registros: db.prepare('SELECT * FROM vacaciones WHERE empleado_id = ? ORDER BY desde DESC').all(e.id) },
+        vacaciones: { saldo: e.tipo_contrato === HONORARIOS ? null : laboral.saldo(e), registros: db.prepare('SELECT * FROM vacaciones WHERE empleado_id = ? ORDER BY desde DESC').all(e.id) },
         nominas,
         prestaciones: db.prepare("SELECT id, tipo, periodo, fecha, valor, estado, fecha_pago FROM prestaciones WHERE empleado_id = ? AND estado <> 'Anulada' ORDER BY fecha DESC").all(e.id),
         horas: db.prepare('SELECT h.id, h.fecha, h.horas, h.actividad, h.nota, h.juego_id, j.nombre juego FROM horas h LEFT JOIN juegos j ON j.id = h.juego_id WHERE h.empleado_id = ? AND h.fecha >= ? ORDER BY h.fecha DESC, h.id DESC').all(e.id, new Date(Date.now() - 35 * 864e5).toISOString().slice(0, 10)),
@@ -50,15 +51,15 @@ module.exports = function (ctx) {
       const b = await readBody(req, 5000);
       const banco = String(b.banco || '').trim().slice(0, 80), tipo = String(b.tipo_cuenta || '').trim().slice(0, 40), num = String(b.numero_cuenta || '').replace(/[^\d-]/g, '').slice(0, 40);
       if (!banco || num.length < 4) throw new HttpError(400, 'Indique el banco y el número de cuenta.');
-      insertar('tareas', { titulo: `Verificar cambio de cuenta bancaria de ${e.nombres} ${e.apellidos}`.slice(0, 300), categoria: 'Laboral / PILA', prioridad: 'Alta', estado: 'Pendiente', fecha_limite: hoy(),
-        detalle: `Solicitado desde el portal por el usuario «${yo.usuario}».\nNuevo banco: ${banco}\nTipo: ${tipo}\nNúmero: ${num}\n\nAntes de cambiarla, confirme con la persona por teléfono o en persona y pida la certificación bancaria.` });
+      insertar('tareas', { titulo: `Verificar cambio de cuenta bancaria de ${e.nombres} ${e.apellidos}`.slice(0, 300), categoria: 'Laboral (IMSS / INFONAVIT)', prioridad: 'Alta', estado: 'Pendiente', fecha_limite: hoy(),
+        detalle: `Solicitado desde el portal por el usuario «${yo.usuario}».\nNuevo banco: ${banco}\nTipo: ${tipo}\nNúmero: ${num}\n\nAntes de cambiarla, confirme con la persona por teléfono o en persona y pida un estado de cuenta donde aparezca la CLABE.` });
       log('editar', `Portal: ${e.nombres} solicitó cambio de cuenta bancaria`, ip, quien);
       if (ctx.alertar) ctx.alertar('vacaciones', `cuenta:${e.id}:${Date.now()}`, `🏦 ${e.nombres} ${e.apellidos} pidió cambiar su cuenta bancaria. Verifíquelo antes de modificarla (Tareas).`);
       return json(res, 200, { ok: true }), true;
     }
 
     if (p === '/api/portal/vacaciones' && method === 'POST') {
-      if (e.tipo_contrato === 'Prestación de servicios') throw new HttpError(400, 'Los contratos de prestación de servicios no tienen vacaciones.');
+      if (e.tipo_contrato === HONORARIOS) throw new HttpError(400, 'Los contratos por honorarios no tienen vacaciones.');
       const b = await readBody(req, 5000);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(b.desde || '') || !/^\d{4}-\d{2}-\d{2}$/.test(b.hasta || '')) throw new HttpError(400, 'Indique las fechas.');
       if (b.desde < hoy()) throw new HttpError(400, 'Las vacaciones deben empezar hoy o después.');

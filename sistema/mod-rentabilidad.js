@@ -1,4 +1,5 @@
 'use strict';
+const { CAT, HONORARIOS } = require('./schema');
 // Rentabilidad por juego: ingresos por fuente, costos directos, marketing y costo del personal
 // repartido según las horas registradas. Reglas para no contar dos veces:
 //  - Ingresos de Unity, Google Play y la tienda se toman de sus estadísticas (por juego); los movimientos
@@ -9,7 +10,7 @@ module.exports = function (ctx) {
   const { db, getConfig, estado, json, readBody, HttpError, exigir, log } = ctx;
   db.prepare("INSERT OR IGNORE INTO config (clave, valor) VALUES ('tienda_juego_id', '')").run();
   const existe = (t) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t);
-  const aCOP = (v, m, trm) => (m === 'COP' ? v : m === 'USD' && trm ? v * trm : 0);
+  const aCOP = (v, m, trm) => (m === 'MXN' ? v : m === 'USD' && trm ? v * trm : 0); // a pesos mexicanos
 
   function meses(desde, hasta) {
     const out = []; let [y, m] = desde.split('-').map(Number); const [y2, m2] = hasta.split('-').map(Number);
@@ -32,7 +33,7 @@ module.exports = function (ctx) {
     for (const m of db.prepare(`SELECT tipo, categoria, juego_id, valor, origen FROM movimientos WHERE fecha BETWEEN ? AND ?
       AND COALESCE(origen, 'manual') NOT IN ('unity', 'googleplay', 'stripe', 'nomina', 'prestaciones')`).all(ini, fin)) {
       if (m.tipo === 'Ingreso') de(m.juego_id).ingresos.manual += m.valor;
-      else if (!String(m.categoria).startsWith('5195')) de(m.juego_id).costos.directos += m.valor;
+      else if (!String(m.categoria).startsWith(CAT.marketing.slice(0, 4))) de(m.juego_id).costos.directos += m.valor;
     }
     // Unity Ads por Game ID
     if (existe('unity_stats')) {
@@ -68,7 +69,7 @@ module.exports = function (ctx) {
       if (per) for (const d of db.prepare('SELECT empleado_id, calculo FROM nomina_detalle WHERE periodo_id = ?').all(per.id)) costos[d.empleado_id] = (JSON.parse(d.calculo || '{}').costoTotal) || 0;
       else sinNomina++;
       // Contratistas: su honorario mensual también es costo de personal
-      for (const e of db.prepare("SELECT id, salario FROM empleados WHERE tipo_contrato = 'Prestación de servicios' AND fecha_ingreso <= ? AND (fecha_retiro IS NULL OR fecha_retiro = '' OR fecha_retiro >= ?)").all(`${mes}-31`, `${mes}-01`)) costos[e.id] = e.salario || 0;
+      for (const e of db.prepare("SELECT id, salario FROM empleados WHERE tipo_contrato = ? AND fecha_ingreso <= ? AND (fecha_retiro IS NULL OR fecha_retiro = '' OR fecha_retiro >= ?)").all(HONORARIOS, `${mes}-31`, `${mes}-01`)) costos[e.id] = e.salario || 0;
       const horas = db.prepare('SELECT empleado_id, juego_id, SUM(horas) h FROM horas WHERE fecha LIKE ? GROUP BY empleado_id, juego_id').all(mes + '-%');
       const totalEmp = {};
       for (const h of horas) totalEmp[h.empleado_id] = (totalEmp[h.empleado_id] || 0) + h.h;

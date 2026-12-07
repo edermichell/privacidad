@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
-const { RESOURCES } = require('./schema');
+const { RESOURCES, CAT, HONORARIOS, MIGRACIONES } = require('./schema');
 const nomina = require('./nomina');
 const unity = require('./unity');
 const gplay = require('./googleplay');
@@ -107,16 +107,26 @@ for (const [name, def] of Object.entries(RESOURCES)) {
   }
 }
 
+// Parámetros de México (2026). «nit» guarda el RFC de la empresa y «trm» el tipo de cambio en pesos por dólar.
 const CONFIG_DEFAULT = {
   razon_social: 'IMPULSO CAPITAL CIUDADANO S.A.S.', nit: '', direccion: '', ciudad: '', telefono: '', email: '',
-  representante: '', representante_doc: '', actividad: 'Desarrollo y publicación de videojuegos',
-  regimen: 'Responsable de IVA', smmlv: '1750905', aux_transporte: '249095', horas_mes: '210',
-  recargo_dominical: '0.9', exoneracion_aportes: '1', prefijo_factura: 'CC-', sesion_minutos: '30',
-  uvt: '52374', sabado_habil: '0',
-  trm: '4000',
+  representante: '', representante_doc: '', registro_patronal: '', actividad: 'Desarrollo y publicación de videojuegos', codigo_postal: '', estado: '',
+  regimen: '601 General de Ley Personas Morales', prefijo_factura: 'NC-', sesion_minutos: '30', sabado_habil: '0',
+  salario_minimo: '315.04', salario_minimo_frontera: '440.87', zona_frontera: '0', uma: '117.31', prima_riesgo: '0.54355',
+  isn_tasa: '3', subsidio_mensual: '535.65', subsidio_tope: '11492.66', horas_dia: '8', aguinaldo_dias: '15', prima_vacacional: '25',
+  trm: '18.50',
 };
 const insCfg = db.prepare('INSERT OR IGNORE INTO config (clave, valor) VALUES (?, ?)');
 for (const [k, v] of Object.entries(CONFIG_DEFAULT)) insCfg.run(k, v);
+// Bases creadas con la versión colombiana: tipo de cambio y régimen a valores de México
+if (Number(db.prepare("SELECT valor FROM config WHERE clave = 'trm'").get()?.valor) > 100) db.prepare("UPDATE config SET valor = '18.50' WHERE clave = 'trm'").run();
+if (!/^\d{3} /.test(db.prepare("SELECT valor FROM config WHERE clave = 'regimen'").get()?.valor || '')) db.prepare("UPDATE config SET valor = '601 General de Ley Personas Morales' WHERE clave = 'regimen'").run();
+db.prepare("UPDATE config SET valor = 'NC-' WHERE clave = 'prefijo_factura' AND valor = 'CC-' AND NOT EXISTS (SELECT 1 FROM facturas)").run();
+// Datos guardados con la versión colombiana → catálogos de México
+for (const m of MIGRACIONES) {
+  const up = db.prepare(`UPDATE ${m.tabla} SET ${m.campo} = ? WHERE ${m.campo} = ?`);
+  for (const [viejo, nuevo] of Object.entries(m.mapa)) up.run(nuevo, viejo);
+}
 
 // Integraciones: claves privadas (nunca salen del servidor) y estadísticas descargadas
 db.exec(`
@@ -363,7 +373,7 @@ const HOOKS = {
       if (f.estado === 'Pagada') {
         const sub = Number(f.subtotal) || 0;
         const datos = {
-          fecha: f.fecha_pago || hoy(), tipo: 'Ingreso', categoria: f.categoria || '4155 Servicios de desarrollo',
+          fecha: f.fecha_pago || hoy(), tipo: 'Ingreso', categoria: f.categoria || CAT.servicios,
           descripcion: `Cobro ${f.numero}: ${String(f.concepto).split('\n')[0].slice(0, 120)}`, tercero_id: f.tercero_id,
           valor: sub, iva: Math.round(sub * (Number(f.iva_pct) || 0)) / 100, retencion: f.retencion || 0,
           medio_pago: 'Transferencia', comprobante: f.numero, origen: 'factura',
@@ -401,8 +411,8 @@ function recalcularPeriodo(pid) {
     const emp = obtener('empleados', d.empleado_id) || JSON.parse(d.empleado);
     const nov = JSON.parse(d.novedades || '{}');
     if (nov.dias === undefined || nov.dias === null || nov.dias === '') nov.dias = nomina.diasDelPeriodo(emp, p.periodo);
-    const calculo = nomina.calcular(emp, nov, cfg);
-    const snap = JSON.stringify({ nombres: emp.nombres, apellidos: emp.apellidos, documento: emp.documento, tipo_doc: emp.tipo_doc, cargo: emp.cargo, salario: emp.salario, banco: emp.banco, numero_cuenta: emp.numero_cuenta, eps: emp.eps, afp: emp.afp });
+    const calculo = nomina.calcular(emp, nov, cfg, p.periodo);
+    const snap = JSON.stringify({ nombres: emp.nombres, apellidos: emp.apellidos, documento: emp.documento, rfc: emp.rfc, nss: emp.nss, cargo: emp.cargo, salario: emp.salario, banco: emp.banco, numero_cuenta: emp.numero_cuenta, tipo_contrato: emp.tipo_contrato });
     db.prepare('UPDATE nomina_detalle SET calculo = ?, empleado = ? WHERE id = ?').run(JSON.stringify(calculo), snap, d.id);
     dets.push({ calculo });
   }
@@ -418,16 +428,15 @@ function periodoCompleto(pid) {
   }));
   return p;
 }
-const NOVEDADES = ['dias', 'he_diurnas', 'he_nocturnas', 'recargo_nocturno', 'horas_dominicales', 'comisiones', 'bonificacion', 'retencion', 'otras_deducciones'];
+const NOVEDADES = ['dias', 'he_dobles', 'he_triples', 'domingos', 'comisiones', 'bonos', 'credito_infonavit', 'otras_deducciones'];
 function limpiarNovedades(b) {
   const n = {};
   for (const k of NOVEDADES) {
     if (b[k] === '' || b[k] === null || b[k] === undefined) continue;
     const v = Number(b[k]);
     if (!Number.isFinite(v) || v < 0) throw new HttpError(400, 'Las novedades deben ser números positivos.');
-    n[k] = k === 'dias' ? Math.min(30, v) : v;
+    n[k] = k === 'dias' ? Math.min(31, v) : v;
   }
-  if (b.sin_aux) n.sin_aux = true;
   if (b.nota) n.nota = String(b.nota).slice(0, 300);
   return n;
 }
@@ -459,8 +468,8 @@ async function sincronizarUnity(origen = 'automática') {
             const [y, m] = mes.split('-').map(Number);
             const ultimoDia = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
             const datos = {
-              fecha: ultimoDia < hoy() ? ultimoDia : hoy(), tipo: 'Ingreso', categoria: '4170 Publicidad in-app (Ads)',
-              descripcion: `Unity Ads ${mes} — ingreso estimado US$ ${usd.toFixed(2)} × TRM ${trm}`, valor: Math.round(usd * trm),
+              fecha: ultimoDia < hoy() ? ultimoDia : hoy(), tipo: 'Ingreso', categoria: CAT.ads,
+              descripcion: `Unity Ads ${mes} — ingreso estimado US$ ${usd.toFixed(2)} × tipo de cambio ${trm}`, valor: Math.round(usd * trm),
               medio_pago: 'Pasarela / Tienda (Play, Unity)', comprobante: comp, origen: 'unity',
               notas: 'Generado automáticamente desde Unity Ads. Es un estimado: el valor real es el que Unity transfiere (en USD, al pagar).',
             };
@@ -536,13 +545,13 @@ async function sincronizarPlay(origen = 'automática') {
             else if (/charge/i.test(g.tipo)) m.ingreso += g.monto;
           }
           for (const [mes, m] of Object.entries(porMes)) {
-            const factor = m.moneda === 'COP' ? 1 : m.moneda === 'USD' && trm > 0 ? trm : 0;
-            if (!factor) { avisos.push(`Ganancias de ${mes} en ${m.moneda}: no se registraron en Contabilidad (solo se convierten COP y USD).`); continue; }
+            const factor = m.moneda === 'MXN' ? 1 : m.moneda === 'USD' && trm > 0 ? trm : 0;
+            if (!factor) { avisos.push(`Ganancias de ${mes} en ${m.moneda}: no se registraron en Contabilidad (solo se convierten MXN y USD).`); continue; }
             const [y, mm] = mes.split('-').map(Number);
             const fecha = new Date(Date.UTC(y, mm, 0)).toISOString().slice(0, 10);
-            const nota = `Generado desde el informe de ganancias de Google Play (${m.moneda}${factor !== 1 ? ` × TRM ${trm}` : ''}).`;
-            if (m.ingreso) upsertMovimiento(`PLAY-${mes}`, { fecha, tipo: 'Ingreso', categoria: '4136 Compras dentro de la app', descripcion: `Google Play ${mes} — ventas (${m.moneda} ${m.ingreso.toFixed(2)})`, valor: Math.round(m.ingreso * factor), medio_pago: 'Pasarela / Tienda (Play, Unity)', origen: 'googleplay', notas: nota });
-            if (m.comision) upsertMovimiento(`PLAY-FEE-${mes}`, { fecha, tipo: 'Gasto', categoria: '5165 Comisiones de tiendas (Play/App Store)', descripcion: `Google Play ${mes} — comisión de Google (${m.moneda} ${Math.abs(m.comision).toFixed(2)})`, valor: Math.round(Math.abs(m.comision) * factor), medio_pago: 'Pasarela / Tienda (Play, Unity)', origen: 'googleplay', notas: nota });
+            const nota = `Generado desde el informe de ganancias de Google Play (${m.moneda}${factor !== 1 ? ` × tipo de cambio ${trm}` : ''}).`;
+            if (m.ingreso) upsertMovimiento(`PLAY-${mes}`, { fecha, tipo: 'Ingreso', categoria: CAT.iap, descripcion: `Google Play ${mes} — ventas (${m.moneda} ${m.ingreso.toFixed(2)})`, valor: Math.round(m.ingreso * factor), medio_pago: 'Pasarela / Tienda (Play, Unity)', origen: 'googleplay', notas: nota });
+            if (m.comision) upsertMovimiento(`PLAY-FEE-${mes}`, { fecha, tipo: 'Gasto', categoria: CAT.comisiones, descripcion: `Google Play ${mes} — comisión de Google (${m.moneda} ${Math.abs(m.comision).toFixed(2)})`, valor: Math.round(Math.abs(m.comision) * factor), medio_pago: 'Pasarela / Tienda (Play, Unity)', origen: 'googleplay', notas: nota });
           }
         }
       });
@@ -950,7 +959,7 @@ async function api(req, res, url) {
       ponerSecreto('unity_clave', k);
     }
     if (b.borrar_clave) ponerSecreto('unity_clave', '');
-    if (b.trm !== undefined) { const t = Number(b.trm); if (!(t > 0 && t < 100000)) throw new HttpError(400, 'La TRM debe ser un número positivo.'); estado('trm', String(t)); }
+    if (b.trm !== undefined) { const t = Number(b.trm); if (!(t > 0 && t < 100000)) throw new HttpError(400, 'El tipo de cambio debe ser un número positivo.'); estado('trm', String(t)); }
     if (b.unity_contabilizar !== undefined) estado('unity_contabilizar', b.unity_contabilizar ? '1' : '0');
     if (b.play_bucket !== undefined) {
       const bk = gplay.normBucket(b.play_bucket);
@@ -1076,7 +1085,7 @@ async function api(req, res, url) {
         const id = Number(db.prepare("INSERT INTO nomina_periodos (periodo, estado, creado) VALUES (?, 'Borrador', ?)").run(periodo, ahora()).lastInsertRowid);
         per = { id };
       }
-      const emps = db.prepare("SELECT * FROM empleados WHERE tipo_contrato <> 'Prestación de servicios' OR tipo_contrato IS NULL").all()
+      const emps = db.prepare('SELECT * FROM empleados WHERE tipo_contrato <> ? OR tipo_contrato IS NULL').all(HONORARIOS)
         .filter((e) => nomina.diasDelPeriodo(e, periodo) > 0 && (e.estado !== 'Retirado' || (e.fecha_retiro && e.fecha_retiro.slice(0, 7) >= periodo)));
       const ins = db.prepare("INSERT OR IGNORE INTO nomina_detalle (periodo_id, empleado_id, empleado, novedades, calculo) VALUES (?, ?, '{}', '{}', '{}')");
       for (const e of emps) ins.run(per.id, e.id);
@@ -1116,8 +1125,11 @@ async function api(req, res, url) {
         const t = JSON.parse(db.prepare('SELECT totales FROM nomina_periodos WHERE id = ?').get(pid).totales || '{}');
         const fecha = hoy();
         const ids = [];
-        if (t.neto) ids.push(insertar('movimientos', { fecha, tipo: 'Gasto', categoria: '5105 Gastos de personal (nómina)', descripcion: `Nómina ${per.periodo} — pago neto a ${t.empleados} empleado(s)`, valor: t.neto, medio_pago: 'Transferencia', comprobante: `NOM-${per.periodo}`, origen: 'nomina' }));
-        if (t.pila) ids.push(insertar('movimientos', { fecha, tipo: 'Gasto', categoria: '5105 Gastos de personal (nómina)', descripcion: `Seguridad social y parafiscales (PILA) ${per.periodo}`, valor: t.pila, medio_pago: 'PSE', comprobante: `PILA-${per.periodo}`, origen: 'nomina' }));
+        const mov = (cat, desc, valor, comp) => { if (valor > 0) ids.push(insertar('movimientos', { fecha, tipo: 'Gasto', categoria: cat, descripcion: desc, valor, medio_pago: 'Transferencia', comprobante: comp, origen: 'nomina' })); };
+        mov(CAT.sueldos, `Nómina ${per.periodo} — pago neto a ${t.empleados} persona(s)`, t.neto, `NOM-${per.periodo}`);
+        mov(CAT.cuotas, `Cuotas IMSS e INFONAVIT ${per.periodo} (obrero y patronal)`, t.pila, `IMSS-${per.periodo}`);
+        mov(CAT.sueldos, `ISR retenido por salarios ${per.periodo} (entero al SAT)`, t.isrRetenido, `ISR-${per.periodo}`);
+        mov(CAT.isn, `Impuesto sobre nómina ${per.periodo}`, t.isn, `ISN-${per.periodo}`);
         db.prepare("UPDATE nomina_periodos SET estado = 'Pagada', pagado = ?, movimientos = ? WHERE id = ?").run(ahora(), JSON.stringify(ids), pid);
       });
       log('nomina', `Nómina ${per.periodo} marcada como pagada`, ip, quien);

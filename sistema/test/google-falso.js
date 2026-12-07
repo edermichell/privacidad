@@ -46,14 +46,14 @@ function crearGoogleFalso({ paquete = 'com.impulso.ultimorefugio', bucket = 'pub
     archivos[`stats/ratings/ratings_${paquete}_${m}_overview.csv`] = utf16(cal);
     let ventas = 'Order Number,Order Charged Date,Order Charged Timestamp,Financial Status,Device Model,Product Title,Product ID,Product Type,SKU ID,Currency of Sale,Item Price,Taxes Collected,Charged Amount,City of Buyer,State of Buyer,Postal Code of Buyer,Country of Buyer\n';
     fechas.forEach((d, i) => {
-      ventas += `GPA.1-${i},${ymd(d)},0,Charged,Phone,Sin anuncios (Último Refugio),${paquete},inapp,sin_anuncios,COP,9900,0,9900,Bogotá,,,CO\n`;
+      ventas += `GPA.1-${i},${ymd(d)},0,Charged,Phone,Sin anuncios (Último Refugio),${paquete},inapp,sin_anuncios,MXN,99,0,99,Monterrey,,,MX\n`;
       if (i % 3 === 0) ventas += `GPA.2-${i},${ymd(d)},0,Charged,Phone,"Pack fundador, edición especial",${paquete},inapp,pack_fundador,USD,4.99,0,4.99,Miami,,,US\n`;
     });
-    ventas += `GPA.3,${ymd(fechas[0])},0,Refund,Phone,Sin anuncios,${paquete},inapp,sin_anuncios,COP,9900,0,9900,Cali,,,CO\n`;
+    ventas += `GPA.3,${ymd(fechas[0])},0,Refund,Phone,Sin anuncios,${paquete},inapp,sin_anuncios,MXN,99,0,99,Guadalajara,,,MX\n`;
     archivos[`sales/salesreport_${m}.zip`] = zip({ [`salesreport_${m}.csv`]: ventas });
     const gan = 'Description,Transaction Date,Transaction Time,Tax Type,Transaction Type,Refund Type,Product Title,Product id,Product Type,Sku Id,Hardware,Buyer Country,Buyer State,Buyer Postal Code,Buyer Currency,Amount (Buyer Currency),Currency Conversion Rate,Merchant Currency,Amount (Merchant Currency)\n'
-      + `GPA.1,${ymd(fechas[0])},1:00 AM PDT,,Charge,,Sin anuncios,${paquete},inapp,sin_anuncios,Phone,CO,,,COP,100000,1,COP,100000\n`
-      + `GPA.1,${ymd(fechas[0])},1:00 AM PDT,,Google fee,,Sin anuncios,${paquete},inapp,sin_anuncios,Phone,CO,,,COP,-15000,1,COP,-15000\n`;
+      + `GPA.1,${ymd(fechas[0])},1:00 AM PDT,,Charge,,Sin anuncios,${paquete},inapp,sin_anuncios,Phone,MX,,,MXN,1000,1,MXN,1000\n`
+      + `GPA.1,${ymd(fechas[0])},1:00 AM PDT,,Google fee,,Sin anuncios,${paquete},inapp,sin_anuncios,Phone,MX,,,MXN,-150,1,MXN,-150\n`;
     archivos[`earnings/earnings_${m}_1234567.zip`] = zip({ [`PlayApps_${m}.csv`]: gan });
   }
   let consultas = [];
