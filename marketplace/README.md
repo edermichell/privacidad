@@ -271,7 +271,7 @@ scripts/seed.js      Datos e ilustraciones de demostración
    ```powershell
    git clone -b claude/zen-thompson-ry4t3m https://github.com/edermichell/privacidad.git $HOME\Documents\privacidad
    cd $HOME\Documents\privacidad\marketplace
-   powershell -ExecutionPolicy Bypass -File scripts\pc-nueva.ps1 -Respaldo "$HOME\Desktop\remate-mudanza-XXXX.zip"
+   powershell -ExecutionPolicy Bypass -File scripts\pc-nueva.ps1    # busca solo el remate-mudanza-*.zip en Escritorio, Descargas o Documentos
    ```
    Restaura los datos, instala Node y el arranque automático, publica la app en `https://<pc>.<red>.ts.net:8443` (si el 8443 está ocupado no cambia nada), activa el TURN y la actualización automática, y si la dirección cambió **mueve los webhooks de Stripe de Remate Live** a la nueva (`npm run stripe:setup` solo toca los marcados `app=remate_live`; el de Mostrador no). Al final comprueba la app por internet.
 3. Si el link cambió: compártelo de nuevo; quien tenga la app instalada la abre con el link nuevo y vuelve a iniciar sesión (cuentas y datos son los mismos). Borra el .zip: contiene tus claves.

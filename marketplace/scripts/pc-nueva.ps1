@@ -1,8 +1,9 @@
 # Mudanza de Remate Live, paso 2 (en la PC NUEVA): deja todo funcionando con un solo comando.
 # Uso, desde la carpeta "marketplace" (ya descargada con git clone):
-#   powershell -ExecutionPolicy Bypass -File scripts\pc-nueva.ps1 -Respaldo "C:\Users\TU_USUARIO\Desktop\remate-mudanza-XXXX.zip"
-# Sin respaldo (empezar de cero, sin datos):
 #   powershell -ExecutionPolicy Bypass -File scripts\pc-nueva.ps1
+# Busca solo el remate-mudanza-*.zip mas reciente en Escritorio, Descargas o Documentos.
+# Para indicar otro archivo: -Respaldo "D:\remate-mudanza-20261207-0100.zip"
+# Si no hay ninguno, pregunta si quieres empezar sin datos.
 #
 # Que hace:
 #   1. Revisa que Tailscale este abierto y con sesion iniciada, y arma la direccion publica
@@ -59,10 +60,23 @@ Write-Host "Esta PC en Tailscale: $dns"
 Write-Host "Direccion publica de la app: $PublicUrl" -ForegroundColor Green
 
 # 2. Restaurar el respaldo
+# Si no se indica (o la ruta no existe, p. ej. se copio el ejemplo con XXXX), se busca el .zip
+# mas reciente en Escritorio, Descargas y Documentos.
+if (-not $Respaldo -or -not (Test-Path $Respaldo)) {
+  $dirs = @([Environment]::GetFolderPath('Desktop'), (Join-Path $HOME 'Desktop'), (Join-Path $HOME 'Downloads'), [Environment]::GetFolderPath('MyDocuments'), (Join-Path $HOME 'OneDrive\Desktop')) |
+    Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique
+  $found = @($dirs | ForEach-Object { Get-ChildItem -Path $_ -Filter 'remate-mudanza-*.zip' -File -ErrorAction SilentlyContinue } | Sort-Object LastWriteTime -Descending)
+  if ($found.Count) {
+    if ($Respaldo) { Write-Host "No existe $Respaldo" -ForegroundColor Yellow }
+    $Respaldo = $found[0].FullName
+    Write-Host "Respaldo encontrado: $Respaldo ($($found[0].LastWriteTime))" -ForegroundColor Green
+  } elseif ($Respaldo) {
+    throw "No encuentro $Respaldo ni ningun remate-mudanza-*.zip en Escritorio, Descargas o Documentos. Ejecuta scripts\mudanza-exportar.ps1 en la PC vieja y copia el .zip a esta PC (por ejemplo al Escritorio)."
+  }
+}
 $oldUrl = $null
 if ($Respaldo) {
   Step "Restaurando el respaldo $Respaldo"
-  if (-not (Test-Path $Respaldo)) { throw "No encuentro $Respaldo" }
   $tmp = Join-Path $env:TEMP ('remate-restaurar-' + (Get-Date -Format 'yyyyMMddHHmmss'))
   Expand-Archive -Path $Respaldo -DestinationPath $tmp -Force
   if (-not (Test-Path (Join-Path $tmp '.env')) -or -not (Test-Path (Join-Path $tmp 'data\remate.db'))) { throw 'El .zip no parece un respaldo de mudanza (falta .env o data\remate.db).' }
