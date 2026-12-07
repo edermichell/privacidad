@@ -1406,3 +1406,28 @@ html.standalone a, html.standalone button, html.standalone img, html.fs a, html.
 .up-item .on-int { color: var(--ok); box-shadow: inset 0 0 0 1.5px var(--ok); }
 .int-n { color: #ff8fa3; font-weight: 700; }
 #b-pip .c { font-size: 20px; }
+
+/* Moderación del chat y "Tu bolsa" */
+.chat .mod-tag { background: #3b82f6; color: #fff; }
+.chat .m { transition: opacity .25s, transform .25s; }
+.chat .m.m-gone { opacity: 0; transform: translateX(-12px); }
+.side-btn.pop .c { animation: bag-pop .5s cubic-bezier(.3, 1.6, .5, 1); }
+@keyframes bag-pop { 0% { transform: scale(1); } 40% { transform: scale(1.35); } 100% { transform: scale(1); } }
+.bag-st { font-weight: 700; }
+.bag-st.warn { color: var(--gold); }
+.bag-st.ok { color: var(--ok); }
+.bag-sum { margin: 12px 0; padding: 12px; border-radius: 14px; background: var(--card, rgba(255,255,255,.04)); display: grid; gap: 6px; }
+.bag-free { margin-top: 4px; display: grid; gap: 6px; }
+.bag-bar { height: 8px; border-radius: 4px; background: rgba(255,255,255,.1); overflow: hidden; }
+.bag-bar i { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, var(--accent), var(--ok)); transition: width .6s ease; }
+@media (prefers-reduced-motion: reduce) { .side-btn.pop .c { animation: none; } }
+
+/* Encabezado del live en celulares: el nombre del vendedor siempre se lee */
+.host > a:nth-child(2) { min-width: 56px; }
+.viewers .ve { display: none; }
+@media (max-width: 440px) {
+  .viewers .vl { display: none; }
+  .viewers .ve { display: inline; }
+  .follow-btn.on { font-size: 0; padding: 0 11px; }
+  .follow-btn.on::before { content: '✓'; font-size: 14px; }
+}

@@ -512,6 +512,24 @@ const MIGRATIONS = [
   -- Cola de subastas del show (ids de publicaciones en orden, JSON): botón "Siguiente" del vendedor.
   ALTER TABLE shows ADD COLUMN queue TEXT NOT NULL DEFAULT '[]';
   `,
+  `
+  -- Moderadores del chat de cada vendedor, silencios temporales y mensajes borrados.
+  CREATE TABLE show_mods (
+    seller_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (seller_id, user_id)
+  );
+  CREATE TABLE chat_timeouts (
+    seller_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    until INTEGER NOT NULL,
+    by_id INTEGER,
+    PRIMARY KEY (seller_id, user_id)
+  );
+  ALTER TABLE chat_messages ADD COLUMN deleted_at INTEGER;
+  ALTER TABLE chat_messages ADD COLUMN deleted_by INTEGER;
+  `,
 ];
 
 function migrate(raw) {

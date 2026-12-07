@@ -379,6 +379,12 @@ function createApp({
   route('POST', '/api/seller/stripe/onboard', ({ user, req }) => market.connectOnboarding(user.id, meta(req)), { rate: 'sensitive' });
   route('GET', '/api/seller/stripe/status', ({ user }) => market.connectStatus(user.id));
   route('POST', '/api/seller/stripe/dashboard', ({ user, body }) => market.connectDashboard(user.id, body), { rate: 'sensitive' });
+  route('GET', '/api/seller/mods', ({ user }) => ({ mods: market.listMods(user.id) }));
+  route('POST', '/api/seller/mods', ({ user, body }) => market.setMod(user.id, { userId: body.userId, username: body.username, on: body.on !== false }));
+  route('DELETE', '/api/shows/:id/chat/:mid', ({ user, params }) => market.deleteChat(user.id, params.id, params.mid));
+  route('POST', '/api/shows/:id/timeout', ({ user, params, body }) => market.timeoutUser(user.id, params.id, body || {}));
+  route('DELETE', '/api/shows/:id/timeout/:uid', ({ user, params }) => market.liftTimeout(user.id, params.id, params.uid));
+  route('GET', '/api/shows/:id/bag', ({ user, params }) => market.showBag(user.id, params.id));
   route('GET', '/api/seller/bans', ({ user }) => market.listBans(user.id));
   route('POST', '/api/seller/bans', ({ user, body }) => market.banUser(user.id, body.userId, body.on !== false));
 

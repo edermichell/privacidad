@@ -1066,7 +1066,7 @@ function createMarket({
     const lastAuction = running || db.get('SELECT * FROM auctions WHERE show_id = ? ORDER BY id DESC LIMIT 1', s.id);
     const chat = db.all(
       `SELECT c.id, c.kind, c.body, c.created_at createdAt, u.id uid, u.username, u.avatar_color color
-       FROM chat_messages c LEFT JOIN users u ON u.id = c.user_id WHERE c.show_id = ? ORDER BY c.id DESC LIMIT 60`, s.id,
+       FROM chat_messages c LEFT JOIN users u ON u.id = c.user_id WHERE c.show_id = ? AND c.deleted_at IS NULL ORDER BY c.id DESC LIMIT 60`, s.id,
     ).reverse().map((m) => ({
       id: m.id, kind: m.kind, body: m.body, createdAt: m.createdAt,
       user: m.uid ? { id: m.uid, username: m.username, avatarColor: m.color } : null,
@@ -1079,6 +1079,8 @@ function createMarket({
       isFollowing: viewerId ? !!db.get('SELECT 1 FROM follows WHERE follower_id = ? AND seller_id = ?', viewerId, s.seller_id) : false,
       reminded: viewerId ? !!db.get('SELECT 1 FROM show_reminders WHERE show_id = ? AND user_id = ?', s.id, viewerId) : false,
       isOwner,
+      mods: modIds(s.seller_id),
+      canModerate: !!viewerId && canModerate(viewerId, s),
       auction: auctionOut(lastAuction),
       myAutoBid: lastAuction && viewerId ? autoBidOut(lastAuction.id, viewerId) : null,
       flash: flashOut(db.get("SELECT * FROM flash_sales WHERE show_id = ? AND status = 'active' ORDER BY id DESC LIMIT 1", s.id)),
@@ -1170,7 +1172,9 @@ function createMarket({
     assertNotBanned(s.seller_id, userId);
     body = str(body, 300, 'Mensaje').replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e]/g, '');
     if (!body.trim()) fail(400, 'Mensaje vacío');
-    const privileged = s.seller_id === userId || isStaff(userById(userId));
+    const to = db.get('SELECT until FROM chat_timeouts WHERE seller_id = ? AND user_id = ? AND until > ?', s.seller_id, userId, now());
+    if (to) { const mins = Math.ceil((to.until - now()) / 60000); fail(403, `Un moderador te silenció en este chat. Podrás escribir en ${mins} min.`, 'chat_timeout', { until: to.until }); }
+    const privileged = canModerate(userId, s);
     const last = chatRate.get(userId) || 0;
     const gap = privileged ? 600 : Math.max(600, (s.slow_mode || 0) * 1000);
     if (now() - last < gap) {
@@ -1211,6 +1215,119 @@ function createMarket({
       hub.toShow(showId, msgs.length === 1 ? { type: 'chat', message: msgs[0] } : { type: 'chats', messages: msgs });
     }, Math.max(10, CHAT_BATCH_MS - (t - q.last)));
     if (q.timer.unref) q.timer.unref();
+  }
+
+  // ───────────────────────── Moderación del chat ─────────────────────────
+  const MODS_MAX = 5;
+  const modIds = (sellerId) => db.all('SELECT user_id FROM show_mods WHERE seller_id = ? ORDER BY created_at', sellerId).map((r) => r.user_id);
+  const isMod = (sellerId, userId) => !!db.get('SELECT 1 FROM show_mods WHERE seller_id = ? AND user_id = ?', sellerId, userId);
+  /** Vendedor, moderador elegido por él o equipo de Remate Live. */
+  function canModerate(userId, s) {
+    if (!userId) return false;
+    if (s.seller_id === userId) return true;
+    const u = userById(userId);
+    if (!u || u.suspended_at) return false;
+    return isStaff(u) || isMod(s.seller_id, userId);
+  }
+  const announceMods = (sellerId) => {
+    const mods = modIds(sellerId);
+    for (const sh of db.all("SELECT id FROM shows WHERE seller_id = ? AND status = 'live'", sellerId)) hub.toShow(sh.id, { type: 'mods', showId: sh.id, mods });
+  };
+
+  function listMods(sellerId) {
+    return db.all('SELECT u.* FROM show_mods m JOIN users u ON u.id = m.user_id WHERE m.seller_id = ? ORDER BY m.created_at', sellerId).map(publicUser);
+  }
+
+  function setMod(sellerId, { userId, username, on = true } = {}) {
+    if (on) assertIsSeller(sellerId);
+    const target = userId != null
+      ? db.get('SELECT * FROM users WHERE id = ? AND deleted_at IS NULL', Number(userId))
+      : db.get('SELECT * FROM users WHERE username = ? AND deleted_at IS NULL', String(username || '').trim().replace(/^@/, '').slice(0, 40));
+    if (!target) fail(404, 'No encontramos esa cuenta');
+    if (target.id === sellerId) fail(400, 'Tú ya moderas tus shows');
+    if (on) {
+      if (target.suspended_at) fail(400, 'Esa cuenta está suspendida');
+      if (db.get('SELECT 1 FROM show_bans WHERE seller_id = ? AND user_id = ?', sellerId, target.id)) fail(400, 'Esa cuenta está bloqueada de tus shows');
+      if (!isMod(sellerId, target.id) && modIds(sellerId).length >= MODS_MAX) fail(400, `Máximo ${MODS_MAX} moderadores`);
+      db.run('INSERT OR IGNORE INTO show_mods (seller_id, user_id, created_at) VALUES (?, ?, ?)', sellerId, target.id, now());
+      notify(target.id, `🛡️ @${mustUser(sellerId).username} te nombró moderador de su chat: puedes borrar mensajes y silenciar a quien moleste.`, `#/u/${mustUser(sellerId).username}`);
+    } else db.run('DELETE FROM show_mods WHERE seller_id = ? AND user_id = ?', sellerId, target.id);
+    audit(sellerId, on ? 'mod_added' : 'mod_removed', `@${target.username}`);
+    announceMods(sellerId);
+    return { mods: listMods(sellerId) };
+  }
+
+  /** Un moderador no puede actuar contra el vendedor, otro moderador ni el equipo. */
+  function assertModTarget(actorId, s, targetId) {
+    if (!canModerate(actorId, s)) fail(403, 'Solo el vendedor y sus moderadores');
+    if (targetId === actorId) fail(400, 'No puedes hacerlo contigo');
+    if (targetId === s.seller_id) fail(403, 'No puedes moderar al vendedor');
+    if (actorId !== s.seller_id && !isStaff(userById(actorId)) && (isMod(s.seller_id, targetId) || isStaff(userById(targetId)))) fail(403, 'No puedes moderar a otro moderador');
+  }
+
+  function deleteChat(actorId, showId, messageId) {
+    const s = mustShow(showId);
+    const m = db.get('SELECT * FROM chat_messages WHERE id = ? AND show_id = ?', Number(messageId), s.id) || fail(404, 'Mensaje no encontrado');
+    if (m.deleted_at) return { ok: true, ids: [m.id] };
+    if (!m.user_id) { if (!canModerate(actorId, s)) fail(403, 'Solo el vendedor y sus moderadores'); } else assertModTarget(actorId, s, m.user_id);
+    db.run('UPDATE chat_messages SET deleted_at = ?, deleted_by = ? WHERE id = ?', now(), actorId, m.id);
+    audit(actorId, 'chat_deleted', `show #${s.id}: ${String(m.body).slice(0, 80)}`);
+    hub.toShow(s.id, { type: 'chat-del', ids: [m.id] });
+    return { ok: true, ids: [m.id] };
+  }
+
+  const TIMEOUTS = [5, 15, 60];
+  function timeoutUser(actorId, showId, { userId, minutes = 5, purge = false } = {}) {
+    const s = mustShow(showId);
+    const target = mustUser(Number(userId));
+    assertModTarget(actorId, s, target.id);
+    minutes = Number(minutes);
+    if (!TIMEOUTS.includes(minutes)) fail(400, 'Duración no válida');
+    const until = now() + minutes * 60000;
+    db.run(`INSERT INTO chat_timeouts (seller_id, user_id, until, by_id) VALUES (?, ?, ?, ?)
+      ON CONFLICT (seller_id, user_id) DO UPDATE SET until = excluded.until, by_id = excluded.by_id`, s.seller_id, target.id, until, actorId);
+    let ids = [];
+    if (purge) {
+      ids = db.all('SELECT id FROM chat_messages WHERE show_id = ? AND user_id = ? AND deleted_at IS NULL AND created_at > ?', s.id, target.id, now() - 30 * 60000).map((r) => r.id);
+      if (ids.length) {
+        db.run(`UPDATE chat_messages SET deleted_at = ?, deleted_by = ? WHERE id IN (${ids.map(() => '?').join(',')})`, now(), actorId, ...ids);
+        hub.toShow(s.id, { type: 'chat-del', ids });
+      }
+    }
+    audit(actorId, 'chat_timeout', `@${target.username} ${minutes} min en show #${s.id}${ids.length ? ` (${ids.length} mensajes borrados)` : ''}`);
+    hub.toUser(target.id, { type: 'chat-timeout', showId: s.id, until });
+    return { ok: true, until, deleted: ids.length };
+  }
+
+  function liftTimeout(actorId, showId, userId) {
+    const s = mustShow(showId);
+    if (!canModerate(actorId, s)) fail(403, 'Solo el vendedor y sus moderadores');
+    db.run('DELETE FROM chat_timeouts WHERE seller_id = ? AND user_id = ?', s.seller_id, Number(userId));
+    return { ok: true };
+  }
+
+  /** "Tu bolsa": lo que el comprador ganó o compró en este show, con el envío combinado y el envío gratis. */
+  function showBag(userId, showId) {
+    const s = mustShow(showId);
+    const rows = db.all("SELECT * FROM orders WHERE buyer_id = ? AND show_id = ? AND status != 'cancelled' ORDER BY id DESC", userId, s.id);
+    const seller = userById(s.seller_id);
+    const subtotal = rows.reduce((a, o) => a + o.price * o.quantity, 0);
+    const pending = rows.filter((o) => o.status === 'pending_payment');
+    const shipPaid = rows.some((o) => o.status !== 'pending_payment' && o.fulfillment === 'ship' && o.shipping_cost > 0);
+    const freeMin = seller.free_ship_min || 0;
+    const freeShip = !!freeMin && subtotal >= freeMin;
+    const shipping = shipPaid || freeShip || !rows.length ? 0 : s.shipping_cost;
+    return {
+      items: rows.map((o) => ({ id: o.id, title: o.title, image: o.image, price: o.price, quantity: o.quantity, source: o.source, status: o.status })),
+      count: rows.reduce((a, o) => a + o.quantity, 0),
+      subtotal,
+      shipping,
+      shippingCovered: shipPaid,
+      freeShipMin: freeMin || null,
+      toFreeShip: freeMin && !freeShip && !shipPaid ? freeMin - subtotal : 0,
+      pending: pending.length,
+      pendingTotal: pending.reduce((a, o) => a + o.price * o.quantity, 0) + (pending.length ? shipping : 0),
+    };
   }
 
   // ───────────────────────── Cola de subastas del show ─────────────────────────
@@ -2011,6 +2128,8 @@ function createMarket({
     // Como Palmstreet: sin comisión en ventas a compradores que el vendedor trajo con su enlace.
     const referred = referralZeroFee && (userById(buyerId) || {}).referred_by === sellerId;
     const commission = referred ? 0 : commissionFor(subtotal, sellerRate(sellerId));
+    // "Tu bolsa" del comprador en el live se actualiza sola (después de que la transacción termine).
+    if (showId) setImmediate(() => hub.toUser(buyerId, { type: 'bag', showId: Number(showId) }));
     return db.insert(
       `INSERT INTO orders (buyer_id, seller_id, show_id, listing_id, title, image, source, price, quantity, commission, seller_net, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -4288,7 +4407,7 @@ function createMarket({
     deleteShow, createSellerInvite, listSellerInvites, revokeSellerInvite, sellerInviteInfo, redeemSellerInvite,
     requestInvoice, markInvoiceIssued, sellerStatement, showLeaderboard, badgesOf,
     makeOffer, respondOffer, buyerOfferAction, listOffers, saveSearch, listSavedSearches, deleteSavedSearch, matchSavedSearches,
-    cardSetup, cardConfirm, cardRemove, autoCharge, retryCharge, secondChanceOptions, offerSecondChance, setShowNotes, setSlowMode, assertAdmin, getQueue, setQueue, hostStats, upcomingItems, hasActiveShow,
+    cardSetup, cardConfirm, cardRemove, autoCharge, retryCharge, secondChanceOptions, offerSecondChance, setShowNotes, setSlowMode, assertAdmin, getQueue, setQueue, hostStats, upcomingItems, hasActiveShow, listMods, setMod, deleteChat, timeoutUser, liftTimeout, showBag,
     banUser, listBans, report, adminOverview, adminReports, resolveReport, suspendUser, adminAudit,
     listNotifications, readNotifications, conversations, thread, sendMessage, search, stop,
     showSeller: (id) => { const s = db.get('SELECT seller_id FROM shows WHERE id = ?', Number(id)); return s ? s.seller_id : null; },

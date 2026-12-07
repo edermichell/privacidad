@@ -110,6 +110,7 @@ Los administradores se nombran desde el servidor (nunca desde la app): `npm run 
 - **Guía de bienvenida** de 3 pasos para quien entra por primera vez.
 - **Antifraude en chat y mensajes**: se ocultan teléfonos, correos, enlaces y cuentas (CLABE/tarjetas) para que nadie saque la venta de la plataforma y el comprador no pierda la compra protegida. En mensajes directos se permiten una vez que hay una compra pagada entre ambos (para coordinar la entrega). Límite de 20 mensajes por minuto.
 - **Rendimiento**: respuestas JSON grandes comprimidas con gzip e índices nuevos para reportes, ventas y subastas. Cada foto se sube con una **miniatura de 480 px** que usan tarjetas, listas y avatares (≈10 veces menos datos en el inicio; las fotos antiguas sin miniatura se sirven completas). Al abrir la app, configuración, sesión y transmisiones en vivo se piden en paralelo (en un celular lento el inicio está listo en ~1.4 s en vez de ~1.8 s).
+- **Encabezado del live en celulares**: el nombre del vendedor ya no se corta; en pantallas angostas "Siguiendo" se vuelve ✓ y "EN VIVO · 3" pasa a "● 👁 3".
 - **Transiciones** suaves al cambiar de pantalla (respetan "reducir movimiento" del sistema).
 - **Efectos en subastas**: el precio rueda al subir, cuenta regresiva gigante en los últimos 3 segundos y sonidos opcionales (puja, te superaron, ganaste, tic final), generados en el navegador y apagados por defecto.
 - **Estadísticas del vendedor** (Mi tienda → Estadísticas): ventas, neto, pedidos, ticket promedio, compradores que repiten, nuevos seguidores y vistas, en 7/30/90 días contra el periodo anterior; ventas por día, de dónde vienen (subasta, compra directa, ofertas), artículos estrella y cada transmisión con su pico de espectadores.
@@ -143,10 +144,12 @@ Los administradores se nombran desde el servidor (nunca desde la app): `npm run 
 - Fila de herramientas más limpia: Cámara · Siguiente/Subastar · Oferta · Sorteo · **Más** (cola, panel, mensajes rápidos, modo lento, promocionar y terminar).
 - **Video adaptativo**: cada 4 s el celular del vendedor mide la subida disponible y reparte la calidad entre los espectadores (menos resolución y cuadros por segundo cuando son muchos o la red baja; sube de nuevo cuando hay margen). El vendedor ve "calidad alta/media/ahorro" junto a cuántas personas ven su video.
 - **Pantalla siempre encendida** mientras se está en un show (vendedor y comprador); se libera al salir.
+- **Moderadores del chat (🛡️)**: el vendedor nombra hasta 5 personas de confianza (*Más → Moderadores* o tocando a alguien en el chat). Ellos y el vendedor tocan un mensaje para **borrarlo** (desaparece para todos), **silenciar 5 min** o **silenciar 15 min y borrar sus mensajes**. El silenciado solo pierde el chat: puede seguir pujando y comprando. Un moderador no puede actuar contra el vendedor ni contra otro moderador, ni bloquear, subastar o ver ventas. Sus mensajes llevan la etiqueta 🛡️ Mod y todo queda en la bitácora.
 - **Aviso de ausencia**: si el vendedor cambia de app, los compradores ven "El vendedor volverá en un momento…"; al volver, si el sistema cerró la cámara, se reabre sola y el video sigue.
 
 **Para el comprador en el live**
 - **📋 Próximos**: lo que viene en la cola del vendedor (foto, precio inicial, estado). Con **Me interesa** se guarda en favoritos y llega un aviso "🔨 ¡Ya se subasta…!" cuando ese artículo sale a subasta (una vez por show). El vendedor ve cuántos ❤️ tiene cada artículo de su cola para ordenarla.
+- **🛍️ Tu bolsa**: aparece en cuanto ganas o compras algo en el show (con un pequeño salto). Muestra lo que llevas, el estado de cada pedido, el **envío combinado** (uno solo por show), cuánto te falta para el **envío gratis** del vendedor con una barra de progreso y el botón **Pagar** con el total.
 - **⧉ Flotante**: el video sigue en una ventana pequeña mientras se usa otra app o pestaña (en navegadores que lo permiten).
 
 **Catálogo**
@@ -208,11 +211,11 @@ Cada notificación de la app también llega al celular aunque la app esté cerra
 
 ## Pruebas de seguridad
 
-`npm run pentest` levanta una copia temporal y local de la app (nunca la real) y la ataca con 77 pruebas:
+`npm run pentest` levanta una copia temporal y local de la app (nunca la real) y la ataca con 82 pruebas:
 - Fuerza bruta (incluida la distribuida), captcha, 2FA, CSRF, IDOR (pedidos, tickets, mensajes, publicaciones, shows), escalada a admin y asignación masiva.
 - Inyección SQL, XSS en las páginas para compartir, subida de archivos maliciosos, lectura de archivos, carreras (sobreventa, invitaciones de un solo uso) y WebSockets.
 - Funciones de vendedor sin alta, creación de personal y cambio de contraseñas por usuarios sin permiso, uso con contraseña temporal, personal sin 2FA viendo datos de clientes, el admin restableciendo la contraseña de un cliente y fuerza bruta de códigos de invitación.
-- Show en vivo bajo ataque: cambiar o saltarse el modo lento, valores maliciosos, inundar de reacciones, datos privados en una puja rechazada, mensajes WebSocket gigantes y señal WebRTC falsa. Herramientas del vendedor: ver o cambiar la cola o el panel de ventas de otro, meter artículos ajenos o valores maliciosos en la cola, y miniaturas con HTML/SVG o gigantes.
+- Show en vivo bajo ataque: cambiar o saltarse el modo lento, valores maliciosos, inundar de reacciones, datos privados en una puja rechazada, mensajes WebSocket gigantes y señal WebRTC falsa. Herramientas del vendedor: ver o cambiar la cola o el panel de ventas de otro, meter artículos ajenos o valores maliciosos en la cola, y miniaturas con HTML/SVG o gigantes. Moderación: borrar o silenciar en el chat de otro, hacerse moderador de otro vendedor, un moderador contra el vendedor, duraciones de silencio maliciosas y ver la bolsa sin sesión.
 - Relevo TURN: secreto expuesto, credenciales con vigencia alterada o de otro usuario, uso como proxy abierto (hacia la app, la red local, los metadatos de la nube e internet), acaparar asignaciones, pedir o falsificar el cupo de anfitrión, HTTP por el puerto TURN y visitantes anónimos compartiendo identidad.
 
 Debe terminar con `0 hallazgos`.

@@ -728,6 +728,7 @@
         <button class="side-btn" id="b-top"><span class="c top-c">🏆</span>Top</button>
         ${show.status === 'live' ? `<div class="react-wrap"><div class="react-picker" id="rpick" hidden>${(data.reactions || []).map((r) => `<button data-r="${r}">${r}</button>`).join('')}</div>
           <button class="side-btn" id="b-react"><span class="c react-c">❤️</span>Reaccionar</button></div>` : ''}
+        ${isOwner ? '' : `<button class="side-btn" id="b-bag" hidden><span class="c">🛍️<i class="side-count" id="b-bag-n"></i></span>Tu bolsa</button>`}
         ${isOwner ? '' : `<button class="side-btn" id="b-next" hidden><span class="c">📋<i class="side-count" id="b-next-n"></i></span>Próximos</button>`}
         <button class="side-btn" id="b-share"><span class="c">${I.share}</span>Compartir</button>
         ${isOwner ? '' : '<button class="side-btn" id="b-pip" hidden><span class="c">⧉</span>Flotante</button>'}
@@ -760,12 +761,16 @@
     const toBottom = () => { chatEl.scrollTop = chatEl.scrollHeight; unread = 0; chatNew.hidden = true; };
     chatNew.onclick = toBottom;
     chatEl.addEventListener('scroll', () => { if (unread && nearBottom()) { unread = 0; chatNew.hidden = true; } }, { passive: true });
+    const mods = new Set(data.mods || []);
+    let canMod = !!data.canModerate;
     const addChat = (m, stick = nearBottom()) => {
       const div = document.createElement('div');
+      if (m.id) div.dataset.mid = m.id;
       const host = m.user && m.user.id === show.seller.id;
+      const mod = m.user && !host && mods.has(m.user.id);
       const mention = m.user && state.me && m.user.id !== state.me.id && String(m.body || '').toLowerCase().includes(`@${state.me.username.toLowerCase()}`);
       div.className = `m ${m.kind === 'system' ? 'sys' : ''}${host ? ' host' : ''}${mention ? ' mention' : ''}`;
-      div.innerHTML = m.user ? `${avatar(m.user, 'sm')}<div><b data-u="${m.user.id}" data-n="${esc(m.user.username)}" style="cursor:pointer">${esc(m.user.username)}</b>${host ? '<span class="host-tag">Vendedor</span>' : ''}${esc(m.body)}</div>` : `<div>${esc(m.body)}</div>`;
+      div.innerHTML = m.user ? `${avatar(m.user, 'sm')}<div><b data-u="${m.user.id}" data-n="${esc(m.user.username)}" style="cursor:pointer">${esc(m.user.username)}</b>${host ? '<span class="host-tag">Vendedor</span>' : mod ? '<span class="host-tag mod-tag">🛡️ Mod</span>' : ''}${esc(m.body)}</div>` : `<div>${esc(m.body)}</div>`;
       chatEl.append(div);
       while (chatEl.children.length > 120) chatEl.firstChild.remove();
       if (stick || (state.me && m.user && m.user.id === state.me.id)) toBottom();
@@ -774,10 +779,93 @@
     };
     data.chat.forEach((m) => addChat(m, true));
     chatEl.addEventListener('click', (ev) => {
-      const b = ev.target.closest('[data-u]');
+      const line = ev.target.closest('.m');
+      const b = ev.target.closest('[data-u]') || (canMod && line && line.querySelector('[data-u]'));
       if (!b || !state.me || Number(b.dataset.u) === state.me.id) return;
-      userSheet(Number(b.dataset.u), b.dataset.n, isOwner);
+      const uid = Number(b.dataset.u);
+      if (canMod && uid !== show.seller.id) modSheet(uid, b.dataset.n, line && Number(line.dataset.mid));
+      else userSheet(uid, b.dataset.n, isOwner);
     });
+    // Moderación: el vendedor, sus moderadores y el equipo borran mensajes y silencian.
+    function modSheet(uid, username, mid) {
+      const isMod = mods.has(uid);
+      const s = sheet(`<h3>@${esc(username)}${isMod ? ' <span class="pill">🛡️ Mod</span>' : ''}</h3><div class="list">
+        <a class="item" href="#/u/${esc(username)}">${I.home}<span class="grow">Ver perfil</span>${I.chev}</a>
+        ${mid ? '<button class="item btn-item" data-m="del">🗑<span class="grow"><b>Borrar este mensaje</b></span></button>' : ''}
+        ${isMod && !isOwner ? '' : `<button class="item btn-item" data-m="t5">🔇<span class="grow"><b>Silenciar 5 min</b><span class="small muted block">No podrá escribir en el chat; sí puede pujar y comprar</span></span></button>
+        <button class="item btn-item" data-m="t15">🧹<span class="grow"><b>Silenciar 15 min y borrar sus mensajes</b><span class="small muted block">Para spam o insultos</span></span></button>`}
+        ${isOwner ? `<button class="item btn-item" data-m="mod">🛡️<span class="grow"><b>${isMod ? 'Quitar como moderador' : 'Hacer moderador'}</b><span class="small muted block">${isMod ? 'Ya no podrá borrar ni silenciar' : 'Te ayuda a cuidar el chat de tus shows'}</span></span></button>
+        <button class="item btn-item danger" data-m="ban">⛔<span class="grow"><b>Bloquear de mis transmisiones</b></span></button>` : ''}
+        <button class="item btn-item" data-m="rep">${I.flag}<span class="grow">Reportar usuario</span></button></div>`);
+      s.el.addEventListener('click', async (e) => {
+        const b = e.target.closest('[data-m]');
+        if (!b) return;
+        const a = b.dataset.m;
+        try {
+          if (a === 'del') { await api('DELETE', `/api/shows/${showId}/chat/${mid}`); toast('🗑 Mensaje borrado', 'ok'); }
+          else if (a === 't5' || a === 't15') {
+            const r = await api('POST', `/api/shows/${showId}/timeout`, { userId: uid, minutes: a === 't5' ? 5 : 15, purge: a === 't15' });
+            toast(`🔇 @${username} silenciado ${a === 't5' ? 5 : 15} min${r.deleted ? ` · ${pl(r.deleted, 'mensaje borrado', 'mensajes borrados')}` : ''}`, 'ok');
+          } else if (a === 'mod') {
+            const r = await api('POST', '/api/seller/mods', { userId: uid, on: !isMod });
+            toast(isMod ? `@${username} ya no es moderador` : `🛡️ @${username} ahora es moderador (${r.mods.length}/5)`, 'ok');
+          } else if (a === 'ban') {
+            if (!(await confirmSheet(`¿Bloquear a @${username}?`, 'No podrá comentar, pujar ni comprar en tus shows.', 'Bloquear', 'live'))) return;
+            await api('POST', '/api/seller/bans', { userId: uid, on: true }); toast(`@${username} ya no podrá comentar, pujar ni comprar en tus shows`, 'ok');
+          } else if (a === 'rep') { s.close(); reportSheet('user', uid, `a @${username}`); return; }
+          s.close();
+        } catch (err) { fail(err); }
+      });
+    }
+    function removeChat(ids) {
+      for (const id of ids || []) { const el = chatEl.querySelector(`[data-mid="${Number(id)}"]`); if (el) { el.classList.add('m-gone'); setTimeout(() => el.remove(), 260); } }
+    }
+    function setMods(list) {
+      const before = canMod;
+      mods.clear(); (list || []).forEach((id) => mods.add(id));
+      canMod = isOwner || !!(state.me && (state.me.staff || mods.has(state.me.id)));
+      $$('.m', chatEl).forEach((el) => {
+        const u = el.querySelector('[data-u]');
+        if (!u || Number(u.dataset.u) === show.seller.id) return;
+        const tag = el.querySelector('.mod-tag');
+        if (mods.has(Number(u.dataset.u)) && !tag) u.insertAdjacentHTML('afterend', '<span class="host-tag mod-tag">🛡️ Mod</span>');
+        else if (!mods.has(Number(u.dataset.u)) && tag) tag.remove();
+      });
+      if (!isOwner && before !== canMod && state.me && !state.me.staff) toast(canMod ? '🛡️ Ahora moderas este chat: toca un mensaje para borrarlo o silenciar' : 'Ya no moderas este chat', 'ok', 4500);
+    }
+
+    // "Tu bolsa": lo que este comprador ganó o compró en el show.
+    let bag = null;
+    async function loadBag() {
+      const bb = $('#b-bag');
+      if (!bb || !state.me) return;
+      try { bag = await api('GET', `/api/shows/${showId}/bag`); } catch { return; }
+      bb.hidden = !bag.count;
+      const n = $('#b-bag-n'); const prev = n.textContent;
+      n.textContent = bag.count ? String(bag.count) : '';
+      if (prev && prev !== n.textContent) { bb.classList.remove('pop'); void bb.offsetWidth; bb.classList.add('pop'); }
+    }
+    function bagSheet() {
+      if (!bag) return;
+      const pct = bag.freeShipMin ? Math.min(100, Math.round((bag.subtotal / bag.freeShipMin) * 100)) : 0;
+      const ST = { pending_payment: ['Por pagar', 'warn'], paid: ['Pagado', 'ok'], shipped: ['Enviado', 'ok'], delivered: ['Entregado', 'ok'] };
+      const s = sheet(`<h3>🛍️ Tu bolsa en este show</h3>
+        <div class="list">${bag.items.map((o) => `<div class="item"><div class="thumb">${thumb(o.image)}</div><div class="grow" style="min-width:0"><div class="t ellipsis">${esc(o.title)}${o.quantity > 1 ? ` ×${o.quantity}` : ''}</div>
+          <div class="small"><span class="bag-st ${(ST[o.status] || ['', ''])[1]}">${(ST[o.status] || [o.status])[0]}</span> · ${SOURCE[o.source] || ''}</div></div><b>${o.source === 'giveaway' ? 'Gratis' : money(o.price * o.quantity)}</b></div>`).join('')}</div>
+        <div class="bag-sum">
+          <div class="row"><span class="grow muted">Artículos</span><span>${money(bag.subtotal)}</span></div>
+          <div class="row"><span class="grow muted">Envío${bag.shippingCovered ? ' (ya pagado en este show)' : ''}</span><span>${bag.shipping ? money(bag.shipping) : '<b class="ok-t">Gratis</b>'}</span></div>
+          ${bag.toFreeShip > 0 ? `<div class="bag-free"><div class="small">Te faltan <b>${money(bag.toFreeShip)}</b> para el <b>envío gratis</b> 🚚</div><div class="bag-bar"><i style="width:${pct}%"></i></div></div>` : ''}
+          ${bag.freeShipMin && !bag.toFreeShip && !bag.shippingCovered ? '<div class="small ok-t">🎉 Tienes envío gratis en este show</div>' : ''}
+          <p class="small muted" style="margin:8px 0 0">Todo lo que ganes en este show viaja junto: pagas un solo envío.</p>
+        </div>
+        ${bag.pending ? `<button class="btn primary block" id="bag-pay">Pagar ${pl(bag.pending, 'pedido', 'pedidos')} · ${money(bag.pendingTotal)}</button>` : '<p class="small muted center">✅ Todo pagado. ¡Gracias!</p>'}`);
+      const pay = $('#bag-pay', s.el);
+      if (pay) pay.onclick = () => { s.close(); go('#/pedidos'); };
+    }
+    const bbt = $('#b-bag');
+    if (bbt) bbt.onclick = async () => { await loadBag(); bagSheet(); };
+    loadBag();
     const rb = $('#b-report');
     if (rb) rb.onclick = () => reportSheet('show', showId, 'esta transmisión');
     $('#chatf').onsubmit = async (e) => {
@@ -893,7 +981,7 @@
     };
 
     function setViewers(n) {
-      $('#viewers').innerHTML = show.status === 'live' ? `<i class="live-dot"></i>EN VIVO · ${n}` : show.status === 'scheduled' ? 'PRÓXIMAMENTE' : 'FINALIZADO';
+      $('#viewers').innerHTML = show.status === 'live' ? `<i class="live-dot"></i><span class="vl">EN VIVO · </span><span class="ve" aria-hidden="true">👁 </span>${n}` : show.status === 'scheduled' ? 'PRÓXIMAMENTE' : 'FINALIZADO';
     }
     setViewers(show.viewers);
 
@@ -1380,6 +1468,7 @@
         ${nextItem() ? `<button class="item btn-item" data-a="auc">${I.gavel}<span class="grow"><b>Subastar otro artículo</b><span class="small muted block">Fuera de la cola o una subasta rápida</span></span>${I.chev}</button>` : ''}
         <button class="item btn-item" data-a="panel">📊<span class="grow"><b>Panel del show</b><span class="small muted block">Vendido, pujas, audiencia y seguidores nuevos</span></span>${I.chev}</button>
         <button class="item btn-item" data-a="quick">⚡<span class="grow"><b>Mensajes rápidos</b><span class="small muted block">Frases para el chat con un toque (botón ⚡)</span></span>${I.chev}</button>
+        <button class="item btn-item" data-a="mods">🛡️<span class="grow"><b>Moderadores</b><span class="small muted block">${mods.size ? pl(mods.size, 'moderador', 'moderadores') : 'Personas de confianza que cuidan tu chat'}</span></span>${I.chev}</button>
         <button class="item btn-item" data-a="slow">🐢<span class="grow"><b>Modo lento del chat</b><span class="small muted block">${slow}</span></span>${I.chev}</button>
         <button class="item btn-item" data-a="promo">📣<span class="grow"><b>Promocionar</b><span class="small muted block">Comparte el live en WhatsApp y Facebook</span></span>${I.chev}</button>
         <button class="item btn-item danger" data-a="end">⏹<span class="grow"><b>Terminar transmisión</b></span></button></div>`);
@@ -1387,8 +1476,28 @@
         const b = e.target.closest('[data-a]');
         if (!b) return;
         s.close();
-        ({ queue: queueSheet, auc: auctionSheet, panel: panelSheet, quick: quickEdit, slow: slowSheet, promo: () => promoKit(show, show.seller), end: endShowAsk })[b.dataset.a]();
+        ({ queue: queueSheet, auc: auctionSheet, panel: panelSheet, quick: quickEdit, mods: modsSheet, slow: slowSheet, promo: () => promoKit(show, show.seller), end: endShowAsk })[b.dataset.a]();
       });
+    }
+    async function modsSheet() {
+      const s = sheet(`<h3>🛡️ Moderadores</h3><p class="small muted" style="margin-top:0">Pueden borrar mensajes y silenciar a quien moleste en el chat de tus shows. No pueden bloquear, subastar ni ver tus ventas. Máximo 5.</p>
+        <form class="row" id="mod-f" style="gap:8px"><input class="in grow" name="u" placeholder="@usuario" autocomplete="off" autocapitalize="off" maxlength="41"><button class="btn primary">Agregar</button></form>
+        <div class="list" id="mod-l" style="margin-top:12px"></div><p class="small muted">También puedes tocar a alguien en el chat → <b>Hacer moderador</b>.</p>`);
+      const paint = (list) => {
+        $('#mod-l', s.el).innerHTML = list.map((u) => `<div class="item">${avatar(u, 'sm')}<span class="grow"><b>@${esc(u.username)}</b></span><button class="btn ghost sm" data-rm="${u.id}">Quitar</button></div>`).join('') || empty('Aún no tienes moderadores');
+      };
+      try { paint((await api('GET', '/api/seller/mods')).mods); } catch (e) { fail(e); }
+      $('#mod-f', s.el).onsubmit = async (e) => {
+        e.preventDefault();
+        const u = e.target.u.value.trim();
+        if (!u) return;
+        try { paint((await api('POST', '/api/seller/mods', { username: u })).mods); e.target.u.value = ''; toast('🛡️ Moderador agregado', 'ok'); } catch (err) { fail(err); }
+      };
+      $('#mod-l', s.el).onclick = async (e) => {
+        const b = e.target.closest('[data-rm]');
+        if (!b) return;
+        try { paint((await api('POST', '/api/seller/mods', { userId: Number(b.dataset.rm), on: false })).mods); } catch (err) { fail(err); }
+      };
     }
     function slowSheet() {
       const opts = [[0, 'Apagado', 'Todos escriben libremente'], [5, '5 s', 'Chat rápido pero sin spam'], [10, '10 s', 'Ideal con más de 50 personas'], [30, '30 s', 'Para lives muy llenos'], [60, '1 min', 'Solo mensajes importantes']];
@@ -1871,6 +1980,12 @@
           }
           break;
         case 'giveaway': upsertGiveaway(msg.giveaway); break;
+        case 'chat-del': removeChat(msg.ids); break;
+        case 'mods': if (msg.showId === showId) setMods(msg.mods); break;
+        case 'bag': if (msg.showId === showId) setTimeout(loadBag, 200); break;
+        case 'chat-timeout':
+          if (msg.showId === showId) toast(`🔇 Un moderador te silenció en el chat por ${Math.max(1, Math.round((msg.until - Date.now()) / 60000))} min. Puedes seguir pujando y comprando.`, 'err', 6000);
+          break;
         case 'reaction': floatReaction(msg.emoji); bump(1.5); break;
         case 'reactions': {
           // Llegan agrupadas: se reparten en el tiempo para que suban como una ráfaga natural.
