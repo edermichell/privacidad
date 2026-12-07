@@ -1,0 +1,15 @@
+PLAY CONSOLE → «¿Qué novedades hay en esta versión?» (máximo 500 caracteres por idioma)
+
+--- Español (Latinoamérica / España) ---
+Novedades de la v19.1:
+• Fabricar en serie: botones «×5» y «Todos» para hacer varias cosas seguidas sin pulsar cada vez.
+• En la fogata, una sola pulsación hierve toda el agua y asa toda la carne.
+• El tutorial recuerda lo que ya hiciste y «Come o bebe» cuenta siempre.
+• Textos corregidos: «1 zombi eliminado», sin «0 días».
+
+--- English (optional) ---
+What's new in v19.1:
+• Batch crafting: "×5" and "All" buttons to craft several items in a row.
+• At the campfire, one tap boils all your water and cooks all your raw meat.
+• The tutorial remembers what you already did, and "Eat or drink" always counts.
+• Text fixes: "1 zombie killed", no more "0 days".
