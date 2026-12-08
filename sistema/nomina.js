@@ -17,11 +17,12 @@ const TARIFA_ISR_2026 = [
   [17533.65, 1856.84, 21.36], [35362.84, 5665.16, 23.52], [55736.69, 10457.09, 30.00], [106410.51, 25659.23, 32.00],
   [141880.67, 37009.69, 34.00], [425642.00, 133488.54, 35.00],
 ];
-function isrTarifa(base) {
+// f = 1 para la tarifa mensual; f = 15 / 30.4 para la quincenal (las tarifas por periodo del Anexo 8 se derivan de la mensual)
+function isrTarifa(base, f = 1) {
   if (base <= 0) return 0;
   let fila = TARIFA_ISR_2026[0];
-  for (const f of TARIFA_ISR_2026) if (base >= f[0]) fila = f;
-  return r2(fila[1] + (base - fila[0]) * fila[2] / 100);
+  for (const x of TARIFA_ISR_2026) if (base >= r2(x[0] * f)) fila = x;
+  return r2(fila[1] * f + (base - fila[0] * f) * fila[2] / 100);
 }
 
 // Cesantía y vejez patronal 2026 según el salario base de cotización (reforma de 2020, tabla vigente en 2026)
@@ -37,24 +38,29 @@ function tasaCyVPatronal(sbc, uma, sm) {
   return 7.513;
 }
 
-// Días del mes que la persona estuvo contratada (calendario)
-function diasDelPeriodo(emp, periodo) {
-  const [y, m] = periodo.split('-').map(Number);
-  const ultimo = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  let desde = 1, hasta = ultimo;
-  if (emp.fecha_ingreso) {
-    const [iy, im, id] = emp.fecha_ingreso.split('-').map(Number);
-    if (iy > y || (iy === y && im > m)) return 0;
-    if (iy === y && im === m) desde = id;
-  }
-  if (emp.fecha_retiro) {
-    const [ry, rm, rd] = emp.fecha_retiro.split('-').map(Number);
-    if (ry < y || (ry === y && rm < m)) return 0;
-    if (ry === y && rm === m) hasta = rd;
-  }
-  return Math.max(0, hasta - desde + 1);
+// Periodos: 'AAAA-MM' (mensual) o 'AAAA-MM-Q1' / 'AAAA-MM-Q2' (quincenas del 1 al 15 y del 16 al fin de mes)
+const RE_PERIODO = /^(\d{4})-(0[1-9]|1[0-2])(?:-Q([12]))?$/;
+function rangoPeriodo(periodo) {
+  const m = RE_PERIODO.exec(String(periodo || ''));
+  if (!m) return null;
+  const y = Number(m[1]), mm = Number(m[2]), q = m[3] ? Number(m[3]) : 0;
+  const ultimo = new Date(Date.UTC(y, mm, 0)).getUTCDate();
+  const d1 = q === 2 ? 16 : 1, d2 = q === 1 ? 15 : ultimo;
+  const iso = (d) => `${m[1]}-${m[2]}-${String(d).padStart(2, '0')}`;
+  return { y, m: mm, mes: `${m[1]}-${m[2]}`, quincena: q, desde: iso(d1), hasta: iso(d2), diasCal: d2 - d1 + 1, ultimo };
 }
-const diasDelMes = (periodo) => { const [y, m] = periodo.split('-').map(Number); return new Date(Date.UTC(y, m, 0)).getUTCDate(); };
+const diasEntre = (a, b) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 864e5) + 1;
+
+// Días del periodo que la persona estuvo contratada (calendario)
+function diasDelPeriodo(emp, periodo) {
+  const r = rangoPeriodo(periodo);
+  if (!r) return 0;
+  let desde = r.desde, hasta = r.hasta;
+  if (emp.fecha_ingreso) { if (emp.fecha_ingreso > hasta) return 0; if (emp.fecha_ingreso > desde) desde = emp.fecha_ingreso; }
+  if (emp.fecha_retiro) { if (emp.fecha_retiro < desde) return 0; if (emp.fecha_retiro < hasta) hasta = emp.fecha_retiro; }
+  return Math.max(0, diasEntre(desde, hasta));
+}
+const diasDelMes = (periodo) => rangoPeriodo(periodo).ultimo;
 
 function salarioMinimo(cfg) { return cfg.zona_frontera === '1' ? num(cfg.salario_minimo_frontera, 440.87) : num(cfg.salario_minimo, 315.04); }
 
@@ -67,18 +73,21 @@ function factorIntegracion(anioServicio, cfg) {
 function calcular(emp, nov, cfg, periodo) {
   periodo = periodo || new Date().toISOString().slice(0, 7);
   const uma = num(cfg.uma, 117.31), sm = salarioMinimo(cfg);
-  const dMes = diasDelMes(periodo);
+  const rp = rangoPeriodo(periodo) || rangoPeriodo(new Date().toISOString().slice(0, 7));
+  const quincenal = rp.quincena > 0;
+  const dMes = rp.diasCal;                                   // días calendario del periodo
   const dias = Math.max(0, Math.min(dMes, num(nov.dias, dMes)));
+  const ft = quincenal ? 15 / 30.4 : 1;                      // factor de la tarifa de ISR del periodo
   const asimilado = emp.tipo_contrato === ASIMILADOS;
   const mensual = num(emp.salario);
   const sd = mensual / 30;                                   // salario diario
-  const finMes = `${periodo}-${String(dMes).padStart(2, '0')}`;
+  const finMes = rp.hasta;
   const anio = aniosCumplidos(emp.fecha_ingreso, finMes) + 1; // año de servicio en curso
   const factor = asimilado ? 1 : factorIntegracion(anio, cfg);
   const sbc = Math.min(Math.max(sd * factor, sm), 25 * uma);  // salario base de cotización diario
 
   // ─── Percepciones ───
-  const sueldo = r2(dias === dMes ? mensual : sd * dias);
+  const sueldo = r2(dias === dMes ? (quincenal ? mensual / 2 : mensual) : sd * dias);
   const hora = sd / num(cfg.horas_dia, 8);
   const extrasDobles = r2(hora * 2 * num(nov.he_dobles));
   const extrasTriples = r2(hora * 3 * num(nov.he_triples));
@@ -95,8 +104,8 @@ function calcular(emp, nov, cfg, periodo) {
   // ─── ISR con subsidio para el empleo ───
   let isr = 0, subsidio = 0;
   if (!(ganaMinimo && gravable <= sueldo + 0.01)) { // quien solo gana el salario mínimo no tiene retención (art. 96 LISR)
-    isr = isrTarifa(gravable);
-    if (!asimilado && gravable <= num(cfg.subsidio_tope, 11492.66)) subsidio = r2(num(cfg.subsidio_mensual, 535.65) * Math.min(dias, 30.4) / 30.4);
+    isr = isrTarifa(gravable, ft);
+    if (!asimilado && gravable <= num(cfg.subsidio_tope, 11492.66) * ft) subsidio = r2(num(cfg.subsidio_mensual, 535.65) * Math.min(dias, quincenal ? 15.2 : 30.4) / 30.4);
   }
   const isrRetenido = r2(Math.max(0, isr - subsidio));
 
@@ -137,7 +146,7 @@ function calcular(emp, nov, cfg, periodo) {
   const aportes = r2(cuotasPatron + isn);
 
   return {
-    dias, diasMes: dMes, salario: mensual, sd: r2(sd), sbc: r2(sbc), factor: Math.round(factor * 10000) / 10000, asimilado,
+    dias, diasMes: dMes, quincenal, salario: mensual, sd: r2(sd), sbc: r2(sbc), factor: Math.round(factor * 10000) / 10000, asimilado,
     sueldo, extrasDobles, extrasTriples, primaDominical, comisiones, bonos, percepciones, gravable,
     isr, subsidio, isrRetenido, imssObrero, obrero, creditoInfonavit, otrasDed, deducciones, neto,
     patron, cuotasPatron, isn, aportes, provisionesDet: provisiones, provisiones: totalProv,
@@ -158,4 +167,4 @@ function totales(detalles) {
 }
 const esDeNomina = (e) => e.tipo_contrato !== HONORARIOS;
 
-module.exports = { calcular, totales, diasDelPeriodo, diasDelMes, isrTarifa, tasaCyVPatronal, factorIntegracion, salarioMinimo, esDeNomina, TARIFA_ISR_2026 };
+module.exports = { calcular, totales, diasDelPeriodo, diasDelMes, rangoPeriodo, RE_PERIODO, isrTarifa, tasaCyVPatronal, factorIntegracion, salarioMinimo, esDeNomina, TARIFA_ISR_2026 };

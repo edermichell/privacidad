@@ -36,6 +36,9 @@ const AGRUPADOR = Object.fromEntries([...CAT_INGRESO.map((c) => [c, c === CAT.pr
 
 const AREAS = ['Desarrollo', 'Arte y diseño', 'Audio', 'QA / Pruebas', 'Producción', 'Marketing', 'Administración', 'Soporte', 'Otra'];
 const HONORARIOS = 'Honorarios (servicios profesionales)';
+// Activos fijos: porcentaje máximo anual de deducción (arts. 33 y 34 LISR); el porcentaje va en el nombre
+const TIPOS_ACTIVO = ['Equipo de cómputo y periféricos (30 %)', 'Mobiliario y equipo de oficina (10 %)', 'Automóviles (25 %)', 'Software, licencias y otros intangibles (15 %)',
+  'Equipo de audio, video y captura (10 %)', 'Construcciones y adaptaciones (5 %)', 'Otros equipos (10 %)'];
 const ASIMILADOS = 'Asimilados a salarios';
 const TIPOS_CONTRATO_LAB = ['Tiempo indeterminado', 'Tiempo determinado', 'Obra determinada', 'Periodo de prueba', 'Capacitación inicial', 'Por temporada', ASIMILADOS, HONORARIOS];
 const MEDIOS_PAGO = ['Transferencia', 'Efectivo', 'Tarjeta', 'Cheque', 'Pasarela / Tienda (Play, Unity)', 'Otro'];
@@ -178,6 +181,7 @@ const RESOURCES = {
       { k: 'retencion', label: 'Retención en la fuente', type: 'money' },
       { k: 'medio_pago', label: 'Medio de pago', type: 'select', options: MEDIOS_PAGO, def: 'Transferencia' },
       { k: 'comprobante', label: 'N.º de comprobante / soporte', type: 'text' },
+      { k: 'folio_fiscal', label: 'Folio fiscal (UUID) del CFDI', type: 'text' },
       { k: 'documento_id', label: 'Soporte adjunto (de Documentos)', type: 'ref', ref: 'documentos' },
       { k: 'conciliado', label: 'Conciliado con el banco', type: 'bool' },
       { k: 'notas', label: 'Notas', type: 'textarea' },
@@ -217,6 +221,7 @@ const RESOURCES = {
     fields: [
       { k: 'tercero_id', label: 'Proveedor', type: 'ref', ref: 'terceros', required: true, list: true },
       { k: 'numero_factura', label: 'N.º de factura del proveedor', type: 'text', list: true },
+      { k: 'folio_fiscal', label: 'Folio fiscal (UUID) del CFDI del proveedor', type: 'text' },
       { k: 'concepto', label: 'Concepto', type: 'text', required: true, list: true },
       { k: 'categoria', label: 'Cuenta de gasto', type: 'select', options: CAT_GASTO, required: true, def: CAT.diversos },
       { k: 'fecha', label: 'Fecha de la factura', type: 'date', required: true, def: '@hoy' },
@@ -230,6 +235,51 @@ const RESOURCES = {
       { k: 'medio_pago', label: 'Medio de pago', type: 'select', options: MEDIOS_PAGO, def: 'Transferencia' },
       { k: 'documento_id', label: 'Factura escaneada (de Documentos)', type: 'ref', ref: 'documentos' },
       { k: 'notas', label: 'Notas', type: 'textarea' },
+      { k: 'movimiento_id', label: 'Movimiento', type: 'int', sys: true },
+    ],
+  },
+
+  activos: {
+    label: 'Activos fijos', singular: 'activo', icon: '🖥️',
+    title: ['nombre'], order: "estado = 'Dado de baja', fecha_adquisicion DESC, id DESC",
+    fields: [
+      { k: 'nombre', label: 'Bien', type: 'text', required: true, list: true },
+      { k: 'tipo', label: 'Tipo (tasa de depreciación fiscal)', type: 'select', options: TIPOS_ACTIVO, def: TIPOS_ACTIVO[0], required: true, list: true, filter: true },
+      { k: 'marca_modelo', label: 'Marca y modelo', type: 'text' },
+      { k: 'numero_serie', label: 'Número de serie', type: 'text', list: true },
+      { k: 'fecha_adquisicion', label: 'Fecha de adquisición', type: 'date', required: true, def: '@hoy', list: true },
+      { k: 'costo', label: 'Costo de adquisición (sin IVA)', type: 'money', required: true, list: true },
+      { k: 'iva', label: 'IVA de la compra', type: 'money' },
+      { k: 'tercero_id', label: 'Proveedor', type: 'ref', ref: 'terceros' },
+      { k: 'folio_fiscal', label: 'Folio fiscal (UUID) de la factura', type: 'text' },
+      { k: 'documento_id', label: 'Factura escaneada (de Documentos)', type: 'ref', ref: 'documentos' },
+      { k: 'empleado_id', label: 'Asignado a', type: 'ref', ref: 'empleados', list: true },
+      { k: 'fecha_asignacion', label: 'Fecha de entrega al trabajador', type: 'date' },
+      { k: 'ubicacion', label: 'Ubicación', type: 'text' },
+      { k: 'estado', label: 'Estado', type: 'select', options: ['En uso', 'En almacén', 'En reparación', 'Dado de baja'], def: 'En uso', list: true, filter: true },
+      { k: 'fecha_baja', label: 'Fecha de baja (venta, robo, desecho)', type: 'date' },
+      { k: 'notas', label: 'Notas', type: 'textarea' },
+    ],
+  },
+
+  reembolsos: {
+    label: 'Reembolsos de gastos', singular: 'reembolso', icon: '🧾',
+    title: ['concepto'], order: "estado = 'Pagado', estado = 'Rechazado', fecha DESC, id DESC",
+    fields: [
+      { k: 'empleado_id', label: 'Trabajador', type: 'ref', ref: 'empleados', required: true, list: true },
+      { k: 'fecha', label: 'Fecha del gasto', type: 'date', required: true, def: '@hoy', list: true },
+      { k: 'concepto', label: 'Concepto', type: 'text', required: true, list: true },
+      { k: 'categoria', label: 'Cuenta de gasto', type: 'select', options: CAT_GASTO, def: CAT.diversos, required: true },
+      { k: 'proveedor', label: 'Proveedor (quien emitió la factura)', type: 'text' },
+      { k: 'monto', label: 'Total pagado (con IVA)', type: 'money', required: true, list: true },
+      { k: 'iva', label: 'IVA incluido', type: 'money' },
+      { k: 'medio_pago', label: 'Cómo pagó el trabajador', type: 'select', options: ['Tarjeta', 'Transferencia', 'Efectivo'], def: 'Tarjeta' },
+      { k: 'folio_fiscal', label: 'Folio fiscal (UUID) del CFDI a nombre de la empresa', type: 'text' },
+      { k: 'documento_id', label: 'Comprobante (de Documentos)', type: 'ref', ref: 'documentos' },
+      { k: 'estado', label: 'Estado', type: 'select', options: ['Solicitado', 'Aprobado', 'Rechazado', 'Pagado'], def: 'Solicitado', list: true, filter: true },
+      { k: 'fecha_pago', label: 'Fecha de pago', type: 'date' },
+      { k: 'nota', label: 'Nota de revisión', type: 'textarea' },
+      { k: 'solicitado_por', label: 'Solicitado por', type: 'text', sys: true },
       { k: 'movimiento_id', label: 'Movimiento', type: 'int', sys: true },
     ],
   },
@@ -363,4 +413,4 @@ const RESOURCES = {
   },
 };
 
-module.exports = { RESOURCES, CAT, CAT_INGRESO, CAT_GASTO, AGRUPADOR, HONORARIOS, ASIMILADOS, MIGRACIONES };
+module.exports = { RESOURCES, TIPOS_ACTIVO, CAT, CAT_INGRESO, CAT_GASTO, AGRUPADOR, HONORARIOS, ASIMILADOS, MIGRACIONES };

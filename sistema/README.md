@@ -115,6 +115,16 @@ En **Configuración → 🔌 Integraciones → Ventas en línea**:
 - **Bases anteriores:** al iniciar, el sistema convierte las categorías, tipos de contrato, prestaciones y catálogos guardados con la versión anterior a sus equivalentes en México. Las nóminas ya pagadas conservan sus valores originales.
 - **CFDI:** el sistema prepara los datos (notas de cobro y recibos de nómina) pero no timbra; el timbrado se hace con su Proveedor Autorizado de Certificación (PAC) o en el portal del SAT.
 
+## Novedades 3.1
+
+- **Nómina quincenal** (Configuración → Parámetros de nómina → Periodicidad): calcula la 1.ª quincena (días 1 a 15) y la 2.ª (del 16 al fin de mes) con la tarifa de ISR proporcional (15 / 30.4) y el subsidio proporcional. El IMSS se calcula por días naturales, así que las dos quincenas suman lo mismo que el mes. Un mes se paga completo o por quincenas, no de las dos formas.
+- **Validación de identificadores de México:** RFC y CURP con su dígito verificador, NSS (11 dígitos), CLABE (18 dígitos con dígito verificador) o tarjeta de débito (16), código postal y registro patronal. Se guardan en mayúsculas y sin espacios, el banco se llena solo a partir de la CLABE y la fecha del RFC debe coincidir con la de la CURP. Los registros antiguos se pueden seguir editando aunque no pasen la validación; solo se revisa lo que cambia.
+- **🧮 Impuestos del mes** (Contabilidad): lo que se paga a más tardar el día 17, con la fecha límite recorrida por días inhábiles. Incluye el pago provisional de ISR de la persona moral (art. 14 LISR: ingresos acumulados × coeficiente de utilidad − PTU − pérdidas × 30 % − pagos anteriores), el IVA del mes, el ISR retenido por salarios, las retenciones a terceros, las cuotas del IMSS, RCV e INFONAVIT (en meses pares) y el impuesto sobre nómina. Capture el coeficiente de utilidad, las pérdidas por amortizar y la PTU pagada en Configuración → Datos de la empresa (en el primer año de la empresa no hay pagos provisionales de ISR).
+- **Revisión de deducibilidad:** el mismo reporte señala los gastos sin folio fiscal (CFDI) y los pagados en efectivo por más de $2,000 (art. 27 fr. III LISR), que no son deducibles ni acreditan IVA, con un botón para corregirlos. Los movimientos, cuentas por pagar, activos y reembolsos tienen ahora el campo «Folio fiscal (UUID)».
+- **🖥️ Activos fijos** (Contabilidad): inventario de equipo con su tasa de depreciación fiscal (cómputo 30 %, mobiliario 10 %, automóviles 25 % con tope de $175,000, software 15 %…), deducción del año, valor fiscal pendiente, trabajador a cargo y **carta responsiva** lista para imprimir y firmar.
+- **🧾 Reembolsos de gastos:** cada trabajador los pide desde **Mi portal** con foto o PDF del comprobante; Contabilidad los aprueba, rechaza (con motivo) o marca como pagados, y al pagarlos el gasto se registra en el Libro. En el portal también aparece el equipo que la persona tiene a su cargo.
+- **Cambio de cuenta desde el portal:** pide la CLABE o tarjeta, verifica el dígito y deduce el banco.
+
 ## Componentes de terceros
 
 - `public/vendor/qrcode.js`: QR Code Generator for JavaScript 1.4.4, © Kazuhiko Arase, licencia MIT.

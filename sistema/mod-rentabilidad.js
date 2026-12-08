@@ -64,10 +64,10 @@ module.exports = function (ctx) {
     // Personal: costo de cada nómina liquidada repartido según las horas de ese mes
     let sinNomina = 0, sinHoras = 0;
     for (const mes of ms) {
-      const per = db.prepare('SELECT id FROM nomina_periodos WHERE periodo = ?').get(mes);
+      const pers = db.prepare('SELECT id FROM nomina_periodos WHERE periodo = ? OR periodo LIKE ?').all(mes, mes + '-Q%');
       const costos = {};
-      if (per) for (const d of db.prepare('SELECT empleado_id, calculo FROM nomina_detalle WHERE periodo_id = ?').all(per.id)) costos[d.empleado_id] = (JSON.parse(d.calculo || '{}').costoTotal) || 0;
-      else sinNomina++;
+      for (const per of pers) for (const d of db.prepare('SELECT empleado_id, calculo FROM nomina_detalle WHERE periodo_id = ?').all(per.id)) costos[d.empleado_id] = (costos[d.empleado_id] || 0) + ((JSON.parse(d.calculo || '{}').costoTotal) || 0);
+      if (!pers.length) sinNomina++;
       // Contratistas: su honorario mensual también es costo de personal
       for (const e of db.prepare("SELECT id, salario FROM empleados WHERE tipo_contrato = ? AND fecha_ingreso <= ? AND (fecha_retiro IS NULL OR fecha_retiro = '' OR fecha_retiro >= ?)").all(HONORARIOS, `${mes}-31`, `${mes}-01`)) costos[e.id] = e.salario || 0;
       const horas = db.prepare('SELECT empleado_id, juego_id, SUM(horas) h FROM horas WHERE fecha LIKE ? GROUP BY empleado_id, juego_id').all(mes + '-%');

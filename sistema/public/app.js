@@ -22,13 +22,13 @@
   const MES_CORTO = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
   const fdate = (d) => (d ? new Date(d + 'T00:00:00').toLocaleDateString('es-MX', { day: '2-digit', month: 'short', year: 'numeric' }) : '');
   const flarga = (d) => (d ? new Date(d + 'T00:00:00').toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric' }) : '________');
-  const fperiodo = (p) => { const [y, m] = p.split('-'); return `${MESES[Number(m) - 1]} ${y}`; };
+  const fperiodo = (p) => { const [y, m, q] = String(p).split('-'); return `${q ? (q === 'Q1' ? '1.ª quincena de ' : '2.ª quincena de ') + MESES[Number(m) - 1].toLowerCase() : MESES[Number(m) - 1]} ${y}`; };
   const diasHasta = (d) => Math.round((new Date(d + 'T00:00:00') - new Date(hoy() + 'T00:00:00')) / 864e5);
   const fts = (ms) => new Date(ms).toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short' });
   const sum = (arr, k) => arr.reduce((a, r) => a + (Number(typeof k === 'function' ? k(r) : r[k]) || 0), 0);
 
   const S = { schema: null, config: {}, cache: {}, opc: {}, yo: null, idle: null };
-  const MOD = { horas: 'empleados', vacaciones: 'empleados', prestaciones: 'nomina', cuentas_pagar: 'contabilidad', presupuestos: 'contabilidad', movimientos: 'contabilidad', facturas: 'facturas', terceros: 'terceros', empleados: 'empleados', contratos: 'contratos', documentos: 'documentos', juegos: 'juegos', campanas: 'marketing', publicaciones: 'marketing', tareas: 'tareas' };
+  const MOD = { horas: 'empleados', vacaciones: 'empleados', prestaciones: 'nomina', cuentas_pagar: 'contabilidad', presupuestos: 'contabilidad', activos: 'contabilidad', reembolsos: 'contabilidad', movimientos: 'contabilidad', facturas: 'facturas', terceros: 'terceros', empleados: 'empleados', contratos: 'contratos', documentos: 'documentos', juegos: 'juegos', campanas: 'marketing', publicaciones: 'marketing', tareas: 'tareas' };
   const NIV = { no: 0, ver: 1, editar: 2 };
   const puede = (mod, nivel = 'ver') => !!S.yo && (S.yo.admin || (NIV[S.yo.permisos[mod]] || 0) >= NIV[nivel]);
 
@@ -758,11 +758,13 @@
 
   // ───────────────────────── Contabilidad ─────────────────────────
   VISTAS.contabilidad = async (el, [sub = 'movimientos']) => {
-    el.innerHTML = tabs(el, 'contabilidad', [['movimientos', 'Libro'], ['pagar', '📥 Cuentas por pagar'], ['flujo', '💧 Flujo de caja'], ['banco', '🏦 Banco'], ['stripe', '💳 Stripe'], ['presupuesto', '🎯 Presupuesto'], ['resultados', 'Estado de resultados'], ['impuestos', 'IVA y retenciones']], sub) + '<div id="cv"></div>';
+    el.innerHTML = tabs(el, 'contabilidad', [['movimientos', 'Libro'], ['pagar', '📥 Cuentas por pagar'], ['reembolsos', '🧾 Reembolsos'], ['activos', '🖥️ Activos fijos'], ['flujo', '💧 Flujo de caja'], ['banco', '🏦 Banco'], ['stripe', '💳 Stripe'], ['presupuesto', '🎯 Presupuesto'], ['resultados', 'Estado de resultados'], ['impuestos', '🧮 Impuestos del mes']], sub) + '<div id="cv"></div>';
     const cv = $('#cv', el);
     if (sub === 'resultados') return estadoResultados(cv);
     if (sub === 'impuestos') return impuestos(cv);
     if (sub === 'pagar') return cuentasPagar(cv);
+    if (sub === 'reembolsos') return vistaReembolsos(cv);
+    if (sub === 'activos') return vistaActivos(cv);
     if (sub === 'banco') return importarBanco(cv);
     if (sub === 'stripe') return vistaStripe(cv);
     if (sub === 'flujo') return vistaFlujo(cv);
@@ -920,6 +922,69 @@
         { label: '✔ Pagada', edita: true, si: (x) => x.estado === 'Pendiente', fn: async (x, re) => { try { await api('PUT', `/api/r/cuentas_pagar/${x.id}`, { estado: 'Pagada' }); toast('Pago registrado en el Libro'); re(); } catch (e) { fallo(e); } } },
         { label: '📎', si: (x) => x.documento_id && puede('documentos'), fn: (x) => { window.location.href = `/api/documentos/${x.documento_id}/descargar`; } },
         { label: '📤 Factura', edita: true, si: (x) => !x.documento_id && puede('documentos', 'editar'), fn: (x, re) => subirSoporte('cuentas_pagar', x, re) },
+      ],
+    });
+  }
+
+  // ─── Reembolsos de gastos a trabajadores ───
+  function vistaReembolsos(el) {
+    const estado = (x, est, msg) => async (r, re) => { try { await api('PUT', `/api/r/reembolsos/${r.id}`, { estado: est }); toast(msg); re(); } catch (e) { fallo(e); } };
+    return vistaRecurso(el, 'reembolsos', {
+      resumen: (rows) => {
+        const sol = rows.filter((x) => x.estado === 'Solicitado'), apr = rows.filter((x) => x.estado === 'Aprobado'), sinCfdi = rows.filter((x) => x.estado !== 'Rechazado' && !x.folio_fiscal);
+        return `<div class="kpis">${kpi('Por revisar', money(sum(sol, 'monto')), `${sol.length} solicitud(es)`, sol.length ? 'warn' : '')}${kpi('Aprobados por pagar', money(sum(apr, 'monto')), `${apr.length} reembolso(s)`)}${kpi('Sin CFDI', String(sinCfdi.length), 'no deducibles', sinCfdi.length ? 'warn' : '')}</div>
+          <div class="alerta info small">Los trabajadores piden reembolsos desde <b>Mi portal</b>. Para que el gasto sea deducible, el CFDI debe estar a nombre de la empresa (RFC ${esc(S.config.nit || '—')}) y, si pasa de $2,000, no debe pagarse en efectivo. Al marcarlo como <b>Pagado</b> se registra el gasto en el Libro.</div>`;
+      },
+      extraCols: [{ label: 'CFDI', html: (x) => (x.folio_fiscal ? '<span class="badge ok">Sí</span>' : '<span class="badge warn">Falta</span>'), csv: (x) => x.folio_fiscal || '' }],
+      acciones: [
+        { label: '✔ Aprobar', edita: true, si: (x) => x.estado === 'Solicitado', fn: estado(0, 'Aprobado', 'Reembolso aprobado') },
+        { label: '✖ Rechazar', edita: true, si: (x) => x.estado === 'Solicitado', fn: async (r, re) => {
+          const m = modal('Rechazar reembolso', `<form class="grid" id="fr"><label><span>Motivo (lo verá el trabajador)</span><textarea name="nota" maxlength="500" required placeholder="Ej.: falta la factura a nombre de la empresa"></textarea></label></form>`, { tam: 'sm', pie: '<button data-cerrar>Cancelar</button><button class="danger" id="fr-ok">Rechazar</button>' });
+          $('#fr-ok', m.el).addEventListener('click', async () => { try { await api('PUT', `/api/r/reembolsos/${r.id}`, { estado: 'Rechazado', nota: $('#fr', m.el).nota.value }); m.cerrar(); toast('Reembolso rechazado'); re(); } catch (e) { fallo(e); } });
+        } },
+        { label: '💸 Pagado', edita: true, si: (x) => x.estado === 'Aprobado', fn: estado(0, 'Pagado', 'Pago registrado en el Libro') },
+        { label: '📎', si: (x) => x.documento_id && puede('documentos'), fn: (x) => { window.location.href = `/api/documentos/${x.documento_id}/descargar`; } },
+      ],
+    });
+  }
+
+  // ─── Activos fijos ───
+  function cartaResponsiva(a, e) {
+    const c = S.config, lugar = lugarEmpresa() || '________';
+    const nombre = e ? `${e.nombres} ${e.apellidos}` : '________________';
+    return `<h2 style="text-align:center">CARTA RESPONSIVA DE EQUIPO DE TRABAJO</h2>
+      <p style="text-align:right">${esc(lugar)}, a ${esc(flarga(a.fecha_asignacion || hoy()))}</p>
+      <p>Yo, <b>${esc(nombre)}</b>${e && e.documento ? `, con CURP ${esc(e.documento)}` : ''}, ${e && e.cargo ? `en mi puesto de ${esc(e.cargo)}, ` : ''}hago constar que recibí de <b>${esc(c.razon_social)}</b> (RFC ${esc(c.nit || '________')}) el siguiente bien, propiedad de la empresa, en buen estado y funcionando:</p>
+      <table><tbody><tr><td><b>Bien</b></td><td>${esc(a.nombre)}</td></tr><tr><td><b>Marca y modelo</b></td><td>${esc(a.marca_modelo || '—')}</td></tr><tr><td><b>Número de serie</b></td><td>${esc(a.numero_serie || '—')}</td></tr>
+        <tr><td><b>Valor de referencia</b></td><td>${money(a.costo)} más IVA</td></tr>${a.notas ? `<tr><td><b>Accesorios / observaciones</b></td><td>${esc(a.notas)}</td></tr>` : ''}</tbody></table>
+      <p>Me comprometo a:</p>
+      <ol><li>Usarlo exclusivamente para las actividades de mi trabajo y con el debido cuidado (art. 134, fr. VI, de la Ley Federal del Trabajo).</li>
+        <li>No prestarlo, venderlo ni instalar en él programas sin licencia, y respetar la confidencialidad de la información que contenga.</li>
+        <li>Avisar de inmediato a la empresa en caso de falla, daño, robo o extravío; en caso de robo, presentar la denuncia ante el Ministerio Público.</li>
+        <li>Devolverlo en el estado en que lo recibí, salvo el desgaste normal por su uso, cuando la empresa lo solicite o al terminar la relación de trabajo.</li></ol>
+      <p>Si el bien se pierde o daña por mi culpa, acepto que su costo pueda descontarse de mi salario en los términos y con los límites del artículo 110, fracción I, de la Ley Federal del Trabajo.</p>
+      <div style="display:flex;justify-content:space-around;margin-top:70px;text-align:center"><div>______________________________<br>${esc(nombre)}<br>Recibe</div><div>______________________________<br>${esc(c.representante || 'Por la empresa')}<br>Entrega</div></div>`;
+  }
+
+  async function vistaActivos(el) {
+    const anio = Number(hoy().slice(0, 4));
+    let dep;
+    try { dep = await api('GET', `/api/activos/depreciacion?anio=${anio}`); } catch (e) { return fallo(e); }
+    const porId = Object.fromEntries(dep.activos.map((a) => [a.id, a]));
+    return vistaRecurso(el, 'activos', {
+      resumen: (rows) => {
+        const t = dep.totales, vivos = rows.filter((x) => x.estado !== 'Dado de baja');
+        return `<div class="kpis">${kpi('Activos en uso', String(vivos.length), `${vivos.filter((x) => x.empleado_id).length} asignados a trabajadores`)}${kpi('Inversión (MOI)', money(t.moi), t.noDeducible ? `${money(t.noDeducible)} arriba del tope de autos` : '')}
+          ${kpi(`Depreciación deducible ${anio}`, money(t.deduccionAnio), 'al cierre del año', 'ok')}${kpi('Por deducir después', money(t.pendienteAlCierre))}</div>
+          <details class="card"><summary><b>Depreciación fiscal ${anio}</b> (arts. 31 a 36 LISR)</summary><div class="tabla-wrap"><table><thead><tr><th>Bien</th><th class="num">Tasa</th><th class="num">MOI</th><th class="num">Mensual</th><th class="num">Deducción ${anio}</th><th class="num">Acumulada</th><th class="num">Pendiente</th></tr></thead><tbody>
+            ${dep.activos.map((a) => `<tr><td>${esc(a.nombre)}${a.estado === 'Dado de baja' ? ' <span class="badge">baja</span>' : ''}</td><td class="num">${a.tasa} %</td><td class="num">${money(a.moi)}</td><td class="num">${money(a.mensual)}</td><td class="num"><b>${money(a.deduccionAnio)}</b></td><td class="num">${money(a.acumuladaAlCierre)}</td><td class="num">${money(a.pendienteAlCierre)}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">Sin activos.</td></tr>'}</tbody></table></div>
+            <p class="small muted">Se deprecia desde el mes siguiente a la compra, por meses completos. Automóviles: el monto deducible es de hasta $175,000. Al dar de baja un bien, lo pendiente se deduce en ese mes. Dé la deducción anual a su contador para la declaración anual.</p></details>`;
+      },
+      extraCols: [{ label: 'Valor fiscal hoy', num: true, html: (x) => (porId[x.id] ? money(porId[x.id].valorFiscalHoy) : '—'), csv: (x) => (porId[x.id] ? porId[x.id].valorFiscalHoy : '') }],
+      acciones: [
+        { label: '📄 Responsiva', si: (x) => x.empleado_id, fn: async (x) => { await cargarOpc('empleados'); const e = (S.opc.empleados || []).find((y) => y.id === x.empleado_id); vistaPrevia(`Carta responsiva: ${x.nombre}`, cartaResponsiva(x, e)); } },
+        { label: '📎', si: (x) => x.documento_id && puede('documentos'), fn: (x) => { window.location.href = `/api/documentos/${x.documento_id}/descargar`; } },
+        { label: '📤 Factura', edita: true, si: (x) => !x.documento_id && puede('documentos', 'editar'), fn: (x, re) => subirSoporte('activos', x, re) },
       ],
     });
   }
@@ -1094,7 +1159,59 @@
     });
   }
 
+  // Impuestos del mes: lo que se paga a más tardar el día 17 del mes siguiente
   async function impuestos(el) {
+    const [y0, m0] = mesActual().split('-').map(Number);
+    const ant = m0 === 1 ? `${y0 - 1}-12` : `${y0}-${String(m0 - 1).padStart(2, '0')}`;
+    el.innerHTML = `<div class="toolbar"><label class="check">Mes que se declara <input type="month" id="mesimp" value="${ant}"></label><span class="grow"></span><button id="impimp">🖨️ Imprimir resumen</button></div><div id="imes"></div>
+      <h3 style="margin-top:24px">IVA y retenciones del año</h3><div id="ianual"></div>`;
+    const MOT = { sin_cfdi: 'Sin folio fiscal (CFDI)', efectivo: 'Pagado en efectivo por más de $2,000' };
+    let r = null;
+    const pintar = async () => {
+      const box = $('#imes', el);
+      try { r = await api('GET', `/api/impuestos?mes=${encodeURIComponent($('#mesimp', el).value)}`); } catch (e) { box.innerHTML = ''; return fallo(e); }
+      const i = r.isr, v = r.iva, d = r.deducibilidad, cls = r.diasRestantes < 0 ? 'bad' : r.diasRestantes <= 5 ? 'warn' : '';
+      box.innerHTML = `<div class="kpis">${kpi('Total a pagar', money(r.total), esc(fperiodo(r.mes)))}${kpi('Fecha límite', esc(fdate(r.fechaLimite)), r.diasRestantes < 0 ? `venció hace ${-r.diasRestantes} días` : r.diasRestantes === 0 ? 'vence hoy' : `faltan ${r.diasRestantes} días`, cls)}
+        ${kpi('ISR provisional', money(i.pago), i.sinCoeficiente ? 'sin coeficiente de utilidad' : `coeficiente ${i.coeficiente}`)}${kpi(v.saldo >= 0 ? 'IVA a cargo' : 'IVA a favor', money(Math.abs(v.saldo)), '', v.saldo < 0 ? 'ok' : '')}
+        ${d.revisar.length ? kpi('Gastos por revisar', String(d.revisar.length), `${money(d.noDeducible)} no deducibles`, 'warn') : ''}</div>
+        <div class="card"><h3>Pagos del día 17</h3><div class="tabla-wrap"><table><thead><tr><th>Concepto</th><th>Se paga a</th><th class="num">Monto</th></tr></thead><tbody>
+          ${r.pagos.map((x) => `<tr class="${x.info ? 'muted' : ''}"><td>${esc(x.concepto)}${x.favor ? ` <span class="badge ok">${money(x.favor)} a favor</span>` : ''}</td><td>${esc(x.a)}</td><td class="num">${x.info ? '—' : money(x.monto)}</td></tr>`).join('')}
+          <tr><td colspan="2"><b>Total</b></td><td class="num"><b>${money(r.total)}</b></td></tr></tbody></table></div>
+          ${r.nomina.periodos.length ? `<p class="small muted">Nómina incluida: ${r.nomina.periodos.map((p) => `${esc(fperiodo(p.periodo))} (${esc(p.estado)})`).join(', ')}.</p>` : '<p class="small muted">No hay nómina calculada para este mes.</p>'}</div>
+        <div class="card"><h3>Pago provisional de ISR (art. 14 LISR)</h3>
+          ${i.sinCoeficiente ? `<div class="alerta warn">No hay coeficiente de utilidad. En el primer ejercicio de la empresa no se hacen pagos provisionales de ISR; a partir del segundo, capture el coeficiente de su última declaración anual en <a href="#/configuracion/empresa">Configuración → Datos de la empresa</a>.</div>` : ''}
+          <div class="tabla-wrap"><table><tbody><tr><td>Ingresos del mes</td><td class="num">${money(i.ingresosMes)}</td></tr><tr><td>Ingresos nominales acumulados del año</td><td class="num">${money(i.ingresosAcumulados)}</td></tr>
+          <tr><td>× Coeficiente de utilidad</td><td class="num">${i.coeficiente}</td></tr><tr><td>= Utilidad fiscal estimada</td><td class="num">${money(i.utilidadEstimada)}</td></tr>
+          <tr><td>− PTU pagada (de mayo a diciembre, en partes iguales)</td><td class="num">${money(i.ptu)}</td></tr><tr><td>− Pérdidas fiscales pendientes</td><td class="num">${money(i.perdidas)}</td></tr>
+          <tr><td>= Base</td><td class="num">${money(i.base)}</td></tr><tr><td>× ${i.tasa} % = ISR del periodo</td><td class="num">${money(i.isrCausado)}</td></tr>
+          <tr><td>− Pagos provisionales anteriores del año</td><td class="num">${money(i.pagosPrevios)}</td></tr><tr><td><b>Pago provisional</b></td><td class="num"><b>${money(i.pago)}</b></td></tr></tbody></table></div>
+          <p class="small muted">Ingresos: notas de cobro emitidas en el mes (se acumulan al facturar) más ingresos cobrados sin nota (tiendas, Ads, Stripe, intereses). Los pagos anteriores se suponen hechos por el monto calculado.</p></div>
+        <div class="card"><h3>IVA del mes (flujo de efectivo)</h3><div class="tabla-wrap"><table><tbody><tr><td>IVA trasladado (cobrado)</td><td class="num">${money(v.trasladado)}</td></tr>
+          <tr><td>− IVA acreditable (pagado, con CFDI)</td><td class="num">${money(v.acreditable)}</td></tr>${v.noAcreditable ? `<tr><td class="muted">IVA no acreditable (gastos sin CFDI o en efectivo)</td><td class="num muted">${money(v.noAcreditable)}</td></tr>` : ''}
+          <tr><td><b>${v.saldo >= 0 ? 'IVA a cargo' : 'Saldo a favor'}</b></td><td class="num"><b>${money(Math.abs(v.saldo))}</b></td></tr>${v.retenidoPorClientes ? `<tr><td>Retenciones que le hicieron sus clientes (acreditables)</td><td class="num">${money(v.retenidoPorClientes)}</td></tr>` : ''}</tbody></table></div>
+          <p class="small muted">Las ventas a clientes en el extranjero (exportación de servicios) pueden ir a tasa 0 %. Revise con su contador el tratamiento de Google Play, Unity y Steam.</p></div>
+        <div class="card"><h3>Revisión de deducibilidad</h3>${d.revisar.length ? `<div class="alerta warn">Estos gastos no se pueden deducir ni acreditar su IVA tal como están: necesitan su CFDI (pídalo al proveedor y capture el folio fiscal) y, si pasan de ${money(d.limiteEfectivo)}, pagarse con transferencia, cheque nominativo o tarjeta (art. 27 fr. III LISR).</div>
+          <div class="tabla-wrap"><table><thead><tr><th>Fecha</th><th>Gasto</th><th>Proveedor</th><th class="num">Total</th><th>Motivo</th><th></th></tr></thead><tbody>
+          ${d.revisar.map((x) => `<tr><td>${esc(fdate(x.fecha))}</td><td>${esc(x.descripcion)}<div class="small muted">${esc(x.categoria)}</div></td><td>${esc(x.tercero || '—')}</td><td class="num">${money(x.total)}</td><td>${x.motivos.map((m) => `<span class="badge ${m === 'efectivo' ? 'bad' : 'warn'}">${esc(MOT[m])}</span>`).join(' ')}</td>
+            <td>${puede('contabilidad', 'editar') ? `<button class="sm" data-mov="${x.id}">✏️ Corregir</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">✅ Todos los gastos del mes tienen CFDI y ninguno se pagó en efectivo por más de $2,000.</p>'}</div>
+        <div class="alerta info">Guía de cálculo con lo capturado en el sistema. Su contador debe revisar las cifras y presentar las declaraciones en el portal del SAT (ISR e IVA), en el SUA / IDSE (IMSS e INFONAVIT) y ante la secretaría de finanzas de su estado (ISN).</div>`;
+      $$('[data-mov]', box).forEach((b) => b.addEventListener('click', async () => {
+        try { const row = await api('GET', `/api/r/movimientos/${b.dataset.mov}`); abrirFormulario('movimientos', row, pintar); } catch (e) { fallo(e); }
+      }));
+    };
+    $('#mesimp', el).addEventListener('change', pintar);
+    $('#impimp', el).addEventListener('click', () => {
+      if (!r) return;
+      imprimir(`<h2>Impuestos de ${esc(fperiodo(r.mes))}</h2><p>${esc(S.config.razon_social)} · RFC ${esc(S.config.nit)}<br>Fecha límite de pago: <b>${esc(flarga(r.fechaLimite))}</b></p>
+        <table><thead><tr><th>Concepto</th><th>Se paga a</th><th style="text-align:right">Monto</th></tr></thead><tbody>${r.pagos.filter((x) => !x.info).map((x) => `<tr><td>${esc(x.concepto)}</td><td>${esc(x.a)}</td><td style="text-align:right">${money(x.monto)}</td></tr>`).join('')}
+        <tr><td colspan="2"><b>Total</b></td><td style="text-align:right"><b>${money(r.total)}</b></td></tr></tbody></table>
+        <p style="font-size:11px">Cálculo preliminar generado por el sistema de administración; sujeto a revisión del contador.</p>`);
+    });
+    await pintar();
+    await impuestosAnual($('#ianual', el));
+  }
+
+  async function impuestosAnual(el) {
     await cargar('movimientos');
     const a = mesActual().slice(0, 4);
     const anios = [...new Set([a, ...S.cache.movimientos.map((m) => (m.fecha || '').slice(0, 4)).filter(Boolean)])].sort().reverse();
@@ -1290,7 +1407,7 @@
   VISTAS.nomina = async (el, [pid]) => {
     if (pid && /^\d+$/.test(pid)) return detalleNomina(el, Number(pid));
     const sub = pid || 'mensual';
-    el.innerHTML = tabs(el, 'nomina', [['mensual', 'Nómina mensual'], ['prestaciones', '💼 Aguinaldo, PTU y prestaciones'], ['liquidacion', '📄 Finiquito / liquidación']], sub) + '<div id="nv"></div>';
+    el.innerHTML = tabs(el, 'nomina', [['mensual', 'Nómina'], ['prestaciones', '💼 Aguinaldo, PTU y prestaciones'], ['liquidacion', '📄 Finiquito / liquidación']], sub) + '<div id="nv"></div>';
     const nv = $('#nv', el);
     if (sub === 'prestaciones') return vistaPrestaciones(nv);
     if (sub === 'liquidacion') return vistaLiquidacion(nv);
@@ -1385,10 +1502,10 @@
   const otrasDe = (c) => (c.creditoInfonavit || 0) + (c.otrasDed || 0);
   async function nominaMensual(el) {
     const lista = await api('GET', '/api/nomina');
-    const c = S.config, sm = c.zona_frontera === '1' ? c.salario_minimo_frontera : c.salario_minimo;
+    const c = S.config, sm = c.zona_frontera === '1' ? c.salario_minimo_frontera : c.salario_minimo, quin = c.periodicidad_nomina === 'Quincenal';
     el.innerHTML = `
-      <div class="card"><h2>Calcular nómina</h2>
-        <div class="toolbar"><label class="check">Mes <input type="month" id="per" value="${mesActual()}"></label>
+      <div class="card"><h2>Calcular nómina ${quin ? 'quincenal' : 'mensual'}</h2>
+        <div class="toolbar"><label class="check">Mes <input type="month" id="per" value="${mesActual()}"></label>${quin ? `<label class="check">Quincena <select id="quin"><option value="Q1" ${Number(hoy().slice(8)) <= 15 ? 'selected' : ''}>1.ª (del 1 al 15)</option><option value="Q2" ${Number(hoy().slice(8)) > 15 ? 'selected' : ''}>2.ª (del 16 al fin de mes)</option></select></label>` : ''}
         ${puede('nomina', 'editar') ? '<button class="primary" id="gen">⚙️ Generar / recalcular</button>' : '<span class="badge info">👁️ Solo lectura</span>'}</div>
         <p class="small muted">Incluye a los trabajadores activos con contrato laboral y a los asimilados a salarios (no a los de honorarios). Calcula el ISR con la tarifa del art. 96 de la LISR y el subsidio para el empleo, las cuotas obrero-patronales del IMSS por ramo, INFONAVIT (5 %), el impuesto sobre nómina (${esc(c.isn_tasa)} %) y las provisiones de aguinaldo y prima vacacional con los parámetros de <a href="#/configuracion/nomina">Configuración → Parámetros de nómina</a> (salario mínimo ${money(sm)} diarios, UMA ${money(c.uma)}).</p></div>
       <div class="card"><h2>Historial</h2>
@@ -1396,7 +1513,7 @@
         <tbody>${lista.map((p) => `<tr><td><b>${esc(fperiodo(p.periodo))}</b></td><td>${badge(p.estado)}</td><td class="num">${p.totales.empleados || 0}</td><td class="num">${money(p.totales.neto)}</td><td class="num">${money(p.totales.pila)}</td><td class="num">${money(p.totales.isrRetenido)}</td><td class="num">${money(p.totales.costoTotal)}</td><td class="acciones"><a class="btn" href="#/nomina/${p.id}">Ver detalle</a></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Todavía no ha calculado ninguna nómina.</p>'}
       </div>`;
     $('#gen', el)?.addEventListener('click', async () => {
-      try { const p = await api('POST', '/api/nomina', { periodo: $('#per', el).value }); toast('Nómina calculada'); location.hash = `#/nomina/${p.id}`; } catch (e) { fallo(e); }
+      try { const p = await api('POST', '/api/nomina', { periodo: $('#per', el).value + (quin ? '-' + $('#quin', el).value : '') }); toast('Nómina calculada'); location.hash = `#/nomina/${p.id}`; } catch (e) { fallo(e); }
     });
   }
 
@@ -1536,6 +1653,13 @@
       <div class="cols-2">
         <div class="card"><h2>🧾 Mis recibos de nómina</h2>${d.nominas.length ? `<ul class="lista">${d.nominas.map((n, i) => `<li><span><b>${esc(fperiodo(n.periodo))}</b> · neto ${money(n.detalle.calculo.neto)}</span><button class="sm" data-desp="${i}">Ver / imprimir</button></li>`).join('')}</ul>` : '<p class="muted">Aún no hay nóminas pagadas.</p>'}
           ${d.prestaciones.length ? `<h3 style="margin-top:16px">Aguinaldo, PTU y otras prestaciones</h3><ul class="lista">${d.prestaciones.map((x) => `<li><span>${esc(x.tipo)} ${esc(x.periodo)}</span><span>${money(x.valor)} ${badge(x.estado)}</span></li>`).join('')}</ul>` : ''}</div>
+        <div class="card"><h2>🧾 Mis reembolsos</h2>
+          <p class="small muted">¿Pagó algo de la empresa con su dinero? Pida que se lo reembolsen. Solicite la factura (CFDI) a nombre de ${esc(S.config.razon_social)}, RFC ${esc(S.config.nit || '—')}.</p>
+          <div class="toolbar"><button class="primary" id="reemb">＋ Pedir reembolso</button></div>
+          ${d.reembolsos.length ? `<ul class="lista">${d.reembolsos.map((x) => `<li><span>${esc(fdate(x.fecha))} · <b>${esc(x.concepto)}</b>${x.nota && x.estado === 'Rechazado' ? `<br><span class="small muted">${esc(x.nota)}</span>` : ''}</span><span>${money(x.monto)} ${badge(x.estado)}</span></li>`).join('')}</ul>` : '<p class="muted">No ha pedido reembolsos.</p>'}
+          ${d.activos.length ? `<h3 style="margin-top:16px">💻 Equipo a mi cargo</h3><ul class="lista">${d.activos.map((a) => `<li><span><b>${esc(a.nombre)}</b> <span class="small muted">${esc([a.marca_modelo, a.numero_serie && `serie ${a.numero_serie}`].filter(Boolean).join(' · '))}</span></span><span class="small muted">${a.fecha_asignacion ? `desde ${esc(fdate(a.fecha_asignacion))}` : ''}</span></li>`).join('')}</ul>` : ''}</div>
+      </div>
+      <div class="cols-2">
         <div class="card"><h2>📄 Mis datos</h2>
           <div class="toolbar"><button id="cert">📄 Constancia laboral</button><button id="editar">✏️ Actualizar contacto</button><button id="cuenta">🏦 Cambiar cuenta bancaria</button></div>
           <ul class="lista">${[['CURP', e.documento], ['RFC', e.rfc], ['NSS (IMSS)', e.nss], ['Contrato', e.tipo_contrato], ['Correo', e.email], ['Teléfono', e.telefono], ['Dirección', [e.direccion, e.ciudad].filter(Boolean).join(', ')], ['Contacto de emergencia', e.contacto_emergencia], ['AFORE', e.afore], ['Cuenta de nómina', [e.banco, e.tipo_cuenta, e.numero_cuenta].filter(Boolean).join(' · ')]].map(([k, x]) => `<li><span class="muted">${esc(k)}</span><span>${esc(x || '—')}</span></li>`).join('')}</ul></div>
@@ -1584,10 +1708,37 @@
         try { await api('PUT', '/api/portal/datos', body); m.cerrar(); toast('Datos actualizados'); re(); } catch (err) { fallo(err); }
       });
     });
+    $('#reemb', el).addEventListener('click', () => {
+      const CATS = def('reembolsos').fields.find((f) => f.k === 'categoria').options;
+      const m = modal('Pedir reembolso', `<form class="form-grid" id="fre">
+        <label><span>Fecha del gasto <span class="req">*</span></span><input type="date" name="fecha" value="${hoy()}" max="${hoy()}" required></label>
+        <label><span>Tipo de gasto</span><select name="categoria">${CATS.map((c) => `<option ${c.startsWith('6199') ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
+        <label class="wide"><span>Concepto <span class="req">*</span></span><input name="concepto" maxlength="300" required placeholder="Ej.: licencia de un plugin para Unity"></label>
+        <label><span>Proveedor</span><input name="proveedor" maxlength="200"></label><label><span>Cómo pagó</span><select name="medio_pago"><option>Tarjeta</option><option>Transferencia</option><option>Efectivo</option></select></label>
+        <label><span>Total pagado (con IVA) <span class="req">*</span></span><input type="number" name="monto" min="0.01" step="0.01" required></label><label><span>IVA incluido</span><input type="number" name="iva" min="0" step="0.01"></label>
+        <label class="wide"><span>Folio fiscal (UUID) del CFDI</span><input name="folio_fiscal" maxlength="40" spellcheck="false" placeholder="XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX"></label>
+        <label class="wide"><span>Foto o PDF del comprobante</span><input type="file" name="archivo" accept="image/*,application/pdf"></label></form>`,
+        { pie: '<button data-cerrar>Cancelar</button><button class="primary" id="fre-ok">Enviar solicitud</button>' });
+      const f = $('#fre', m.el);
+      f.monto.addEventListener('change', () => { if (!f.iva.value && f.monto.value) f.iva.value = (Number(f.monto.value) / 1.16 * 0.16).toFixed(2); });
+      $('#fre-ok', m.el).addEventListener('click', async () => {
+        if (!f.reportValidity()) return;
+        const body = {};
+        for (const x of f.elements) if (x.name && x.type !== 'file') body[x.name] = x.value;
+        const file = f.archivo.files[0];
+        try {
+          if (file) {
+            if (file.size > 15 * 1024 * 1024) return toast('El archivo supera 15 MB', true);
+            body.archivo = { nombre: file.name, tipo: file.type, datos: await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = rej; r.readAsDataURL(file); }) };
+          }
+          await api('POST', '/api/portal/reembolsos', body); m.cerrar(); toast('Solicitud enviada a Contabilidad'); re();
+        } catch (err) { fallo(err); }
+      });
+    });
     $('#cuenta', el).addEventListener('click', () => {
       const m = modal('Cambiar cuenta bancaria', `<p class="small">Por seguridad, el cambio no es inmediato: Recursos Humanos lo verificará con usted antes de aplicarlo, para evitar que alguien desvíe su salario.</p>
-        <form class="form-grid" id="fc"><label><span>Banco <span class="req">*</span></span><input name="banco" required></label><label><span>Tipo de cuenta</span><select name="tipo_cuenta"><option>Ahorros</option><option>Corriente</option><option>Billetera digital</option></select></label>
-        <label class="wide"><span>Número de cuenta <span class="req">*</span></span><input name="numero_cuenta" inputmode="numeric" required></label></form>`,
+        <form class="form-grid" id="fc"><label class="wide"><span>CLABE interbancaria (18 dígitos) o tarjeta de débito (16) <span class="req">*</span></span><input name="numero_cuenta" inputmode="numeric" maxlength="22" required></label>
+        <label><span>Banco</span><input name="banco" placeholder="Se deduce de la CLABE"></label><label><span>Tipo de cuenta</span><select name="tipo_cuenta">${def('empleados').fields.find((x) => x.k === 'tipo_cuenta').options.map((o) => `<option>${esc(o)}</option>`).join('')}</select></label></form>`,
         { tam: 'sm', pie: '<button data-cerrar>Cancelar</button><button class="primary" id="fc-ok">Enviar solicitud</button>' });
       $('#fc-ok', m.el).addEventListener('click', async () => {
         const f = $('#fc', m.el);
@@ -2066,7 +2217,10 @@
         ${inp('direccion', 'Domicilio fiscal (calle, número, colonia)')}${inp('ciudad', 'Municipio o alcaldía')}<label>Estado<select name="estado"><option value="">—</option>${ESTADOS_MX.map((o) => `<option ${o === c.estado ? 'selected' : ''}>${o}</option>`).join('')}</select></label>${inp('codigo_postal', 'Código postal', 'text', 'maxlength="5" inputmode="numeric"')}
         ${inp('telefono', 'Teléfono')}${inp('email', 'Correo', 'email')}
         ${inp('actividad', 'Actividad económica')}<label>Régimen fiscal<select name="regimen">${[...new Set([c.regimen, ...def('terceros').fields.find((f) => f.k === 'regimen_fiscal').options])].filter(Boolean).map((o) => `<option ${o === c.regimen ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>
-        ${inp('registro_patronal', 'Registro patronal ante el IMSS')}${inp('prefijo_factura', 'Serie de las notas de cobro')}${inp('sesion_minutos', 'Cerrar sesión tras (minutos sin uso)', 'number', 'min="5" max="480"')}
+        ${inp('registro_patronal', 'Registro patronal ante el IMSS', 'text', 'maxlength="11" spellcheck="false"')}${inp('prefijo_factura', 'Serie de las notas de cobro')}
+        <h3 class="wide" style="margin:8px 0 0">Datos para el pago provisional de ISR</h3>
+        ${inp('coeficiente_utilidad', 'Coeficiente de utilidad (de la última declaración anual; 0 en el primer año)', 'number', 'step="0.0001" min="0" max="0.9999"')}${inp('perdidas_fiscales', 'Pérdidas fiscales de años anteriores por amortizar', 'number', 'step="0.01" min="0"')}
+        ${inp('ptu_pagada', 'PTU pagada este año (se resta de mayo a diciembre)', 'number', 'step="0.01" min="0"')}${inp('sesion_minutos', 'Cerrar sesión tras (minutos sin uso)', 'number', 'min="5" max="480"')}
         <div class="wide"><button class="primary" type="submit">Guardar</button></div></form></div>`;
     } else if (sub === 'nomina') {
       cf.innerHTML = `<div class="card"><div class="alerta warn">Actualice estos valores cada año: salario mínimo (CONASAMI, vigente desde el 1 de enero), UMA (INEGI, desde el 1 de febrero), prima de riesgo de trabajo (desde marzo, según su determinación anual) y la tasa del impuesto sobre nómina de su estado. Los valores por defecto corresponden a 2026; verifíquelos con su contador.</div>
@@ -2077,6 +2231,7 @@
         ${inp('isn_tasa', 'Impuesto sobre nómina de su estado (%)', 'number', 'step="0.01"')}${inp('subsidio_mensual', 'Subsidio para el empleo (mensual)', 'number', 'step="0.01"')}
         ${inp('subsidio_tope', 'Ingreso mensual máximo para recibir subsidio', 'number', 'step="0.01"')}${inp('horas_dia', 'Horas de la jornada diaria', 'number', 'min="1" max="12"')}
         ${inp('aguinaldo_dias', 'Días de aguinaldo (mínimo legal 15)', 'number', 'min="15"')}${inp('prima_vacacional', 'Prima vacacional (%, mínimo legal 25)', 'number', 'min="25"')}
+        <label>Periodicidad de pago de la nómina<select name="periodicidad_nomina">${['Mensual', 'Quincenal'].map((o) => `<option ${o === (c.periodicidad_nomina || 'Mensual') ? 'selected' : ''}>${o}</option>`).join('')}</select></label>
         <label class="check wide"><input type="checkbox" name="sabado_habil" ${c.sabado_habil === '1' ? 'checked' : ''}> El sábado es día laboral (cuenta como día de vacaciones)</label>
         <div class="wide"><button class="primary" type="submit">Guardar</button></div></form></div>`;
     } else if (sub === 'respaldo') {

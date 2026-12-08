@@ -26,8 +26,12 @@ module.exports = function (ctx) {
       add(x.fecha, 'salida', `${x.tipo} ${x.periodo} — ${x.nombres || ''}`, x.valor, 'seguro', 'prestaciones');
     }
     // Nómina: la última liquidada (o la suma de salarios si no hay ninguna)
-    const ult = db.prepare('SELECT * FROM nomina_periodos ORDER BY periodo DESC LIMIT 1').get();
-    const t = ult ? JSON.parse(ult.totales || '{}') : null;
+    // Totales del último mes con nómina (suma de sus quincenas si se paga quincenal)
+    const ultMes = db.prepare('SELECT substr(periodo, 1, 7) mes FROM nomina_periodos ORDER BY periodo DESC LIMIT 1').get();
+    const pers = ultMes ? db.prepare('SELECT * FROM nomina_periodos WHERE periodo LIKE ?').all(ultMes.mes + '%') : [];
+    const ult = pers.length ? pers[0] : null;
+    const t = ult ? pers.reduce((a, x) => { const tt = JSON.parse(x.totales || '{}'); for (const k of ['neto', 'pila', 'isrRetenido', 'isn']) a[k] = (a[k] || 0) + (tt[k] || 0); return a; }, {}) : null;
+    const quincenal = c.periodicidad_nomina === 'Quincenal';
     const netoMes = t && t.neto ? t.neto : db.prepare("SELECT COALESCE(SUM(salario), 0) s FROM empleados WHERE estado <> 'Retirado' AND COALESCE(tipo_contrato, '') <> ?").get(HONORARIOS).s * 0.92;
     const pilaMes = t && t.pila ? t.pila : netoMes * 0.30;        // cuotas IMSS + INFONAVIT
     const isrMes = t && t.isrRetenido !== undefined ? t.isrRetenido : netoMes * 0.10;
@@ -37,9 +41,13 @@ module.exports = function (ctx) {
     for (let d = new Date(h.slice(0, 7) + '-01T00:00:00Z'); d.toISOString().slice(0, 10) <= fin; d.setUTCMonth(d.getUTCMonth() + 1)) {
       const mes = d.toISOString().slice(0, 7);
       const ultimo = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).toISOString().slice(0, 10);
-      const yaPagada = db.prepare("SELECT 1 FROM nomina_periodos WHERE periodo = ? AND estado = 'Pagada'").get(mes);
+      const pagada = (per) => db.prepare("SELECT 1 FROM nomina_periodos WHERE periodo = ? AND estado = 'Pagada'").get(per);
+      const yaPagada = pagada(mes) || (pagada(`${mes}-Q1`) && pagada(`${mes}-Q2`));
       if (!yaPagada && ultimo >= h) {
-        add(ultimo, 'salida', `Nómina ${mes} (neto)`, netoMes, ult ? 'seguro' : 'estimado', 'nomina');
+        if (quincenal) {
+          if (!pagada(`${mes}-Q1`)) add(`${mes}-15`, 'salida', `Nómina 1.ª quincena ${mes} (neto)`, netoMes / 2, ult ? 'seguro' : 'estimado', 'nomina');
+          if (!pagada(`${mes}-Q2`)) add(ultimo, 'salida', `Nómina 2.ª quincena ${mes} (neto)`, netoMes / 2, ult ? 'seguro' : 'estimado', 'nomina');
+        } else add(ultimo, 'salida', `Nómina ${mes} (neto)`, netoMes, ult ? 'seguro' : 'estimado', 'nomina');
         // Se enteran a más tardar el día 17 del mes siguiente
         const dia17 = sumarDias(ultimo, 17);
         add(dia17, 'salida', `Cuotas IMSS e INFONAVIT ${mes}`, pilaMes, ult ? 'seguro' : 'estimado', 'nomina');

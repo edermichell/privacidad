@@ -10,6 +10,7 @@ const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 const { RESOURCES, CAT, HONORARIOS, MIGRACIONES } = require('./schema');
 const nomina = require('./nomina');
+const validar = require('./validar');
 const unity = require('./unity');
 const gplay = require('./googleplay');
 const totp = require('./totp');
@@ -77,7 +78,7 @@ const MODULOS = {
   empleados: 'Empleados', nomina: 'Nómina', contratos: 'Contratos', documentos: 'Documentos', juegos: 'Juegos y proyectos',
   marketing: 'Marketing', tareas: 'Tareas y obligaciones', configuracion: 'Configuración de la empresa',
 };
-const MOD_RECURSO = { horas: 'empleados', vacaciones: 'empleados', prestaciones: 'nomina', cuentas_pagar: 'contabilidad', presupuestos: 'contabilidad', movimientos: 'contabilidad', facturas: 'facturas', terceros: 'terceros', empleados: 'empleados', contratos: 'contratos', documentos: 'documentos', juegos: 'juegos', campanas: 'marketing', publicaciones: 'marketing', tareas: 'tareas' };
+const MOD_RECURSO = { horas: 'empleados', vacaciones: 'empleados', prestaciones: 'nomina', cuentas_pagar: 'contabilidad', presupuestos: 'contabilidad', activos: 'contabilidad', reembolsos: 'contabilidad', movimientos: 'contabilidad', facturas: 'facturas', terceros: 'terceros', empleados: 'empleados', contratos: 'contratos', documentos: 'documentos', juegos: 'juegos', campanas: 'marketing', publicaciones: 'marketing', tareas: 'tareas' };
 const NIVEL = { no: 0, ver: 1, editar: 2 };
 const todos = (n) => Object.fromEntries(Object.keys(MODULOS).map((k) => [k, n]));
 const ROLES = {
@@ -111,10 +112,10 @@ for (const [name, def] of Object.entries(RESOURCES)) {
 const CONFIG_DEFAULT = {
   razon_social: 'IMPULSO CAPITAL CIUDADANO S.A.S.', nit: '', direccion: '', ciudad: '', telefono: '', email: '',
   representante: '', representante_doc: '', registro_patronal: '', actividad: 'Desarrollo y publicación de videojuegos', codigo_postal: '', estado: '',
-  regimen: '601 General de Ley Personas Morales', prefijo_factura: 'NC-', sesion_minutos: '30', sabado_habil: '0',
+  regimen: '601 General de Ley Personas Morales', prefijo_factura: 'NC-', sesion_minutos: '30', sabado_habil: '0', periodicidad_nomina: 'Mensual',
   salario_minimo: '315.04', salario_minimo_frontera: '440.87', zona_frontera: '0', uma: '117.31', prima_riesgo: '0.54355',
   isn_tasa: '3', subsidio_mensual: '535.65', subsidio_tope: '11492.66', horas_dia: '8', aguinaldo_dias: '15', prima_vacacional: '25',
-  trm: '18.50',
+  trm: '18.50', coeficiente_utilidad: '0', perdidas_fiscales: '0', ptu_pagada: '0',
 };
 const insCfg = db.prepare('INSERT OR IGNORE INTO config (clave, valor) VALUES (?, ?)');
 for (const [k, v] of Object.entries(CONFIG_DEFAULT)) insCfg.run(k, v);
@@ -348,12 +349,41 @@ function actualizar(name, id, data) {
 const obtener = (name, id) => db.prepare(`SELECT * FROM ${name} WHERE id = ?`).get(id);
 
 // Reglas de negocio por módulo
+// Valida identificadores de México solo cuando cambian (los registros antiguos se pueden seguir editando)
+function validarIds(data, previo, reglas) {
+  for (const [k, fn, norm] of reglas) {
+    if (data[k] === undefined || data[k] === null) continue;
+    data[k] = norm(data[k]);
+    if (data[k] === '') { data[k] = null; continue; }
+    if (previo && previo[k] === data[k]) continue;
+    const err = fn(data[k]);
+    if (err) throw new HttpError(400, err);
+  }
+}
 const HOOKS = {
+  empleados: {
+    before(data, previo) {
+      validarIds(data, previo, [['documento', validar.curp, validar.mayus], ['rfc', validar.rfc, validar.mayus], ['nss', validar.nss, validar.soloDigitos],
+        ['numero_cuenta', validar.cuentaDeposito, validar.soloDigitos], ['codigo_postal', validar.codigoPostal, validar.soloDigitos]]);
+      const m = { ...(previo || {}), ...data };
+      // RFC y CURP comparten la fecha de nacimiento (posiciones 5 a 10)
+      if (data.rfc && m.documento && data.rfc.length === 13 && (!previo || previo.rfc !== data.rfc || previo.documento !== m.documento) && data.rfc.slice(4, 10) !== String(m.documento).slice(4, 10)) throw new HttpError(400, 'La fecha del RFC no coincide con la de la CURP (posiciones 5 a 10).');
+      if (data.numero_cuenta && data.numero_cuenta.length === 18 && !m.banco) data.banco = validar.bancoDeClabe(data.numero_cuenta) || null;
+    },
+  },
+  terceros: {
+    before(data, previo) {
+      const m = { ...(previo || {}), ...data };
+      if (m.tipo_doc !== 'Extranjero (sin RFC)') validarIds(data, previo && previo.tipo_doc === m.tipo_doc ? previo : null, [['identificacion', validar.rfc, validar.mayus]]);
+      if (m.pais === null || m.pais === undefined || /^m[eé]xico$/i.test(m.pais)) validarIds(data, previo, [['codigo_postal', validar.codigoPostal, validar.soloDigitos]]);
+    },
+  },
   movimientos: {
-    before(data, previo) { if (!previo) data.origen = 'manual'; },
+    before(data, previo) { if (!previo) data.origen = 'manual'; validarIds(data, previo, [['folio_fiscal', validar.uuidCfdi, validar.mayus]]); },
   },
   facturas: {
     before(data, previo) {
+      validarIds(data, previo, [['folio_fiscal', validar.uuidCfdi, validar.mayus]]);
       const m = { ...(previo || {}), ...data };
       const sub = Number(m.subtotal) || 0;
       const iva = Math.round(sub * (Number(m.iva_pct) || 0)) / 100;
@@ -376,7 +406,7 @@ const HOOKS = {
           fecha: f.fecha_pago || hoy(), tipo: 'Ingreso', categoria: f.categoria || CAT.servicios,
           descripcion: `Cobro ${f.numero}: ${String(f.concepto).split('\n')[0].slice(0, 120)}`, tercero_id: f.tercero_id,
           valor: sub, iva: Math.round(sub * (Number(f.iva_pct) || 0)) / 100, retencion: f.retencion || 0,
-          medio_pago: 'Transferencia', comprobante: f.numero, origen: 'factura',
+          medio_pago: 'Transferencia', comprobante: f.numero, folio_fiscal: f.folio_fiscal || null, origen: 'factura',
         };
         if (mov) actualizar('movimientos', mov.id, datos);
         else db.prepare('UPDATE facturas SET movimiento_id = ? WHERE id = ?').run(insertar('movimientos', datos), id);
@@ -393,6 +423,21 @@ const HOOKS = {
     },
   },
 };
+
+// Guarda un archivo subido (base64) en data/archivos y crea su registro en Documentos. Devuelve el id.
+function guardarArchivo(a, meta) {
+  const buf = Buffer.from(String((a && a.datos) || ''), 'base64');
+  if (!buf.length) throw new HttpError(400, 'Seleccione un archivo.');
+  if (buf.length > MAX_ARCHIVO) throw new HttpError(413, 'El archivo supera 15 MB.');
+  const data = limpiar('documentos', meta);
+  const ruta = crypto.randomBytes(16).toString('hex');
+  fs.writeFileSync(path.join(FILES_DIR, ruta), buf);
+  data.archivo_nombre = String(a.nombre || 'archivo').replace(/[\\/\r\n"]/g, '_').slice(0, 200);
+  data.archivo_tipo = /^[\w.+-]+\/[\w.+-]+$/.test(a.tipo || '') ? a.tipo : 'application/octet-stream';
+  data.archivo_tamano = buf.length;
+  data.archivo_ruta = ruta;
+  try { return insertar('documentos', data); } catch (e) { fs.rmSync(path.join(FILES_DIR, ruta), { force: true }); throw e; }
+}
 
 // Antes de borrar, desvincula referencias para no romper otros registros
 function desvincular(name, id) {
@@ -574,7 +619,7 @@ async function sincronizarPlay(origen = 'automática') {
 // ───────────────────────── Módulos adicionales ─────────────────────────
 // Cada módulo recibe este contexto y devuelve { rutas, periodicas }.
 const ctx = { db, DATA_DIR, FILES_DIR, RESOURCES, getConfig, estado, secreto, ponerSecreto, log, json, readBody, HttpError, exigir, exigirAdmin,
-  tx, insertar, actualizar, obtener, ahora, hoy, alertar: null, version: require('./package.json').version, HOOKS, limpiar, MOD_RECURSO };
+  tx, insertar, actualizar, obtener, ahora, hoy, alertar: null, version: require('./package.json').version, HOOKS, limpiar, MOD_RECURSO, validar, guardarArchivo, MAX_ARCHIVO };
 // Crea, actualiza o borra el movimiento contable asociado a un registro (cobros, prestaciones, cuentas por pagar…)
 ctx.vincularMovimiento = (tabla, fila, pagada, datos) => {
   const mov = fila.movimiento_id ? obtener('movimientos', fila.movimiento_id) : null;
@@ -587,7 +632,7 @@ ctx.vincularMovimiento = (tabla, fila, pagada, datos) => {
     db.prepare(`UPDATE ${tabla} SET movimiento_id = NULL WHERE id = ?`).run(fila.id);
   }
 };
-const MODULOS_EXTRA = ['./mod-alertas', './mod-respaldo', './mod-laboral', './mod-contable', './mod-portal', './mod-analitica', './mod-ventas', './mod-rentabilidad', './mod-flujo', './mod-obligaciones', './mod-tiendas', './mod-buscar'].map((m) => require(m)(ctx));
+const MODULOS_EXTRA = ['./mod-alertas', './mod-respaldo', './mod-laboral', './mod-contable', './mod-activos', './mod-portal', './mod-analitica', './mod-ventas', './mod-rentabilidad', './mod-flujo', './mod-obligaciones', './mod-tiendas', './mod-buscar', './mod-impuestos'].map((m) => require(m)(ctx));
 ctx.modulos = MODULOS_EXTRA;
 
 // ───────────────────────── Rutas API ─────────────────────────
@@ -858,6 +903,20 @@ async function api(req, res, url) {
     if (method === 'PUT') {
       exigir(yo, 'configuracion', 'editar');
       const b = await readBody(req, 20000);
+      const actual = getConfig();
+      if (b.nit !== undefined) b.nit = validar.mayus(b.nit);
+      if (b.registro_patronal !== undefined) b.registro_patronal = validar.mayus(b.registro_patronal).replace(/-/g, '');
+      if (b.codigo_postal !== undefined) b.codigo_postal = validar.soloDigitos(b.codigo_postal);
+      if (b.nit && b.nit !== actual.nit) { const e = validar.rfc(b.nit); if (e) throw new HttpError(400, `RFC de la empresa: ${e}`); }
+      if (b.codigo_postal && b.codigo_postal !== actual.codigo_postal) { const e = validar.codigoPostal(b.codigo_postal); if (e) throw new HttpError(400, e); }
+      if (b.registro_patronal && b.registro_patronal !== actual.registro_patronal && !/^[A-Z][A-Z0-9]\d{8}\d$/.test(b.registro_patronal)) throw new HttpError(400, 'El registro patronal del IMSS tiene 11 caracteres (ej. Y1234567101).');
+      for (const k of ['coeficiente_utilidad', 'perdidas_fiscales', 'ptu_pagada']) {
+        if (b[k] === undefined) continue;
+        if (b[k] === '') b[k] = '0';
+        const n = Number(String(b[k]).replace(/,/g, ''));
+        if (!Number.isFinite(n) || n < 0 || (k === 'coeficiente_utilidad' && n >= 1)) throw new HttpError(400, k === 'coeficiente_utilidad' ? 'El coeficiente de utilidad es un número entre 0 y 1 (ej. 0.1834).' : 'Las cantidades fiscales deben ser números positivos.');
+        b[k] = String(n);
+      }
       const up = db.prepare('UPDATE config SET valor = ? WHERE clave = ?');
       tx(() => { for (const k of Object.keys(CONFIG_DEFAULT)) if (b[k] !== undefined) up.run(String(b[k]).slice(0, 300), k); });
       log('configuracion', 'Datos de empresa / parámetros actualizados', ip, quien);
@@ -1041,18 +1100,8 @@ async function api(req, res, url) {
     exigir(yo, 'documentos', 'editar');
     const b = await readBody(req, Math.ceil(MAX_ARCHIVO * 1.4) + 20000);
     const a = b.archivo || {};
-    const buf = Buffer.from(String(a.datos || ''), 'base64');
-    if (!buf.length) throw new HttpError(400, 'Seleccione un archivo.');
-    if (buf.length > MAX_ARCHIVO) throw new HttpError(413, 'El archivo supera 15 MB.');
-    const data = limpiar('documentos', { ...b, nombre: b.nombre || a.nombre });
-    const ruta = crypto.randomBytes(16).toString('hex');
-    fs.writeFileSync(path.join(FILES_DIR, ruta), buf);
-    data.archivo_nombre = String(a.nombre || 'archivo').replace(/[\\/\r\n"]/g, '_').slice(0, 200);
-    data.archivo_tipo = /^[\w.+-]+\/[\w.+-]+$/.test(a.tipo || '') ? a.tipo : 'application/octet-stream';
-    data.archivo_tamano = buf.length;
-    data.archivo_ruta = ruta;
-    const id = insertar('documentos', data);
-    log('crear', `documentos #${id}: ${data.nombre}`, ip, quien);
+    const id = guardarArchivo(a, { ...b, nombre: b.nombre || a.nombre });
+    log('crear', `documentos #${id}: ${obtener('documentos', id).nombre}`, ip, quien);
     return json(res, 200, publico('documentos', obtener('documentos', id)));
   }
   let m = p.match(/^\/api\/documentos\/(\d+)\/descargar$/);
@@ -1077,7 +1126,9 @@ async function api(req, res, url) {
   if (p === '/api/nomina' && method === 'POST') {
     const b = await readBody(req, 10000);
     const periodo = String(b.periodo || '');
-    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(periodo)) throw new HttpError(400, 'Periodo inválido (AAAA-MM).');
+    if (!nomina.RE_PERIODO.test(periodo)) throw new HttpError(400, 'Periodo inválido (AAAA-MM, o AAAA-MM-Q1 / AAAA-MM-Q2 para quincenas).');
+    const mensualYa = periodo.length > 7 ? db.prepare('SELECT 1 FROM nomina_periodos WHERE periodo = ?').get(periodo.slice(0, 7)) : db.prepare("SELECT 1 FROM nomina_periodos WHERE periodo LIKE ? AND periodo <> ?").get(periodo + '-Q%', periodo);
+    if (mensualYa) throw new HttpError(409, periodo.length > 7 ? `Ya existe la nómina mensual de ${periodo.slice(0, 7)}; elimínela para pagar ese mes por quincenas.` : `Ese mes ya se está pagando por quincenas.`);
     const pid = tx(() => {
       let per = db.prepare('SELECT * FROM nomina_periodos WHERE periodo = ?').get(periodo);
       if (per && per.estado === 'Pagada') throw new HttpError(409, 'Esa nómina ya está pagada. Reábrala para modificarla.');
@@ -1086,7 +1137,7 @@ async function api(req, res, url) {
         per = { id };
       }
       const emps = db.prepare('SELECT * FROM empleados WHERE tipo_contrato <> ? OR tipo_contrato IS NULL').all(HONORARIOS)
-        .filter((e) => nomina.diasDelPeriodo(e, periodo) > 0 && (e.estado !== 'Retirado' || (e.fecha_retiro && e.fecha_retiro.slice(0, 7) >= periodo)));
+        .filter((e) => nomina.diasDelPeriodo(e, periodo) > 0 && (e.estado !== 'Retirado' || (e.fecha_retiro && e.fecha_retiro >= nomina.rangoPeriodo(periodo).desde)));
       const ins = db.prepare("INSERT OR IGNORE INTO nomina_detalle (periodo_id, empleado_id, empleado, novedades, calculo) VALUES (?, ?, '{}', '{}', '{}')");
       for (const e of emps) ins.run(per.id, e.id);
       recalcularPeriodo(per.id);

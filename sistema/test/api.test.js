@@ -136,7 +136,7 @@ test('protección CSRF', async () => {
 });
 
 test('cobro pagado genera ingreso contable', async () => {
-  const t = await req('POST', '/api/r/terceros', { nombre: 'Cliente SAS', tipo: 'Cliente', identificacion: '800' });
+  const t = await req('POST', '/api/r/terceros', { nombre: 'Cliente SAS', tipo: 'Cliente', identificacion: 'CSA010101AB8' });
   assert.equal(t.status, 200);
   const f = await req('POST', '/api/r/facturas', { fecha: '2026-11-01', tercero_id: t.data.id, concepto: 'Desarrollo', subtotal: 1000000, iva_pct: '16', estado: 'Pendiente' });
   assert.equal(f.data.total, 1160000);
@@ -158,9 +158,9 @@ test('validaciones', async () => {
 });
 
 test('nómina: cálculo y pago', async () => {
-  const e = await req('POST', '/api/r/empleados', { nombres: 'Ana', apellidos: 'Gómez', documento: 'GOAA900101MDFMNN09', rfc: 'GOAA900101AB1', nss: '12345678901', cargo: 'Programadora', fecha_ingreso: '2025-01-01', tipo_contrato: 'Tiempo indeterminado', salario: 15000, estado: 'Activo' });
+  const e = await req('POST', '/api/r/empleados', { nombres: 'Ana', apellidos: 'Gómez', documento: 'GOAA900101MDFMNN03', rfc: 'GOAA900101AB8', nss: '12345678903', cargo: 'Programadora', fecha_ingreso: '2025-01-01', tipo_contrato: 'Tiempo indeterminado', salario: 15000, estado: 'Activo' });
   assert.equal(e.status, 200);
-  await req('POST', '/api/r/empleados', { nombres: 'Carlos', apellidos: 'Ruiz', documento: 'RUCC900101HDFZRR01', cargo: 'Artista', fecha_ingreso: '2025-01-01', tipo_contrato: 'Honorarios (servicios profesionales)', salario: 30000, estado: 'Activo' });
+  await req('POST', '/api/r/empleados', { nombres: 'Carlos', apellidos: 'Ruiz', documento: 'RUCC900101HDFZRR08', cargo: 'Artista', fecha_ingreso: '2025-01-01', tipo_contrato: 'Honorarios (servicios profesionales)', salario: 30000, estado: 'Activo' });
   const n = await req('POST', '/api/nomina', { periodo: '2026-11' });
   assert.equal(n.status, 200);
   assert.equal(n.data.detalle.length, 1, 'el de honorarios no entra a nómina');
@@ -169,7 +169,7 @@ test('nómina: cálculo y pago', async () => {
   assert.ok(c.isrRetenido > 0 && c.imssObrero > 0 && c.cuotasPatron > c.imssObrero);
   assert.equal(c.isn, 450, 'impuesto sobre nómina 3 %');
   assert.equal(c.neto, Math.round((15000 - c.isrRetenido - c.imssObrero) * 100) / 100);
-  assert.equal(n.data.detalle[0].empleado.rfc, 'GOAA900101AB1', 'la foto del empleado guarda el RFC');
+  assert.equal(n.data.detalle[0].empleado.rfc, 'GOAA900101AB8', 'la foto del empleado guarda el RFC');
   const nov = await req('PUT', `/api/nomina/${n.data.id}/detalle/${n.data.detalle[0].id}`, { dias: 15, he_dobles: 10, domingos: 1 });
   assert.equal(nov.data.detalle[0].calculo.dias, 15);
   assert.equal(nov.data.detalle[0].calculo.extrasDobles, 1250, '10 h × (500 / 8) × 2');
@@ -181,6 +181,22 @@ test('nómina: cálculo y pago', async () => {
   assert.ok(movs.some((m) => m.categoria.startsWith('6103')), 'ISN en su cuenta');
   await req('POST', `/api/nomina/${n.data.id}/reabrir`, {});
   assert.equal((await req('GET', '/api/r/movimientos')).data.filter((m) => m.origen === 'nomina').length, 0);
+});
+
+test('nómina quincenal', async () => {
+  const q1 = await req('POST', '/api/nomina', { periodo: '2026-10-Q1' });
+  assert.equal(q1.status, 200, JSON.stringify(q1.data));
+  const c = q1.data.detalle[0].calculo;
+  assert.equal(c.sueldo, 7500, 'media quincena de 15,000');
+  assert.ok(c.quincenal);
+  assert.equal(c.dias, 15);
+  const q2 = (await req('POST', '/api/nomina', { periodo: '2026-10-Q2' })).data;
+  assert.equal(q2.detalle[0].calculo.dias, 16, 'la 2.ª quincena de octubre tiene 16 días');
+  assert.equal(q2.detalle[0].calculo.sueldo, 7500);
+  assert.equal((await req('POST', '/api/nomina', { periodo: '2026-10' })).status, 409, 'no se mezclan mensual y quincenas');
+  assert.equal((await req('POST', '/api/nomina', { periodo: '2026-11-Q1' })).status, 409, 'noviembre ya es mensual');
+  assert.equal((await req('POST', '/api/nomina', { periodo: '2026-10-Q3' })).status, 400);
+  for (const p of [q1.data.id, q2.id]) assert.equal((await req('DELETE', `/api/nomina/${p}`)).status, 200);
 });
 
 test('documentos: subir y descargar', async () => {
@@ -382,7 +398,7 @@ test('respaldo automático y restauración', async () => {
 });
 
 test('vacaciones, prestaciones y liquidación', async () => {
-  const e = (await req('POST', '/api/r/empleados', { nombres: 'Pedro', apellidos: 'Lara', documento: 'LAPP900101HDFRDD01', rfc: 'LAPP900101AB2', nss: '11111111111', cargo: 'QA', fecha_ingreso: '2024-01-01', tipo_contrato: 'Tiempo indeterminado', salario: 15000, estado: 'Activo' })).data;
+  const e = (await req('POST', '/api/r/empleados', { nombres: 'Pedro', apellidos: 'Lara', documento: 'LAPP900101HDFRDD02', rfc: 'LAPP900101AB7', nss: '11111111115', cargo: 'QA', fecha_ingreso: '2024-01-01', tipo_contrato: 'Tiempo indeterminado', salario: 15000, estado: 'Activo' })).data;
   const v = await req('POST', '/api/r/vacaciones', { empleado_id: e.id, desde: '2026-12-21', hasta: '2027-01-08', estado: 'Aprobada' });
   assert.equal(v.data.dias_habiles, 13);
   assert.equal((await req('POST', '/api/r/vacaciones', { empleado_id: e.id, desde: '2026-12-25', hasta: '2026-12-20' })).status, 400);
@@ -421,7 +437,7 @@ test('vacaciones, prestaciones y liquidación', async () => {
   const fin = await req('GET', '/api/laboral/liquidacion?' + q('Renuncia voluntaria'));
   assert.equal(fin.status, 200);
   assert.equal(fin.data.tipo, 'Finiquito');
-  assert.equal(fin.data.empleado.rfc, 'LAPP900101AB2');
+  assert.equal(fin.data.empleado.rfc, 'LAPP900101AB7');
   assert.equal(fin.data.conceptos.length, 3, 'aguinaldo, vacaciones y prima vacacional');
   assert.equal((await req('GET', '/api/laboral/liquidacion?' + q('Terminación sin justa causa'))).status, 400, 'motivo de otro país');
   const l = await req('GET', '/api/laboral/liquidacion?' + q('Despido injustificado'));
@@ -433,7 +449,7 @@ test('vacaciones, prestaciones y liquidación', async () => {
 });
 
 test('cuentas por pagar, banco y presupuesto', async () => {
-  const prov = (await req('POST', '/api/r/terceros', { nombre: 'Hosting SAS', tipo: 'Proveedor', identificacion: '900111' })).data;
+  const prov = (await req('POST', '/api/r/terceros', { nombre: 'Hosting SAS', tipo: 'Proveedor', identificacion: 'HSA010101AB3' })).data;
   const c = await req('POST', '/api/r/cuentas_pagar', { tercero_id: prov.id, numero_factura: 'FE-99', concepto: 'Servidor multijugador', categoria: '6108 Servicios (internet, luz, hosting)', fecha: '2026-11-01', vencimiento: '2026-11-15', subtotal: 500000, iva: 80000, retencion: 20000 });
   assert.equal(c.status, 200);
   assert.equal(c.data.total, 560000);
@@ -457,8 +473,8 @@ test('cuentas por pagar, banco y presupuesto', async () => {
 
 test('portal del empleado: solo sus propios datos', async () => {
   const admin = cookie;
-  const yo = (await req('POST', '/api/r/empleados', { nombres: 'Sofía', apellidos: 'Díaz', documento: '555', cargo: 'Diseñadora', fecha_ingreso: '2024-01-01', tipo_contrato: 'Tiempo indeterminado', salario: 28000, estado: 'Activo', banco: 'BBVA México', numero_cuenta: '012180012345678901' })).data;
-  const otro = (await req('POST', '/api/r/empleados', { nombres: 'Tomás', apellidos: 'Gil', documento: '556', cargo: 'Programador', fecha_ingreso: '2024-01-01', tipo_contrato: 'Tiempo indeterminado', salario: 50000, estado: 'Activo' })).data;
+  const yo = (await req('POST', '/api/r/empleados', { nombres: 'Sofía', apellidos: 'Díaz', documento: 'DIAS900101MDFZFF07', cargo: 'Diseñadora', fecha_ingreso: '2024-01-01', tipo_contrato: 'Tiempo indeterminado', salario: 28000, estado: 'Activo', banco: 'BBVA México', numero_cuenta: '012180012345678909' })).data;
+  const otro = (await req('POST', '/api/r/empleados', { nombres: 'Tomás', apellidos: 'Gil', documento: 'GILT900101HDFLMM08', cargo: 'Programador', fecha_ingreso: '2024-01-01', tipo_contrato: 'Tiempo indeterminado', salario: 50000, estado: 'Activo' })).data;
   const vacOtro = (await req('POST', '/api/r/vacaciones', { empleado_id: otro.id, desde: '2027-02-01', hasta: '2027-02-05', estado: 'Solicitada' })).data;
   await req('POST', '/api/r/tareas', { titulo: 'Diseñar íconos', responsable_id: yo.id, estado: 'Pendiente' });
   await req('POST', '/api/usuarios', { nombre: 'Sofía Díaz', usuario: 'sofia', empleado_id: yo.id, rol: 'Personalizado', permisos: {}, clave: 'Temporal123x' });
@@ -468,7 +484,7 @@ test('portal del empleado: solo sus propios datos', async () => {
   await req('POST', '/api/cambiar-clave', { actual: 'Temporal123x', nueva: 'SofiaClave2026' });
   const d = (await req('GET', '/api/portal')).data;
   assert.equal(d.empleado.id, yo.id);
-  assert.equal(d.empleado.numero_cuenta, '•••• 8901', 'la cuenta se muestra enmascarada');
+  assert.equal(d.empleado.numero_cuenta, '•••• 8909', 'la cuenta se muestra enmascarada');
   assert.equal(d.tareas.length, 1);
   assert.ok(d.vacaciones.saldo.ganados > 0);
   assert.equal((await req('GET', '/api/r/empleados')).status, 403, 'sin permiso al módulo de empleados');
@@ -481,14 +497,14 @@ test('portal del empleado: solo sus propios datos', async () => {
   // Datos: solo los de contacto
   await req('PUT', '/api/portal/datos', { telefono: '3001234567', salario: 99999999, cargo: 'Gerente' });
   // Cambio de cuenta: crea tarea, no cambia la cuenta
-  assert.equal((await req('POST', '/api/portal/cambio-cuenta', { banco: 'Nu México', numero_cuenta: '638180000123456789' })).status, 200);
+  assert.equal((await req('POST', '/api/portal/cambio-cuenta', { banco: 'Nu México', numero_cuenta: '638180000123456784' })).status, 200);
   assert.equal((await req('PUT', `/api/portal/tareas/999999`, { estado: 'Hecha' })).status, 404);
   cookie = admin;
   const e2 = (await req('GET', `/api/r/empleados/${yo.id}`)).data;
   assert.equal(e2.telefono, '3001234567');
   assert.equal(e2.salario, 28000, 'no puede cambiar su salario');
   assert.equal(e2.cargo, 'Diseñadora');
-  assert.equal(e2.numero_cuenta, '012180012345678901', 'la cuenta no cambia sin verificación');
+  assert.equal(e2.numero_cuenta, '012180012345678909', 'la cuenta no cambia sin verificación');
   assert.ok((await req('GET', '/api/r/tareas')).data.some((t) => t.titulo.includes('cuenta bancaria de Sofía')));
   // Usuario sin empleado vinculado
   cookie = '';
@@ -625,7 +641,7 @@ test('Stripe y tienda del servidor del juego', async () => {
 
 test('rentabilidad por juego con horas registradas', async () => {
   const jx = (await req('POST', '/api/r/juegos', { nombre: 'Proyecto X', plataforma: 'PC', estado: 'En desarrollo' })).data;
-  const a = (await req('POST', '/api/r/empleados', { nombres: 'Rita', apellidos: 'Horas', documento: '9001', cargo: 'Dev', fecha_ingreso: '2025-01-01', tipo_contrato: 'Tiempo indeterminado', salario: 40000, estado: 'Activo' })).data;
+  const a = (await req('POST', '/api/r/empleados', { nombres: 'Rita', apellidos: 'Horas', documento: 'HORR900101MDFRTT08', cargo: 'Dev', fecha_ingreso: '2025-01-01', tipo_contrato: 'Tiempo indeterminado', salario: 40000, estado: 'Activo' })).data;
   await req('POST', '/api/r/horas', { fecha: '2026-09-10', empleado_id: a.id, juego_id: jx.id, horas: 60, actividad: 'Programación' });
   await req('POST', '/api/r/horas', { fecha: '2026-09-11', empleado_id: a.id, horas: 40, actividad: 'Administración' });
   const nom = (await req('POST', '/api/nomina', { periodo: '2026-09' })).data;
@@ -767,7 +783,7 @@ test('búsqueda global respeta los permisos', async () => {
   const admin = cookie;
   const r = (await req('GET', '/api/buscar?q=Rita')).data;
   assert.ok(r.resultados.some((x) => x.recurso === 'empleados'), JSON.stringify(r).slice(0, 300));
-  assert.ok((await req('GET', '/api/buscar?q=900111')).data.resultados.some((x) => x.recurso === 'terceros'), 'busca por NIT');
+  assert.ok((await req('GET', '/api/buscar?q=HSA010101')).data.resultados.some((x) => x.recurso === 'terceros'), 'busca por RFC');
   assert.equal((await req('GET', '/api/buscar?q=a')).status, 400);
   assert.equal((await req('GET', '/api/buscar?q=%25%25')).data.resultados.length, 0, 'el % se busca literal');
   // Un usuario de Marketing no ve empleados ni contabilidad en la búsqueda
@@ -780,6 +796,145 @@ test('búsqueda global respeta los permisos', async () => {
   assert.ok(!m.resultados.some((x) => ['empleados', 'movimientos', 'horas', 'prestaciones'].includes(x.recurso)));
   cookie = admin;
   ctx.db.prepare('DELETE FROM intentos').run();
+});
+
+test('validación de RFC, CURP, NSS, CLABE y código postal', async () => {
+  const v = require('../validar');
+  // Casos reales y de ejemplo con dígito verificador conocido
+  for (const r of ['SAT970701NN3', 'IMS421231I45', 'BBA830831LJ2', 'GODE561231GR8', 'XAXX010101000']) assert.equal(v.rfc(r), null, r);
+  assert.ok(v.rfc('SAT970701NN4'), 'dígito equivocado');
+  assert.ok(v.rfc('SAT971301NN3'), 'mes 13');
+  for (const c of ['HEGG560427MVZRRL04', 'MAPR920814HDFRRN04']) assert.equal(v.curp(c), null, c);
+  assert.ok(v.curp('HEGG560427MVZRRL05'));
+  assert.ok(v.curp('HEGG560427MXXRRL04'), 'entidad inexistente');
+  assert.equal(v.nss('12345678903'), null);
+  assert.ok(v.nss('12345678901'));
+  assert.equal(v.clabe('012180012345678909'), null);
+  assert.ok(v.clabe('012180012345678901'));
+  assert.equal(v.bancoDeClabe('638180000123456784'), 'Nu México');
+  assert.equal(v.cuentaDeposito('4111111111111111'), null, 'tarjeta de 16 dígitos (Luhn)');
+  // En la API
+  const mal = await req('POST', '/api/r/empleados', { nombres: 'X', apellidos: 'Y', documento: 'HEGG560427MVZRRL05', cargo: 'QA', fecha_ingreso: '2025-01-01', salario: 10000, estado: 'Activo' });
+  assert.equal(mal.status, 400);
+  assert.match(mal.data.error, /CURP/);
+  const ok = await req('POST', '/api/r/empleados', { nombres: 'Gabriela', apellidos: 'Hernández', documento: ' hegg560427mvzrrl04 ', rfc: 'HEGG560427AB' + v.digitoRFC('HEGG560427AB0'), cargo: 'QA', fecha_ingreso: '2025-01-01', salario: 10000, estado: 'Activo', numero_cuenta: '0721 8000 0123 4567 8' + '' });
+  assert.equal(ok.status, 400, 'CLABE mal escrita');
+  const cl = (b) => { for (let d = 0; d < 10; d++) if (!v.clabe(b + d)) return b + d; };
+  const ok2 = await req('POST', '/api/r/empleados', { nombres: 'Gabriela', apellidos: 'Hernández', documento: ' hegg560427mvzrrl04 ', cargo: 'QA', fecha_ingreso: '2025-01-01', salario: 10000, estado: 'Activo', numero_cuenta: cl('07218000012345678') });
+  assert.equal(ok2.status, 200, JSON.stringify(ok2.data));
+  assert.equal(ok2.data.documento, 'HEGG560427MVZRRL04', 'se guarda en mayúsculas y sin espacios');
+  assert.equal(ok2.data.banco, 'Banorte', 'el banco se deduce de la CLABE');
+  const fechaMal = await req('PUT', `/api/r/empleados/${ok2.data.id}`, { rfc: 'HEGG570427AB' + v.digitoRFC('HEGG570427AB0') });
+  assert.match(fechaMal.data.error || '', /fecha del RFC/);
+  assert.equal((await req('POST', '/api/r/terceros', { nombre: 'Malo', tipo: 'Cliente', identificacion: 'ABC123' })).status, 400);
+  assert.equal((await req('POST', '/api/r/terceros', { nombre: 'Studio US', tipo: 'Cliente', tipo_doc: 'Extranjero (sin RFC)', identificacion: '12-3456789', pais: 'Estados Unidos', codigo_postal: '94105-1234' })).status, 200, 'extranjeros sin RFC ni CP mexicano');
+  assert.equal((await req('PUT', '/api/config', { nit: 'ICC250101AB0' })).status, 400, 'RFC de la empresa inválido');
+  assert.equal((await req('PUT', '/api/config', { nit: 'icc250101ab9', codigo_postal: '06600' })).data.nit, 'ICC250101AB9');
+});
+
+
+test('impuestos del mes: ISR provisional, IVA, nómina y deducibilidad', async () => {
+  // Año aislado para no mezclar con otras pruebas
+  const mk = (o) => req('POST', '/api/r/movimientos', { tipo: 'Gasto', categoria: '6199 Diversos', medio_pago: 'Transferencia', ...o });
+  assert.equal((await req('POST', '/api/r/movimientos', { fecha: '2031-01-20', tipo: 'Ingreso', categoria: '4101 Venta de juegos y apps', descripcion: 'Ventas enero', valor: 100000, iva: 16000 })).status, 200);
+  assert.equal((await req('POST', '/api/r/movimientos', { fecha: '2031-02-10', tipo: 'Ingreso', categoria: '4101 Venta de juegos y apps', descripcion: 'Ventas febrero', valor: 50000, iva: 8000 })).status, 200);
+  const uuid = 'a1b2c3d4-e5f6-4a5b-8c9d-0e1f2a3b4c5d';
+  assert.equal((await mk({ fecha: '2031-02-11', descripcion: 'Hosting', valor: 10000, iva: 1600, folio_fiscal: uuid })).data.folio_fiscal, uuid.toUpperCase());
+  const sinCfdi = (await mk({ fecha: '2031-02-12', descripcion: 'Papelería', valor: 1000, iva: 160 })).data;
+  await mk({ fecha: '2031-02-13', descripcion: 'Mobiliario en efectivo', valor: 3000, iva: 480, medio_pago: 'Efectivo', folio_fiscal: uuid });
+  assert.equal((await mk({ fecha: '2031-02-14', descripcion: 'X', valor: 1, folio_fiscal: '123' })).status, 400, 'UUID inválido');
+
+  // Sin coeficiente (primer año): no hay pago provisional
+  let r = (await req('GET', '/api/impuestos?mes=2031-02')).data;
+  assert.equal(r.isr.pago, 0);
+  assert.ok(r.isr.sinCoeficiente);
+  assert.equal(r.fechaLimite, '2031-03-18', 'el 17 de marzo de 2031 es el tercer lunes (festivo) → día 18');
+  assert.equal(r.iva.trasladado, 8000);
+  assert.equal(r.iva.acreditable, 1600, 'solo el IVA de gastos con CFDI y sin efectivo > $2,000');
+  assert.equal(r.iva.saldo, 6400);
+  assert.equal(r.deducibilidad.revisar.length, 2);
+  assert.deepEqual(r.deducibilidad.revisar.find((x) => x.id === sinCfdi.id).motivos, ['sin_cfdi']);
+  assert.deepEqual(r.deducibilidad.revisar.find((x) => x.id !== sinCfdi.id).motivos, ['efectivo']);
+
+  // Con coeficiente 0.2: enero 100,000 × 0.2 × 30 % = 6,000; febrero acumulado 150,000 → 9,000 − 6,000 = 3,000
+  assert.equal((await req('PUT', '/api/config', { coeficiente_utilidad: '1.5' })).status, 400);
+  await req('PUT', '/api/config', { coeficiente_utilidad: '0.2' });
+  assert.equal((await req('GET', '/api/impuestos?mes=2031-01')).data.isr.pago, 6000);
+  r = (await req('GET', '/api/impuestos?mes=2031-02')).data;
+  assert.equal(r.isr.ingresosAcumulados, 150000);
+  assert.equal(r.isr.pagosPrevios, 6000);
+  assert.equal(r.isr.pago, 3000);
+  assert.equal(r.pagos[0].monto, 3000);
+  assert.ok(r.pagos.some((x) => /bimestre febrero–marzo|bimestre enero–febrero/.test(x.concepto)), 'febrero es mes de pago bimestral');
+  assert.equal(r.total, Math.round((3000 + 6400) * 100) / 100);
+  assert.equal((await req('GET', '/api/impuestos?mes=2031-13')).status, 400);
+  await req('PUT', '/api/config', { coeficiente_utilidad: '0' });
+});
+
+test('activos fijos: depreciación fiscal y baja', async () => {
+  const { depreciacion } = require('../mod-activos');
+  // Laptop de 36,000 comprada el 15-mar-2026 al 30 %: 900 al mes desde abril → 9 meses en 2026 = 8,100
+  const lap = (await req('POST', '/api/r/activos', { nombre: 'Laptop de desarrollo', tipo: 'Equipo de cómputo y periféricos (30 %)', fecha_adquisicion: '2026-03-15', costo: 36000, iva: 5760, numero_serie: 'SN-1', folio_fiscal: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' })).data;
+  assert.equal(lap.folio_fiscal, 'AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE');
+  const auto = (await req('POST', '/api/r/activos', { nombre: 'Camioneta', tipo: 'Automóviles (25 %)', fecha_adquisicion: '2026-01-10', costo: 400000 })).data;
+  let r = (await req('GET', '/api/activos/depreciacion?anio=2026')).data;
+  const l = r.activos.find((a) => a.id === lap.id), a = r.activos.find((x) => x.id === auto.id);
+  assert.equal(l.mensual, 900);
+  assert.equal(l.deduccionAnio, 8100);
+  assert.equal(l.pendienteAlCierre, 27900);
+  assert.equal(a.moi, 175000, 'tope de $175,000 para automóviles');
+  assert.equal(a.noDeducible, 225000);
+  assert.equal(a.deduccionAnio, Math.round(175000 * 0.25 / 12 * 11 * 100) / 100, 'de febrero a diciembre');
+  // En 2029 termina de depreciarse (40 meses en total)
+  r = (await req('GET', '/api/activos/depreciacion?anio=2029')).data;
+  const l29 = r.activos.find((x) => x.id === lap.id);
+  assert.equal(l29.acumuladaAlCierre, 36000);
+  assert.equal(l29.pendienteAlCierre, 0);
+  // Baja: lo pendiente se deduce ese año
+  const baja = depreciacion({ tipo: 'Equipo de cómputo y periféricos (30 %)', costo: 36000, fecha_adquisicion: '2026-03-15', estado: 'Dado de baja', fecha_baja: '2027-06-20' }, 2027 * 12 + 11);
+  assert.equal(baja.acumulada, 36000);
+  assert.equal((await req('PUT', `/api/r/activos/${lap.id}`, { estado: 'Dado de baja', fecha_baja: '2025-01-01' })).status, 400, 'baja antes de la compra');
+  // Asignación al trabajador → fecha de entrega automática
+  const emp = (await req('GET', '/api/r/empleados')).data[0];
+  const asig = (await req('PUT', `/api/r/activos/${lap.id}`, { empleado_id: emp.id })).data;
+  assert.ok(asig.fecha_asignacion);
+});
+
+test('reembolsos: solicitud desde el portal, aprobación y pago', async () => {
+  const admin = cookie;
+  const emp = (await req('POST', '/api/r/empleados', { nombres: 'Lucía', apellidos: 'Reyes', documento: 'REML900101MDFYCC0' + require('../validar').digitoCURP('REML900101MDFYCC0'), cargo: 'Artista', fecha_ingreso: '2024-01-01', salario: 20000, estado: 'Activo' }));
+  assert.equal(emp.status, 200, JSON.stringify(emp.data));
+  const u = await req('POST', '/api/usuarios', { nombre: 'Lucía Reyes', usuario: 'lucia', rol: 'Personalizado', permisos: {}, empleado_id: emp.data.id, clave: 'Temporal123x' });
+  assert.equal(u.status, 200, JSON.stringify(u.data));
+  cookie = '';
+  await req('POST', '/api/login', { numero: '901234567-8', usuario: 'lucia', clave: 'Temporal123x' });
+  await req('POST', '/api/cambiar-clave', { actual: 'Temporal123x', nueva: 'LuciaClave2026' });
+  assert.equal((await req('POST', '/api/portal/reembolsos', { concepto: 'Plugin', monto: 0 })).status, 400);
+  assert.equal((await req('POST', '/api/portal/reembolsos', { concepto: 'Plugin', monto: 100, folio_fiscal: 'malo' })).status, 400);
+  const sol = await req('POST', '/api/portal/reembolsos', { fecha: '2026-11-03', concepto: 'Licencia de plugin para Unity', proveedor: 'Asset Store', monto: 1160, iva: 160, medio_pago: 'Tarjeta',
+    archivo: { nombre: 'ticket.pdf', tipo: 'application/pdf', datos: Buffer.from('%PDF-1.4 ticket').toString('base64') } });
+  assert.equal(sol.status, 200, JSON.stringify(sol.data));
+  assert.equal(sol.data.estado, 'Solicitado');
+  assert.ok(sol.data.documento_id, 'el comprobante se guarda en Documentos');
+  const portal = (await req('GET', '/api/portal')).data;
+  assert.equal(portal.reembolsos.length, 1);
+  assert.equal((await req('GET', '/api/r/reembolsos')).status, 403, 'el trabajador no ve los de otros');
+  cookie = admin;
+  const id = sol.data.id;
+  assert.equal((await req('PUT', `/api/r/reembolsos/${id}`, { estado: 'Aprobado' })).data.estado, 'Aprobado');
+  const pag = (await req('PUT', `/api/r/reembolsos/${id}`, { estado: 'Pagado' })).data;
+  assert.ok(pag.movimiento_id && pag.fecha_pago);
+  const mov = (await req('GET', `/api/r/movimientos/${pag.movimiento_id}`)).data;
+  assert.equal(mov.valor, 1000);
+  assert.equal(mov.iva, 160);
+  assert.equal(mov.origen, 'reembolso');
+  assert.match(mov.descripcion, /Reembolso a Lucía Reyes/);
+  // Sin CFDI aparece en la revisión de deducibilidad del mes
+  const mes = mov.fecha.slice(0, 7);
+  assert.ok((await req('GET', `/api/impuestos?mes=${mes}`)).data.deducibilidad.revisar.some((x) => x.id === mov.id));
+  // Reabrir: se borra el movimiento
+  await req('PUT', `/api/r/reembolsos/${id}`, { estado: 'Aprobado' });
+  assert.equal((await req('GET', `/api/r/movimientos/${pag.movimiento_id}`)).status, 404);
 });
 
 test('cambio de contraseña y bloqueo por intentos', async () => {

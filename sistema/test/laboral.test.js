@@ -110,3 +110,25 @@ test('horas extra, prima dominical y días pagados', () => {
   assert.equal(c.primaDominical, 200, '25 % de 400 por 2 domingos');
   assert.ok(c.gravable < c.percepciones, 'parte exenta de extras y prima dominical');
 });
+
+test('nómina quincenal: tarifa proporcional y suma igual al mes', () => {
+  const r1 = N.rangoPeriodo('2026-07-Q1'), r2 = N.rangoPeriodo('2026-07-Q2');
+  assert.deepEqual([r1.desde, r1.hasta, r1.diasCal], ['2026-07-01', '2026-07-15', 15]);
+  assert.deepEqual([r2.desde, r2.hasta, r2.diasCal], ['2026-07-16', '2026-07-31', 16]);
+  assert.equal(N.rangoPeriodo('2026-02-Q2').diasCal, 13);
+  assert.ok(!N.RE_PERIODO.test('2026-07-Q3') && N.RE_PERIODO.test('2026-07'));
+  const emp = { salario: 20000, fecha_ingreso: '2020-01-01' };
+  const mes = N.calcular(emp, {}, CFG, '2026-06');
+  const q1 = N.calcular(emp, {}, CFG, '2026-06-Q1'), q2 = N.calcular(emp, {}, CFG, '2026-06-Q2');
+  assert.equal(mes.isr, 2383.65);
+  assert.equal(q1.sueldo, 10000, 'quincena completa = medio sueldo');
+  assert.equal(q1.isr, 1204.25, 'tarifa del art. 96 × 15/30.4');
+  assert.ok(q1.quincenal && !mes.quincenal);
+  assert.ok(Math.abs(q1.imssObrero + q2.imssObrero - mes.imssObrero) < 0.05, 'el IMSS de las dos quincenas suma el del mes');
+  // Subsidio proporcional para sueldos bajos
+  const bajo = N.calcular({ salario: 11000, fecha_ingreso: '2020-01-01' }, {}, CFG, '2026-06-Q1');
+  assert.ok(bajo.subsidio > 0 && bajo.subsidio <= 535.65 * 15.2 / 30.4 + 0.01);
+  // Ingreso a mitad de la segunda quincena
+  const nuevo = N.diasDelPeriodo({ fecha_ingreso: '2026-06-21' }, '2026-06-Q2');
+  assert.equal(nuevo, 10);
+});

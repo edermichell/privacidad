@@ -5,6 +5,7 @@ module.exports = function (ctx) {
 
   ctx.HOOKS.cuentas_pagar = {
     before(data, previo) {
+      if (data.folio_fiscal) { data.folio_fiscal = ctx.validar.mayus(data.folio_fiscal); const e = previo && previo.folio_fiscal === data.folio_fiscal ? null : ctx.validar.uuidCfdi(data.folio_fiscal); if (e) throw new HttpError(400, e); }
       const m = { ...(previo || {}), ...data };
       data.total = Math.round(((Number(m.subtotal) || 0) + (Number(m.iva) || 0) - (Number(m.retencion) || 0)) * 100) / 100;
       if (m.estado === 'Pagada' && !m.fecha_pago) data.fecha_pago = hoy();
@@ -14,7 +15,7 @@ module.exports = function (ctx) {
       ctx.vincularMovimiento('cuentas_pagar', c, c.estado === 'Pagada', () => ({
         fecha: c.fecha_pago || hoy(), tipo: 'Gasto', categoria: c.categoria, descripcion: `${c.concepto}${c.numero_factura ? ` (factura ${c.numero_factura})` : ''}`.slice(0, 300),
         tercero_id: c.tercero_id, valor: c.subtotal, iva: c.iva || 0, retencion: c.retencion || 0, medio_pago: c.medio_pago || 'Transferencia',
-        comprobante: c.numero_factura || `CxP-${c.id}`, documento_id: c.documento_id || null, origen: 'cuentas_pagar',
+        comprobante: c.numero_factura || `CxP-${c.id}`, folio_fiscal: c.folio_fiscal || null, documento_id: c.documento_id || null, origen: 'cuentas_pagar',
       }));
     },
     remove(row) { if (row.movimiento_id) db.prepare('DELETE FROM movimientos WHERE id = ?').run(row.movimiento_id); },

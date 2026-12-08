@@ -33,6 +33,8 @@ module.exports = function (ctx) {
         prestaciones: db.prepare("SELECT id, tipo, periodo, fecha, valor, estado, fecha_pago FROM prestaciones WHERE empleado_id = ? AND estado <> 'Anulada' ORDER BY fecha DESC").all(e.id),
         horas: db.prepare('SELECT h.id, h.fecha, h.horas, h.actividad, h.nota, h.juego_id, j.nombre juego FROM horas h LEFT JOIN juegos j ON j.id = h.juego_id WHERE h.empleado_id = ? AND h.fecha >= ? ORDER BY h.fecha DESC, h.id DESC').all(e.id, new Date(Date.now() - 35 * 864e5).toISOString().slice(0, 10)),
         tareas: db.prepare("SELECT id, titulo, categoria, fecha_limite, prioridad, estado, detalle FROM tareas WHERE responsable_id = ? ORDER BY estado = 'Hecha', fecha_limite").all(e.id),
+        reembolsos: db.prepare('SELECT id, fecha, concepto, monto, estado, fecha_pago, nota FROM reembolsos WHERE empleado_id = ? ORDER BY fecha DESC, id DESC LIMIT 30').all(e.id),
+        activos: db.prepare("SELECT nombre, marca_modelo, numero_serie, fecha_asignacion FROM activos WHERE empleado_id = ? AND estado != 'Dado de baja' ORDER BY fecha_asignacion").all(e.id),
       }), true;
     }
 
@@ -41,6 +43,7 @@ module.exports = function (ctx) {
       const cambios = Object.fromEntries(EDITABLES.filter((k) => b[k] !== undefined).map((k) => [k, b[k]]));
       const data = ctx.limpiar('empleados', cambios, e);
       for (const k of Object.keys(data)) if (!EDITABLES.includes(k)) delete data[k];
+      if (data.codigo_postal !== undefined) ctx.HOOKS.empleados.before(data, e);
       actualizar('empleados', e.id, data);
       log('editar', `Portal: ${e.nombres} actualizó sus datos de contacto`, ip, quien);
       return json(res, 200, { ok: true }), true;
@@ -49,8 +52,11 @@ module.exports = function (ctx) {
     // Cambiar la cuenta bancaria NO se hace directo (evita desvíos de salario si roban una contraseña): se crea una tarea para RR. HH.
     if (p === '/api/portal/cambio-cuenta' && method === 'POST') {
       const b = await readBody(req, 5000);
-      const banco = String(b.banco || '').trim().slice(0, 80), tipo = String(b.tipo_cuenta || '').trim().slice(0, 40), num = String(b.numero_cuenta || '').replace(/[^\d-]/g, '').slice(0, 40);
-      if (!banco || num.length < 4) throw new HttpError(400, 'Indique el banco y el número de cuenta.');
+      const num = ctx.validar.soloDigitos(b.numero_cuenta).slice(0, 40), tipo = String(b.tipo_cuenta || '').trim().slice(0, 40);
+      const errCta = ctx.validar.cuentaDeposito(num);
+      if (errCta) throw new HttpError(400, errCta);
+      const banco = (String(b.banco || '').trim() || ctx.validar.bancoDeClabe(num)).slice(0, 80);
+      if (!banco) throw new HttpError(400, 'Indique el banco.');
       insertar('tareas', { titulo: `Verificar cambio de cuenta bancaria de ${e.nombres} ${e.apellidos}`.slice(0, 300), categoria: 'Laboral (IMSS / INFONAVIT)', prioridad: 'Alta', estado: 'Pendiente', fecha_limite: hoy(),
         detalle: `Solicitado desde el portal por el usuario «${yo.usuario}».\nNuevo banco: ${banco}\nTipo: ${tipo}\nNúmero: ${num}\n\nAntes de cambiarla, confirme con la persona por teléfono o en persona y pida un estado de cuenta donde aparezca la CLABE.` });
       log('editar', `Portal: ${e.nombres} solicitó cambio de cuenta bancaria`, ip, quien);
