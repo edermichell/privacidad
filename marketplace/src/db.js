@@ -549,6 +549,15 @@ const MIGRATIONS = [
   -- Meta de ventas del mes que se pone cada vendedor (centavos; NULL = sin meta).
   ALTER TABLE users ADD COLUMN sales_goal INTEGER;
   `,
+  `
+  -- Cada suscripción push queda ligada a la sesión que la activó (hash del token): al cerrarse,
+  -- revocarse o vencer esa sesión, el dispositivo deja de recibir avisos de la cuenta.
+  ALTER TABLE push_subscriptions ADD COLUMN session TEXT;
+  CREATE INDEX push_session ON push_subscriptions(session);
+  CREATE TRIGGER sessions_drop_push AFTER DELETE ON sessions BEGIN
+    DELETE FROM push_subscriptions WHERE session = OLD.token;
+  END;
+  `,
 ];
 
 function migrate(raw) {

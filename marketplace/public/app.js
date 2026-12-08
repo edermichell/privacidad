@@ -2900,7 +2900,8 @@
           <div class="row" style="margin-top:8px;font-size:18px"><span class="grow">Neto para ti</span><b>${money(t.net)}</b></div>
           ${t.refunded ? `<div class="row small"><span class="grow muted">Reembolsado (no incluido)</span><span>${money(t.refunded)}</span></div>` : ''}</div>
         ${t.invoicesPending ? `<div class="notice warn" style="margin-top:10px">🧾 Tienes ${t.invoicesPending} factura${t.invoicesPending === 1 ? '' : 's'} por emitir este mes.</div>` : ''}
-        <button class="btn primary block" id="stp" style="margin-top:12px" ${data.orders.length ? '' : 'disabled'}>🖨️ Imprimir o guardar PDF</button>`;
+        <button class="btn primary block" id="stp" style="margin-top:12px" ${data.orders.length ? '' : 'disabled'}>🖨️ Imprimir o guardar PDF</button>
+        ${data.orders.length ? `<a class="btn ghost block" id="stcsv" style="margin-top:8px" href="/api/seller/statement.csv?month=${esc(data.month)}" download>📊 Descargar para Excel (CSV)</a>` : ''}`;
       const pb = $('#stp', s.el);
       if (pb) pb.onclick = () => printDoc(`<div class="slip doc">
         <div class="slip-h"><b>Remate Live · Estado de cuenta</b><span style="text-transform:capitalize">${esc(data.label)}</span></div>
@@ -3978,7 +3979,7 @@
         if (location.hash === to) router(); else go(to);
       } catch (err) { fail(err); }
     };
-    $('#fpo').onclick = async () => { try { await api('POST', '/api/auth/logout'); } catch { /* ya salió */ } state.me = null; updateBadges(); go('#/entrar'); };
+    $('#fpo').onclick = async () => { await signOut(); go('#/entrar'); };
   }
 
   // ─────────── Vende en Remate Live (atraer vendedores) ───────────
@@ -4141,24 +4142,106 @@
     if (!requireLogin()) return;
     const labels = { available: 'Disponibles', in_auction: 'En subasta', sold: 'Agotados', archived: 'Archivados' };
     const items = await api('GET', `/api/listings?mine=1&status=${listingsTab}`);
-    view.innerHTML = `${pageHead('Listados', `<button class="btn ghost sm" id="imp">📥 Importar</button><a class="btn primary sm" href="#/tienda/publicar">${I.plus}Nueva</a>`)}
+    const canSelect = listingsTab !== 'in_auction' && items.length > 0;
+    view.innerHTML = `${pageHead('Listados', `${canSelect ? '<button class="btn ghost sm icon-sel" id="selmode" aria-pressed="false" aria-label="Seleccionar varias" title="Seleccionar varias">☑︎</button>' : ''}<button class="btn ghost sm icon-sel" id="imp" aria-label="Importar desde CSV" title="Importar desde CSV">📥</button><a class="btn primary sm" href="#/tienda/publicar">${I.plus}Nueva</a>`)}
       <div class="chips">${Object.entries(labels).map(([k, l]) => `<button class="chip ${k === listingsTab ? 'on' : ''}" data-t="${k}">${l}</button>`).join('')}</div>
-      <div class="section">${items.length ? `<div class="list">${items.map((l) => `<div class="item"><a class="thumb" href="#/p/${l.id}" aria-label="${esc(l.title)}">${thumb(l.image)}</a>
+      <div class="section">${items.length ? `<div class="list" id="mylist">${items.map((l) => `<div class="item" data-id="${l.id}">
+        <input type="checkbox" class="check bulk-ck" data-ck="${l.id}" aria-label="Seleccionar ${esc(l.title)}">
+        <a class="thumb" href="#/p/${l.id}" aria-label="${esc(l.title)}">${thumb(l.image)}</a>
         <div class="grow"><div class="t ellipsis">${esc(l.title)}</div><div class="small muted">${l.allowBuyNow ? money(l.price) : 'Solo subasta'} · inicia ${money(l.startBid)} · ${l.quantity} disp.</div></div>
         ${l.status !== 'in_auction' ? `<a class="btn ghost sm" href="#/tienda/publicar/${l.id}">Editar</a>` : '<span class="pill live">EN SUBASTA</span>'}
         <button class="btn ghost sm" data-dup="${l.id}" aria-label="Duplicar" title="Duplicar">⧉</button>
-        ${l.status === 'available' ? `<button class="btn ghost sm" data-arch="${l.id}" aria-label="Archivar">${I.close}</button>` : ''}</div>`).join('')}</div>`
-        : empty('Sin publicaciones en esta lista', I.list)}</div>`;
+        ${l.status === 'available' ? `<button class="btn ghost sm" data-arch="${l.id}" aria-label="Archivar">${I.close}</button>` : ''}
+        ${l.status === 'archived' ? `<button class="btn ghost sm" data-rest="${l.id}" aria-label="Restaurar" title="Restaurar">↩︎</button>` : ''}</div>`).join('')}</div>`
+        : empty('Sin publicaciones en esta lista', I.list)}</div>
+      <div class="bulk-bar" id="bulk" hidden role="toolbar" aria-label="Acciones en lote">
+        <label class="bulk-all"><input type="checkbox" class="check" id="ckall"> <span id="bulkn">0</span></label>
+        <div class="grow"></div>
+        ${listingsTab === 'archived' ? '<button class="btn primary sm" data-bulk="restore">↩︎ Restaurar</button>' : '<button class="btn ghost sm" data-bulk="archive">Archivar</button>'}
+        <button class="btn primary sm" data-bulk="price">% Precio</button></div>`;
     bindBack();
     $$('.chips .chip').forEach((b) => { b.onclick = () => { listingsTab = b.dataset.t; pageMyListings(); }; });
     $$('[data-arch]').forEach((b) => { b.onclick = async () => {
-      if (!(await confirmSheet('¿Archivar publicación?', 'Dejará de mostrarse en tu tienda.', 'Archivar'))) return;
+      if (!(await confirmSheet('¿Archivar publicación?', 'Dejará de mostrarse en tu tienda. Puedes restaurarla desde Archivados.', 'Archivar'))) return;
       try { await api('DELETE', `/api/listings/${b.dataset.arch}`); pageMyListings(); } catch (e) { fail(e); }
+    }; });
+    $$('[data-rest]').forEach((b) => { b.onclick = async () => {
+      try { await api('POST', '/api/listings/bulk', { ids: [Number(b.dataset.rest)], action: 'restore' }); toast('↩︎ Publicación restaurada', 'ok'); pageMyListings(); } catch (e) { fail(e); }
     }; });
     $$('[data-dup]').forEach((b) => { b.onclick = async () => {
       try { const n = await api('POST', `/api/listings/${b.dataset.dup}/duplicate`); toast('⧉ Publicación duplicada: ajusta lo que cambie', 'ok'); go(`#/tienda/publicar/${n.id}`); } catch (e) { fail(e); }
     }; });
     $('#imp').onclick = () => importSheet(() => { listingsTab = 'available'; pageMyListings(); });
+    if (canSelect) bindBulk(items);
+  }
+
+  /** Modo selección de "Listados": casillas, barra inferior y acciones en lote. */
+  function bindBulk(items) {
+    const list = $('#mylist'); const bar = $('#bulk'); const btn = $('#selmode');
+    const picked = () => $$('.bulk-ck:checked', list).map((c) => Number(c.dataset.ck));
+    const sync = () => {
+      const n = picked().length;
+      $('#bulkn').textContent = n ? pl(n, 'seleccionada', 'seleccionadas') : 'Todas';
+      $('#ckall').checked = n === items.length;
+      $('#ckall').indeterminate = n > 0 && n < items.length;
+      $$('[data-bulk]', bar).forEach((b) => { b.disabled = !n; });
+      $$('.item', list).forEach((it) => it.classList.toggle('picked', $('.bulk-ck', it).checked));
+    };
+    const setMode = (on) => {
+      list.classList.toggle('selecting', on); bar.hidden = !on; document.body.classList.toggle('has-bulk', on);
+      btn.textContent = on ? 'Listo' : '☑︎'; btn.setAttribute('aria-pressed', String(on));
+      if (!on) $$('.bulk-ck', list).forEach((c) => { c.checked = false; });
+      sync();
+    };
+    btn.onclick = () => setMode(bar.hidden);
+    list.addEventListener('change', (e) => { if (e.target.matches('.bulk-ck')) sync(); });
+    // En modo selección, tocar la fila marca la casilla (sin abrir el artículo).
+    list.addEventListener('click', (e) => {
+      if (!list.classList.contains('selecting') || e.target.matches('.bulk-ck')) return;
+      const it = e.target.closest('.item'); if (!it) return;
+      e.preventDefault(); e.stopPropagation();
+      const c = $('.bulk-ck', it); c.checked = !c.checked; sync();
+    }, true);
+    $('#ckall').onchange = (e) => { $$('.bulk-ck', list).forEach((c) => { c.checked = e.target.checked; }); sync(); };
+    const run = async (body, msg) => {
+      try {
+        const r = await api('POST', '/api/listings/bulk', { ids: picked(), ...body });
+        toast(`${msg(r.done)}${r.skipped ? ` · ${r.skipped} sin cambios` : ''}`, 'ok');
+        document.body.classList.remove('has-bulk'); pageMyListings();
+      } catch (e) { fail(e); }
+    };
+    $$('[data-bulk]', bar).forEach((b) => { b.onclick = async () => {
+      const ids = picked(); if (!ids.length) return;
+      if (b.dataset.bulk === 'archive') {
+        if (await confirmSheet(`¿Archivar ${pl(ids.length, 'publicación', 'publicaciones')}?`, 'Dejan de mostrarse en tu tienda. Puedes restaurarlas desde Archivados.', 'Archivar')) run({ action: 'archive' }, (n) => `📦 ${pl(n, 'archivada', 'archivadas')}`);
+      } else if (b.dataset.bulk === 'restore') run({ action: 'restore' }, (n) => `↩︎ ${pl(n, 'restaurada', 'restauradas')}`);
+      else priceSheet(ids, items.filter((l) => ids.includes(l.id)), run);
+    }; });
+    setMode(false);
+  }
+
+  /** Hoja para cambiar el precio de varias publicaciones en %, con vista previa. */
+  function priceSheet(ids, sel, run) {
+    let pct = -10;
+    const sh = sheet(`<h3>Cambiar precio · ${pl(ids.length, 'publicación', 'publicaciones')}</h3>
+      <p class="small muted" style="margin-top:0">Se redondea al peso. Si baja, avisamos a quien lo tiene en favoritos.</p>
+      <div class="chips" style="padding:0;margin-bottom:10px" id="pp">${[-30, -20, -10, -5, 5, 10, 20].map((v) => `<button type="button" class="chip ${v === pct ? 'on' : ''}" data-p="${v}">${v > 0 ? '+' : ''}${v}%</button>`).join('')}</div>
+      <label class="f">Otro porcentaje<input class="in" id="pin" type="number" min="-90" max="200" step="1" value="${pct}"></label>
+      <div class="price-prev" id="pprev"></div>
+      <button class="btn primary block" id="pgo">Aplicar</button>`);
+    const round = (c) => Math.max(100, Math.round((c * (100 + pct)) / 100 / 100) * 100);
+    const paint = () => {
+      $$('#pp .chip', sh.el).forEach((c) => c.classList.toggle('on', Number(c.dataset.p) === pct));
+      const ok = Number.isInteger(pct) && pct !== 0 && pct >= -90 && pct <= 200;
+      $('#pgo', sh.el).disabled = !ok;
+      $('#pgo', sh.el).textContent = ok ? `Aplicar ${pct > 0 ? '+' : ''}${pct}%` : 'Elige un porcentaje';
+      $('#pprev', sh.el).innerHTML = sel.slice(0, 4).map((l) => `<div class="row small"><span class="grow ellipsis">${esc(l.title)}</span><s class="muted">${money(l.price)}</s> → <b class="${pct < 0 ? 'down' : 'up'}">${ok ? money(round(l.price)) : '—'}</b></div>`).join('')
+        + (sel.length > 4 ? `<div class="small muted">y ${pl(sel.length - 4, 'más', 'más')}…</div>` : '');
+    };
+    $$('#pp .chip', sh.el).forEach((c) => { c.onclick = () => { pct = Number(c.dataset.p); $('#pin', sh.el).value = pct; paint(); }; });
+    $('#pin', sh.el).oninput = (e) => { pct = Number(e.target.value); paint(); };
+    $('#pgo', sh.el).onclick = () => { sh.close(); run({ action: 'price', pct }, (n) => `💲 Precio actualizado en ${pl(n, 'publicación', 'publicaciones')}`); };
+    paint();
   }
 
   async function pageListingForm({ params }) {
@@ -4379,6 +4462,35 @@
       if (sub) { await api('POST', '/api/push/unsubscribe', { endpoint: sub.endpoint }); await sub.unsubscribe(); }
     }
     await refreshMe();
+  }
+  /**
+   * Cerrar sesión en este dispositivo: quita su suscripción push (para que el siguiente que use el
+   * celular no reciba avisos de esta cuenta) y borra lo personal guardado aquí (búsquedas, vistos).
+   * El tema y otras preferencias del aparato se conservan.
+   */
+  async function signOut() {
+    let endpoint;
+    try {
+      const reg = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration() : null;
+      const sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
+      if (sub) { endpoint = sub.endpoint; await sub.unsubscribe().catch(() => {}); }
+    } catch { /* sin push */ }
+    try { await api('POST', '/api/auth/logout', { endpoint }); } catch { /* ya salió */ }
+    try { ['rl-recent', 'rl-searches', 'rl-goal-done', 'rl-quick'].forEach((k) => localStorage.removeItem(k)); sessionStorage.clear(); } catch { /* privado */ }
+    state.me = null;
+    updateBadges();
+  }
+  /** Al abrir la app con sesión: si este aparato ya tiene push activo, lo liga a la sesión actual (una vez por sesión). */
+  async function pushSync() {
+    try {
+      if (!state.me || !state.config.pushKey || !pushSupported() || Notification.permission !== 'granted') return;
+      if (sessionStorage.getItem('rl-push-sync') === String(state.me.id)) return;
+      const reg = await navigator.serviceWorker.getRegistration();
+      const sub = reg && await reg.pushManager.getSubscription();
+      if (!sub) return;
+      await api('POST', '/api/push/subscribe', { subscription: sub.toJSON() });
+      sessionStorage.setItem('rl-push-sync', String(state.me.id));
+    } catch { /* se reintenta en la próxima apertura */ }
   }
   const pushOnHere = async () => { if (!pushSupported() || Notification.permission !== 'granted') return false; const reg = await navigator.serviceWorker.ready; return !!(await reg.pushManager.getSubscription()); };
   function pushSheet(after) {
@@ -4756,6 +4868,8 @@
       $('#lo-all', s.el).onclick = async () => {
         try {
           const r = await api('POST', '/api/me/logout-others');
+          try { sessionStorage.removeItem('rl-push-sync'); } catch { /* privado */ }
+          pushSync(); // este aparato conserva sus avisos (ligados a la sesión actual)
           s.close();
           toast(`Se cerraron ${r.closed} sesiones`, 'ok');
           if (alarm) $('#pw').click();
@@ -4875,9 +4989,7 @@
       try { await api('DELETE', '/api/me/card'); toast('Tarjeta eliminada', 'ok'); pageAccount({ query }); } catch (e) { fail(e); }
     };
     $('#lo').onclick = async () => {
-      await api('POST', '/api/auth/logout');
-      state.me = null;
-      updateBadges();
+      await signOut();
       rtReconnect();
       go('#/');
     };
@@ -5543,6 +5655,20 @@
     }
     return routerInner(false);
   }
+  /**
+   * Cada pantalla con su título (pestaña del navegador, historial y lectores de pantalla) y un
+   * encabezado principal: si la página no trae <h1> visible, se agrega uno oculto a la vista.
+   */
+  const VIEW_NAMES = { '/': 'En vivo', '/explorar': 'Explorar', '/buscar': 'Resultados de búsqueda' };
+  function nameView(path) {
+    let h = $('h1', view);
+    if (!h) {
+      const name = VIEW_NAMES[path] || (/^\/c\//.test(path) ? `Categoría ${decodeURIComponent(path.slice(3))}` : '');
+      if (name) { view.insertAdjacentHTML('afterbegin', `<h1 class="sr-only">${esc(name)}</h1>`); h = $('h1', view); }
+    }
+    const t = h ? h.textContent.trim().replace(/\s+/g, ' ').slice(0, 60) : '';
+    document.title = t && t !== 'Remate Live' ? `${t} · Remate Live` : 'Remate Live';
+  }
   async function routerInner(morph) {
     const id = ++navId;
     if (cleanup) { try { cleanup(); } catch (e) { console.error(e); } cleanup = null; }
@@ -5566,6 +5692,7 @@
       if (morph) { const g = $('.gallery', view); if (g) g.style.viewTransitionName = 'hero-img'; } else { view.classList.remove('page-in'); void view.offsetWidth; view.classList.add('page-in'); }
       const st = $('.stage', view); if (st) st.classList.add('stage-in');
       cleanup = typeof c === 'function' ? c : null;
+      nameView(path);
     } catch (e) {
       if (id !== navId) return;
       console.error(e);
@@ -5931,6 +6058,7 @@
     window.addEventListener('hashchange', router);
     await router();
     setTimeout(welcomeTour, 600);
+    setTimeout(pushSync, 3000);
     setInterval(() => { if (state.me) refreshMe(); }, 60000);
   }
   boot();

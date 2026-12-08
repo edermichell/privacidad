@@ -78,6 +78,13 @@ const cents = (v, field, { min = 0 } = {}) => {
   if (!Number.isInteger(n) || n < min || n > 1_000_000_000) fail(400, `${field}: monto inválido`);
   return n;
 };
+/** Celda CSV segura: comillas cuando hace falta y sin fórmulas (=, +, -, @) que Excel ejecutaría. */
+const csvCell = (v) => {
+  let x = v == null ? '' : String(v);
+  if (/^[=+\-@\t\r]/.test(x)) x = `'${x}`;
+  return /[",\n;]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x;
+};
+const csvDoc = (head, rows) => '\ufeff' + [head, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n'); // BOM: Excel abre bien los acentos
 /** Solo se aceptan imágenes subidas al servidor o ilustraciones de demo incluidas. */
 const imagePath = (v, field) => {
   if (!v) return null;
@@ -337,7 +344,7 @@ function createMarket({
     }
     return sent;
   }
-  function pushSubscribe(userId, { subscription, userAgent } = {}) {
+  function pushSubscribe(userId, { subscription, userAgent, token } = {}) {
     if (!push) fail(503, 'Las notificaciones push no están disponibles');
     if (!validSubscription(subscription)) fail(400, 'Suscripción inválida');
     const { endpoint, keys } = subscription;
@@ -345,8 +352,8 @@ function createMarket({
     if (db.get('SELECT COUNT(*) n FROM push_subscriptions WHERE user_id = ?', userId).n >= 10) {
       db.run('DELETE FROM push_subscriptions WHERE id = (SELECT id FROM push_subscriptions WHERE user_id = ? ORDER BY id LIMIT 1)', userId);
     }
-    db.run('INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, user_agent, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-      userId, endpoint, keys.p256dh, keys.auth, String(userAgent || '').slice(0, 160), now());
+    db.run('INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, user_agent, created_at, session) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      userId, endpoint, keys.p256dh, keys.auth, String(userAgent || '').slice(0, 160), now(), token ? sha256(token) : null);
     return { ok: true, devices: db.get('SELECT COUNT(*) n FROM push_subscriptions WHERE user_id = ?', userId).n };
   }
   function pushUnsubscribe(userId, { endpoint } = {}) {
@@ -660,6 +667,7 @@ function createMarket({
       db.run("UPDATE shows SET status = 'ended', ended_at = ? WHERE seller_id = ? AND status = 'scheduled'", now(), userId);
       db.run('DELETE FROM follows WHERE follower_id = ? OR seller_id = ?', userId, userId);
       db.run('DELETE FROM sessions WHERE user_id = ?', userId);
+      db.run('DELETE FROM push_subscriptions WHERE user_id = ?', userId); // sin sesiones, ningún aparato recibe avisos
       db.run('DELETE FROM passkeys WHERE user_id = ?', userId);
       db.run('DELETE FROM notifications WHERE user_id = ?', userId);
       db.run('DELETE FROM messages WHERE from_id = ? OR to_id = ?', userId, userId);
@@ -699,8 +707,10 @@ function createMarket({
     return db.run('DELETE FROM sessions WHERE created_at < ? OR COALESCE(last_seen, created_at) < ?', t - SESSION_TTL, t - SESSION_IDLE).changes;
   }
 
-  function logout(token) {
+  /** Cierra la sesión; sus avisos push se borran solos (trigger). `endpoint` cubre suscripciones antiguas sin sesión. */
+  function logout(token, { userId, endpoint } = {}) {
     if (token) db.run('DELETE FROM sessions WHERE token = ?', sha256(token));
+    if (userId && endpoint) db.run('DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?', userId, String(endpoint).slice(0, 1000));
   }
 
   /** Cierra todas las sesiones excepto la actual (o todas si no se indica). */
@@ -708,6 +718,9 @@ function createMarket({
     const n = keepToken
       ? db.run('DELETE FROM sessions WHERE user_id = ? AND token != ?', userId, sha256(keepToken)).changes
       : db.run('DELETE FROM sessions WHERE user_id = ?', userId).changes;
+    // Suscripciones antiguas (sin sesión ligada): no sabemos de qué aparato son, así que se quitan;
+    // este dispositivo se vuelve a suscribir solo al abrir la app.
+    db.run('DELETE FROM push_subscriptions WHERE user_id = ? AND session IS NULL', userId);
     audit(userId, 'logout_others', `${n} sesiones`);
     return { closed: n };
   }
@@ -1191,7 +1204,7 @@ function createMarket({
   }
 
   function listShows({ status = 'live', category, q, followingOf, sellerId } = {}) {
-    const where = ["s.status != 'store'"];
+    const where = ["s.status != 'store'", 'u.suspended_at IS NULL', 'u.deleted_at IS NULL'];
     const params = [];
     if (status === 'live') where.push("s.status = 'live'");
     else if (status === 'scheduled') where.push("s.status = 'scheduled'");
@@ -2222,6 +2235,43 @@ function createMarket({
     return listingOut(db.get('SELECT * FROM listings WHERE id = ?', l.id));
   }
 
+  /**
+   * Acciones en lote sobre publicaciones propias: archivar, restaurar o cambiar el precio en %.
+   * Lo que no es tuyo, no existe o está en subasta se omite (no revela si existe).
+   * El cambio de precio pasa por updateListing, así avisa a favoritos si bajó.
+   */
+  function bulkListings(sellerId, { ids, action, pct } = {}) {
+    assertIsSeller(sellerId);
+    if (!Array.isArray(ids) || !ids.length || ids.length > 100) fail(400, 'Selecciona de 1 a 100 publicaciones');
+    const list = [...new Set(ids.map(Number))];
+    if (list.some((x) => !Number.isInteger(x) || x <= 0)) fail(400, 'Publicaciones inválidas');
+    if (!['archive', 'restore', 'price'].includes(action)) fail(400, 'Acción inválida');
+    const p = action === 'price' ? Number(pct) : 0;
+    if (action === 'price' && (!Number.isInteger(p) || p === 0 || p < -90 || p > 200)) fail(400, 'El cambio de precio debe ser de -90% a +200%');
+    let done = 0;
+    db.tx(() => {
+      for (const id of list) {
+        const l = db.get('SELECT * FROM listings WHERE id = ? AND seller_id = ?', id, sellerId);
+        if (!l || l.status === 'in_auction') continue;
+        if (action === 'archive') {
+          if (l.status === 'archived') continue;
+          db.run("UPDATE listings SET status = 'archived' WHERE id = ?", l.id);
+        } else if (action === 'restore') {
+          if (l.status !== 'archived') continue;
+          db.run('UPDATE listings SET status = ? WHERE id = ?', l.quantity > 0 ? 'available' : 'sold', l.id);
+        } else {
+          // Redondeado al peso; nunca menos de $1.
+          const price = Math.max(100, Math.round((l.price * (100 + p)) / 100 / 100) * 100);
+          if (price === l.price) continue;
+          updateListing(sellerId, l.id, { price });
+        }
+        done++;
+      }
+    });
+    if (done) audit(sellerId, 'listings_bulk', `${action}${action === 'price' ? ` ${p}%` : ''} · ${done}`);
+    return { done, skipped: list.length - done };
+  }
+
   function archiveListing(sellerId, id) {
     const l = ownListing(sellerId, id);
     if (l.status === 'in_auction') fail(409, 'No puedes archivar mientras está en subasta');
@@ -2281,6 +2331,8 @@ function createMarket({
     ).map(listingOut);
   }
 
+  // Lo público solo muestra tiendas activas: un vendedor suspendido o borrado desaparece del catálogo.
+  const ACTIVE_SELLER = 'seller_id IN (SELECT id FROM users WHERE suspended_at IS NULL AND deleted_at IS NULL)';
   function listListings({ category, q, sellerId, mine, status, ids } = {}) {
     const where = [];
     const params = [];
@@ -2288,7 +2340,7 @@ function createMarket({
       // "Vistos recientemente": hasta 20 ids, solo publicaciones disponibles, en el orden pedido.
       const list = [...new Set(String(ids).split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 20);
       if (!list.length) return [];
-      const rows = db.all(`SELECT * FROM listings WHERE status = 'available' AND id IN (${list.map(() => '?').join(',')})`, ...list);
+      const rows = db.all(`SELECT * FROM listings WHERE status = 'available' AND ${ACTIVE_SELLER} AND id IN (${list.map(() => '?').join(',')})`, ...list);
       const byId = new Map(rows.map((r) => [r.id, r]));
       return list.map((id) => byId.get(id)).filter(Boolean).map(listingOut);
     }
@@ -2297,7 +2349,7 @@ function createMarket({
       params.push(mine);
       if (status) { where.push('status = ?'); params.push(String(status)); } else where.push("status != 'archived'");
     } else {
-      where.push("status = 'available'", 'allow_buy_now = 1');
+      where.push("status = 'available'", 'allow_buy_now = 1', ACTIVE_SELLER);
       if (sellerId) { where.push('seller_id = ?'); params.push(Number(sellerId)); }
     }
     if (category) { where.push('category = ?'); params.push(String(category)); }
@@ -2852,6 +2904,25 @@ function createMarket({
         id: o.id, paidAt: o.paid_at, buyer: o.buyer, title: o.title, quantity: o.quantity, subtotal: o.price * o.quantity,
         shipping: o.shipping_cost, commission: o.commission, net: o.seller_net, refunded: !!o.refund_id, invoice: o.invoice_status || null,
       })),
+    };
+  }
+
+  /** El estado de cuenta del mes en CSV (Excel / Google Sheets) para la contabilidad del vendedor. */
+  function sellerStatementCsv(sellerId, opts) {
+    const d = sellerStatement(sellerId, opts);
+    const mxn = (c) => (c / 100).toFixed(2);
+    const t = d.totals;
+    audit(sellerId, 'statement_export', `${d.month} · ${d.orders.length} pedidos`);
+    return {
+      month: d.month,
+      csv: csvDoc(
+        ['Pedido', 'Fecha de pago', 'Comprador', 'Artículo', 'Cantidad', 'Venta', 'Envío', 'Comisión', 'Neto', 'Reembolsado', 'Factura'],
+        [
+          ...d.orders.map((o) => [o.id, new Date(o.paidAt).toISOString().slice(0, 10), o.buyer, o.title, o.quantity, mxn(o.subtotal), mxn(o.shipping),
+            mxn(o.commission), mxn(o.net), o.refunded ? 'sí' : 'no', o.invoice || '']),
+          ['Totales', '', '', `${t.orders} pedidos`, '', mxn(t.sales), mxn(t.shipping), mxn(t.commission), mxn(t.net), mxn(t.refunded), ''],
+        ],
+      ),
     };
   }
 
@@ -3694,6 +3765,7 @@ function createMarket({
     const pw = password ? checkPassword(password, u.username) : tempPassword();
     db.run('UPDATE users SET password_hash = ?, must_change_password = 1, failed_logins = 0, locked_until = NULL WHERE id = ?', hashPassword(pw), u.id);
     db.run('DELETE FROM sessions WHERE user_id = ?', u.id);
+    db.run('DELETE FROM push_subscriptions WHERE user_id = ?', u.id); // sin sesiones, ningún aparato recibe avisos
     for (const [k] of tries) if (k.endsWith(`|${u.username.toLowerCase()}`)) tries.delete(k);
     audit(adminId, 'staff_password_reset', `@${u.username}`);
     notify(u.id, '🔐 Administración restableció tu contraseña. Al entrar te pediremos una nueva.', '#/cuenta');
@@ -3956,6 +4028,7 @@ function createMarket({
     db.run('UPDATE users SET suspended_at = ? WHERE id = ?', on ? now() : null, u.id);
     if (on) {
       db.run('DELETE FROM sessions WHERE user_id = ?', u.id);
+      db.run('DELETE FROM push_subscriptions WHERE user_id = ?', u.id); // sin sesiones, ningún aparato recibe avisos
       for (const s of db.all("SELECT id FROM shows WHERE seller_id = ? AND status = 'live'", u.id)) endShow(u.id, s.id);
       hub.toUser(u.id, { type: 'suspended' });
     }
@@ -4029,6 +4102,7 @@ function createMarket({
     assertAdmin(adminId);
     const u = mustUser(Number(userId));
     const r = db.run('DELETE FROM sessions WHERE user_id = ?', u.id);
+    db.run('DELETE FROM push_subscriptions WHERE user_id = ?', u.id); // sin sesiones, ningún aparato recibe avisos
     hub.toUser(u.id, { type: 'suspended' });
     audit(adminId, 'admin_logout_user', `@${u.username}: ${r.changes} sesiones`);
     notify(u.id, '🔐 Soporte cerró tus sesiones por seguridad. Vuelve a entrar y, si no reconoces algún acceso, cambia tu contraseña.', '#/cuenta?seguridad=1');
@@ -4523,6 +4597,7 @@ function createMarket({
     const l = db.get('SELECT * FROM listings WHERE id = ?', Number(listingId)) || fail(404, 'Publicación no encontrada');
     if (l.seller_id === buyerId) fail(400, 'No puedes ofertar en tu propia publicación');
     if (l.status !== 'available' || !l.allow_buy_now || l.quantity < 1) fail(400, 'Esta publicación no acepta ofertas ahora');
+    if (mustUser(l.seller_id).suspended_at) fail(403, 'Este vendedor no está disponible');
     assertCanBuy(buyerId);
     assertNotBanned(l.seller_id, buyerId);
     const value = cents(amount, 'Oferta', { min: 100 });
@@ -4620,7 +4695,7 @@ function createMarket({
     const nq = norm(q);
     const w = wordsWhere(q, ['title']);
     const titles = [];
-    for (const r of db.all(`SELECT title FROM listings WHERE status = 'available' AND ${w.sql} ORDER BY id DESC LIMIT 30`, ...w.params)) {
+    for (const r of db.all(`SELECT title FROM listings WHERE status = 'available' AND ${ACTIVE_SELLER} AND ${w.sql} ORDER BY id DESC LIMIT 30`, ...w.params)) {
       if (!titles.some((t) => norm(t) === norm(r.title))) titles.push(r.title);
       if (titles.length >= 5) break;
     }
@@ -4690,9 +4765,10 @@ function createMarket({
     listShows, createShow, updateShow, getShow, startShow, endShow, remind, chat,
     startAuction, bid, finishAuction, resumeAuctions,
     createGiveaway, enterGiveaway, drawGiveaway,
-    createListing, updateListing, archiveListing, getListing, listListings, buyNow,
+    createListing, updateListing, archiveListing, bulkListings, getListing, listListings, buyNow,
     setFavorite, listFavorites, react, startFlash, buyFlash, endFlash,
     purgeSessions,
+    sellerStatementCsv,
     buyerOrders, sellerOrders, payOrders, checkout, completePayment, syncPayment, cancelPayment, handleStripeEvent,
     shipOrder, deliverOrder, cancelOrder, reviewOrder, autoRelease, cancelUnpaid,
     earnings, withdraw, payout, transferOrder, dashboard, connectOnboarding, connectStatus, connectDashboard,

@@ -1713,3 +1713,33 @@ body.immersive::before { display: none; }
 .fade-in { animation: rise .35s ease-out both; animation-delay: calc(var(--i, 0) * 40ms); }
 .stack > .order, .stack > .sale-row { content-visibility: auto; contain-intrinsic-size: auto 150px; }
 @media (prefers-reduced-motion: reduce) { .skel-row, .fade-in { animation: none; opacity: 1; } .spin-sm { animation-duration: 2s; } }
+
+/* ── Accesibilidad (ronda 27): contraste AA en texto blanco sobre rojo y en insignias del tema claro ── */
+:root { --live-solid: #d91c34; }
+.dot, .badge, .btn.live, .pill.live, .auction .timer.hot, .toast-bid, .hero-badge, .ev-thumb button { background-color: var(--live-solid); }
+:root[data-theme="light"] .ubadge.b-verified { color: #0b6b47; }
+:root[data-theme="light"] .ubadge.b-fast, :root[data-theme="light"] .ubadge.b-top { color: #7a4f00; }
+@media (prefers-color-scheme: light) {
+  :root[data-theme="auto"] .ubadge.b-verified { color: #0b6b47; }
+  :root[data-theme="auto"] .ubadge.b-fast, :root[data-theme="auto"] .ubadge.b-top { color: #7a4f00; }
+}
+.sr-only { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+/* ── Listados: selección y acciones en lote ── */
+.bulk-ck { display: none; margin: 0 2px 0 0; flex-shrink: 0; }
+.selecting .bulk-ck { display: block; animation: rise .2s ease-out both; }
+.selecting .item { cursor: pointer; transition: background .15s, border-color .15s; }
+.selecting .item.picked { background: rgb(139 108 255 / .12); border-color: rgb(139 108 255 / .45); }
+.selecting .item [data-dup], .selecting .item [data-arch], .selecting .item [data-rest], .selecting .item a.btn, .selecting .item .pill { display: none; }
+.bulk-bar { position: fixed; left: 12px; right: 12px; margin: 0 auto; bottom: calc(var(--tabbar) + var(--safe-b) + 22px); z-index: 31; max-width: 536px;
+  display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 18px; background: var(--glass-2, var(--card)); backdrop-filter: blur(16px);
+  border: 1px solid rgb(var(--wc) / .12); box-shadow: 0 12px 32px rgb(0 0 0 / .35); animation: bulkIn .25s cubic-bezier(.2,.9,.3,1.2) both; }
+.bulk-bar[hidden] { display: none; }
+@keyframes bulkIn { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+.icon-sel { min-width: 40px; padding-inline: 10px; }
+.bulk-all { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; }
+body.has-bulk #view { padding-bottom: calc(var(--tabbar) + var(--safe-b) + 96px); }
+.price-prev { display: grid; gap: 6px; margin: 4px 0 14px; padding: 10px 12px; border-radius: 12px; background: rgb(var(--wc) / .04); }
+.price-prev s { margin: 0 4px; }
+.price-prev .down { color: var(--ok); } .price-prev .up { color: var(--warn); }
+@media (prefers-reduced-motion: reduce) { .bulk-bar, .selecting .bulk-ck { animation: none; } }

@@ -238,8 +238,8 @@ function createApp({
   route('POST', '/api/me/passkeys', ({ user, body, req }) => market.passkeyRegister(user.id, body, webauthnCtx(req)), { rate: 'sensitive' });
   route('DELETE', '/api/me/passkeys/:id', ({ user, params }) => market.removePasskey(user.id, params.id), { rate: 'sensitive' });
   route('POST', '/api/auth/2fa', ({ body, res, req }) => { limit('auth', ipOf(req)); return withSession(res, market.loginTwoFactor(body, meta(req))); }, pub);
-  route('POST', '/api/auth/logout', ({ token, res }) => {
-    market.logout(token);
+  route('POST', '/api/auth/logout', ({ token, res, user, body }) => {
+    market.logout(token, { userId: user && user.id, endpoint: body && typeof body.endpoint === 'string' ? body.endpoint : undefined });
     res.setHeader('Set-Cookie', cookie('', 0));
     return { ok: true };
   }, pub);
@@ -281,7 +281,7 @@ function createApp({
   route('POST', '/api/me/card/setup', ({ user }) => market.cardSetup(user.id), { rate: 'sensitive' });
   route('POST', '/api/me/card/confirm', ({ user, body }) => market.cardConfirm(user.id, body), { rate: 'sensitive' });
   route('DELETE', '/api/me/card', ({ user }) => market.cardRemove(user.id), { rate: 'sensitive' });
-  route('POST', '/api/push/subscribe', ({ user, body, req }) => market.pushSubscribe(user.id, { subscription: body.subscription, userAgent: req.headers['user-agent'] }));
+  route('POST', '/api/push/subscribe', ({ user, body, req, token }) => market.pushSubscribe(user.id, { subscription: body.subscription, userAgent: req.headers['user-agent'], token }));
   route('POST', '/api/push/unsubscribe', ({ user, body }) => market.pushUnsubscribe(user.id, body));
   route('POST', '/api/push/test', ({ user }) => market.pushTest(user.id), { rate: 'dm' });
   route('POST', '/api/uploads', ({ body }) => ({ url: saveImage(body && body.dataUrl, body && body.thumb) }), { rate: 'upload' });
@@ -361,6 +361,7 @@ function createApp({
   });
   route('PATCH', '/api/listings/:id', ({ user, params, body }) => market.updateListing(user.id, params.id, body));
   route('DELETE', '/api/listings/:id', ({ user, params }) => market.archiveListing(user.id, params.id));
+  route('POST', '/api/listings/bulk', ({ user, body }) => market.bulkListings(user.id, body));
   route('POST', '/api/listings/:id/offers', ({ user, params, body }) => market.makeOffer(user.id, params.id, body), { rate: 'bid' });
   route('GET', '/api/offers', ({ user, query }) => market.listOffers(user.id, { role: query.get('role') || 'received' }));
   route('POST', '/api/offers/:id/respond', ({ user, params, body }) => market.respondOffer(user.id, params.id, body), { rate: 'bid' });
@@ -392,6 +393,17 @@ function createApp({
   route('POST', '/api/orders/:id/invoice', ({ user, params }) => market.requestInvoice(user.id, params.id));
   route('POST', '/api/orders/:id/invoice/issued', ({ user, params, body }) => market.markInvoiceIssued(user.id, params.id, body));
   route('GET', '/api/seller/statement', ({ user, query }) => market.sellerStatement(user.id, { month: query.get('month') }));
+  route('GET', '/api/seller/statement.csv', ({ user, query, res }) => {
+    const { month, csv } = market.sellerStatementCsv(user.id, { month: query.get('month') });
+    res.writeHead(200, {
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': `attachment; filename="remate-live-estado-${month}.csv"`,
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.end(csv);
+    return undefined;
+  });
   route('GET', '/api/shows/:id/top', ({ params }) => market.showLeaderboard(params.id), pub);
   route('POST', '/api/orders/:id/cancel', ({ user, params }) => market.cancelOrder(user.id, params.id));
   route('POST', '/api/orders/:id/retry-charge', ({ user, params }) => market.retryCharge(user.id, params.id), { rate: 'pay' });
