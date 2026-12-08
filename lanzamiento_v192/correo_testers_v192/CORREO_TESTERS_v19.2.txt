@@ -1,0 +1,16 @@
+Asunto: Último Refugio v19.2 — lluvia con profundidad
+
+Hola equipo:
+
+La v19.2 mejora los gráficos y el rendimiento. Necesito que prueben jugando normal:
+
+1. Lluvia: esperen a que llueva (o jueguen un rato hasta que llegue). Las gotas lejanas deben verse finas y lentas, y las cercanas, largas, rápidas y más brillantes. En el suelo salen salpicaduras pequeñas por toda la pantalla.
+2. Tormenta: con viento fuerte, las gotas cercanas se inclinan más que las lejanas.
+3. Amanecer y atardecer: los colores deben verse igual que antes (naranja suave y algo de neblina). Si notan que el juego va más fluido a esas horas, también me sirve saberlo.
+4. Si tienen un teléfono poco potente: díganme si a alguna hora va más lento que la versión anterior.
+
+Si ven algo raro, mándenme captura.
+
+¡Gracias!
+
+[PEGAR AQUÍ el enlace de la prueba cerrada]

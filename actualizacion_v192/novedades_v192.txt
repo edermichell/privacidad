@@ -1,0 +1,3 @@
+  { v: '19.2', t: 'Lluvia con profundidad', it: [
+    'La lluvia cae en tres capas: gotas lejanas cortas y tenues, gotas cercanas largas, rápidas y más brillantes. Con viento, las cercanas se inclinan más. Así se nota la distancia.',
+    'El tono naranja del atardecer y la neblina se pintan en una sola pasada en vez de dos, con el mismo color: un poco menos de trabajo para el teléfono al amanecer y al atardecer.' ] },

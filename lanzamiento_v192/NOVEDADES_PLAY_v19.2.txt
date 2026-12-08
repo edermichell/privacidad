@@ -1,0 +1,17 @@
+PLAY CONSOLE → «¿Qué novedades hay en esta versión?» (máximo 500 caracteres por idioma)
+
+--- Español (Latinoamérica / España) ---
+Novedades de la v19.2:
+• Lluvia con profundidad: gotas lejanas finas y lentas, gotas cercanas largas y rápidas.
+• Salpicaduras de lluvia por todo el suelo, no solo a tus pies.
+• Con viento y tormenta, la lluvia cercana se inclina más.
+• Amaneceres y atardeceres más ligeros para el teléfono, con los mismos colores.
+• Incluye la 19.1: fabricar ×5 y «Todos», cocinar todo de una vez en la fogata.
+
+--- English (optional) ---
+What's new in v19.2:
+• Rain with depth: distant drops are thin and slow, close drops are long and fast.
+• Rain splashes all over the ground, not just at your feet.
+• With wind and storms, close rain slants more.
+• Lighter dawns and sunsets for your phone, with the same colors.
+• Includes 19.1: craft ×5 and "All", cook everything at once at the campfire.
