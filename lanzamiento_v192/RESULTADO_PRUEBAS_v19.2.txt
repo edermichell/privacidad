@@ -1,0 +1,94 @@
+RESULTADO DE PRUEBAS · v19.2 «Lluvia con profundidad» (versionCode 182)
+
+== Prueba nueva (prueba_v192.js) ==
+19.2: 19/19 OK · 19.1: 7/19 (fallan las 12 que comprueban lo nuevo)
+
+OK   versión 19.2 (182)
+OK   existen FV192 y RAIN192
+OK   atardecer: mismo color con y sin la fusión (dif. máx 2)
+OK   atardecer: un solo relleno (fusionado)
+OK   amanecer con lluvia: mismo color con y sin la fusión (dif. máx 2)
+OK   amanecer con lluvia: un solo relleno (fusionado)
+OK   mediodía: mismo color con y sin la fusión (dif. máx 0)
+OK   mediodía: sin tono naranja, no hace falta fusionar
+OK   noche: mismo color con y sin la fusión (dif. máx 0)
+OK   noche: sin tono naranja, no hace falta fusionar
+OK   calidad baja: no fusiona (usa el relleno de siempre)
+OK   lluvia: tres capas (tres trazos)
+OK   lluvia: el mismo número de gotas que antes (135)
+OK   lluvia: hay salpicaduras en el suelo
+OK   lluvia: cada capa con su brillo
+OK   lluvia: las gotas cercanas caen más rápido que las lejanas
+OK   con RAIN192.off se dibuja la lluvia de siempre
+OK   invierno: nieva (no llueve)
+OK   sin errores en 20 s de tormenta
+
+== Mismo cuadro con y sin la fusión del ambiente (comparar_mismo_cuadro.js) ==
+Diferencia máxima por píxel (0-255): mediodía 0 · noche 0 · niebla densa 0 · atardecer 2 · amanecer con lluvia 2 (redondeo).
+Primer intento descartado (viñeta guardada en imagen): hasta 25 niveles en los bordes con niebla densa, 14-15 al atardecer.
+
+== Superficie pintada por cuadro (medir_sobredibujado.js, pantallas completas) ==
+Atardecer: 19.1 = 12,94 · 19.2 = 11,93 (luz y color: 6,41 → 5,40)
+
+== Regresión de cliente (pruebas de versiones anteriores, sobre la 19.2) ==
+prueba_cooperativo_v175.js · OK=5 FALLOS=0
+prueba_guardado_ida_vuelta.js · OK=0 FALLOS=0
+prueba_guardado_sistemas.js · OK=0 FALLOS=0
+prueba_guardado_v171.js · OK=5 FALLOS=1
+prueba_menu_pausa_v170.js · OK=36 FALLOS=0
+prueba_uniones_cooperativo_v177.js · OK=0 FALLOS=0
+prueba_v174.js · OK=23 FALLOS=2
+prueba_v175.js · OK=9 FALLOS=1
+prueba_v176_ajustada.js · OK=12 FALLOS=0
+prueba_v180.js · OK=28 FALLOS=0
+prueba_v181.js · OK=10 FALLOS=0
+prueba_v182.js · OK=13 FALLOS=0
+prueba_v184_ajustada.js · OK=16 FALLOS=0
+prueba_v185.js · OK=14 FALLOS=0
+prueba_v186.js · OK=15 FALLOS=0
+prueba_v187.js · OK=26 FALLOS=0
+prueba_v188.js · OK=13 FALLOS=0
+prueba_v189.js · OK=6 FALLOS=0
+prueba_v190.js · OK=14 FALLOS=0
+prueba_v191.js · OK=24 FALLOS=0
+prueba_v192.js · OK=19 FALLOS=0
+Fallos conocidos, iguales que en la 19.1:
+- prueba_guardado_v171: «el archivo ocupa menos» (comprobación de una versión antigua; el guardado se carga bien).
+- prueba_v174: esquivar al bandido (la prueba no reproduce el momento del golpe; el juego sí esquiva).
+- prueba_v175: «cada golpe llega 0,26-0,4 s después»: un golpe de 7 llega a los 2,7 s. Sale igual en la 19.1 (repetida en las dos versiones), no viene de esta versión.
+prueba_uniones_cooperativo_v177: 0 fallos de 6 pasadas · prueba_guardado_ida_vuelta / prueba_guardado_sistemas: terminan sin errores y dan las mismas diferencias que en la 19.1.
+
+== Regresión de servidor (juego 19.2 en las salas) ==
+Sala normal:
+prueba_agarron_sala_v180.js exit=0 ok=8 fail=0
+prueba_arbol_servidor_v189.js exit=0 ok=5 fail=0
+prueba_bandidos_y_temporadas.js exit=0 ok=7 fail=14
+prueba_botin_y_bases.js exit=0 ok=15 fail=0
+prueba_chat_de_voz.js exit=0 ok=14 fail=0
+prueba_clave_de_sala.js exit=0 ok=11 fail=0
+prueba_companeros_v183.js exit=1 ok=0 fail=1
+prueba_cuerpo_v179.js exit=1 ok=3 fail=3
+prueba_golpes_y_disparos.js exit=0 ok=19 fail=0
+prueba_inventario_y_movimiento.js exit=0 ok=17 fail=13
+prueba_nombres_y_aparicion.js exit=1 ok=5 fail=0
+prueba_pvp_posicion_v178.js exit=0 ok=6 fail=3
+prueba_reconexion_v177.js exit=0 ok=12 fail=0
+prueba_zona_roja_v170.js exit=1 ok=25 fail=2
+prueba_zona_roja_v171.js exit=0 ok=9 fail=0
+Salas PvP (las pruebas que necesitan PvP):
+prueba_bandidos_y_temporadas.js exit=0 ok=20 fail=1
+prueba_nombres_y_aparicion.js exit=0 ok=21 fail=0
+prueba_cuerpo_v179.js exit=0 ok=22 fail=0
+prueba_inventario_y_movimiento.js exit=0 ok=29 fail=0
+prueba_pvp_posicion_v178.js exit=0 ok=9 fail=0
+prueba_zona_roja_v170.js exit=0 ok=48 fail=0
+prueba_companeros_v183.js exit=0 ok=3 fail=6
+prueba_reconexion_v177.js exit=0 ok=12 fail=0
+prueba_companeros_v183 en sala normal: OK=9 FALLOS=0
+Todo igual que con la 19.1. Las que fallan en «sala normal» son pruebas de PvP y pasan en la tanda PvP. Bandidos «los demás lo ven marcado» falla igual desde la 18.9 (la prueba mueve al jugador a mano y el servidor lo corrige).
+
+== Edición PC ==
+testpc.js: 0 fallos · testpcs.js (tienda): 0 fallos · publicada en ultimo-refugio (d3dd091)
+
+== AAB ==
+UltimoRefugio_19.2_182_SIN_FIRMA.aab: versionName 19.2, versionCode 182, juego 19.2 dentro, sin firmar.
